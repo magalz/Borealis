@@ -66,7 +66,7 @@ import org.xmlpull.v1.XmlPullParserException
 // BOREALIS: typed failure causes (host.failure)
 // BOREALIS: LuminalShine launch retries (host.launch)
 
-// Converted as is from the inherited Java; the rest is for later sprints:
+// What is left of the inherited Java's suppressions waits for later sprints:
 // - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split, and until
 //   then the constructor has the seven parameters of the Java (Sprint 18d backlog).
 // - PrintStackTrace and TooGenericExceptionThrown: the stack traces that the Java prints to stderr

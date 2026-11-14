@@ -112,9 +112,9 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Converted as is from the inherited Java; LargeClass and TooManyFunctions stay because the class
-// waits for its split (Sprint 18d backlog); DEPRECATION and OVERRIDE_DEPRECATION stay because the
-// deprecated platform APIs it calls and overrides carry behaviour (Sprint 18c backlog).
+// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog);
+// DEPRECATION and OVERRIDE_DEPRECATION stay because the deprecated platform APIs it calls and
+// overrides carry behaviour (Sprint 18c backlog).
 @Suppress("DEPRECATION", "LargeClass", "OVERRIDE_DEPRECATION", "TooManyFunctions")
 class Game :
     ComponentActivity(),
@@ -2080,7 +2080,7 @@ class Game :
         }
     }
 
-    // NB: We need to be sure this happens before the getRepeatCount() check because UTF-8 events
+    // NB: We need to be sure this happens before the repeatCount check because UTF-8 events
     // don't auto-repeat on the host side.
     private fun keyDownAsText(event: KeyEvent): Boolean {
         val unicodeChar = event.unicodeChar

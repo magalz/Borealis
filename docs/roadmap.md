@@ -2176,18 +2176,19 @@ The numbers of the later sprints do not change.
 
 ### Sprint 18b: refactor of the converted code (video, audio and the stream activity) and test tooling
 
-Started on 2026-11-11, in two pull requests, with both Phase cards: BORE-105 for 18b-1 and BORE-86 for 18b-2.
-18b-1 was merged by the owner on 2026-11-12 as #134 (`1820fef40`). The code of 18b-2 is in the phase at
-`d44b4292e`, with green CI there; its pull request [#139](https://github.com/magalz/Borealis/pull/139) is not
-merged into `main` yet. The sprint paused from 2026-11-14 to 2026-12-23 on a usage limit, with only its docs
-(BORE-166) left. On 2026-12-23 the owner reported that the picture-and-sound device round passed (see below). Split from
+**Status: Done and merged.** Started on 2026-11-11, in two pull requests, with both Phase cards: BORE-105 for 18b-1 and BORE-86 for 18b-2.
+18b-1 was merged by the owner on 2026-11-12 as #134 (`1820fef40`). 18b-2 was merged
+by the owner on 2026-12-23 as [#139](https://github.com/magalz/Borealis/pull/139) (merge commit `e42bf8c9f`); its
+last code change is `d44b4292e`, and the docs (BORE-166) came after it. The sprint paused from 2026-11-14 to
+2026-12-23 on a usage limit, with only its docs left. On 2026-12-23 the owner reported that the picture-and-sound
+device round passed (see below). Split from
 Sprint 18 by the owner on 2026-11-05; see
 [Sprint 18a](#sprint-18a-refactor-of-the-converted-code-network-host-and-input).
 
 Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test and tooling first.
 
 - **18b-1, test and tooling:** Phase card BORE-105, pull request #134, branch `phase/s18b1-test-tooling`, cut from `main` at `52069315d`. CI checks it alone.
-- **18b-2, the refactor:** Phase card BORE-86, branch `phase/s18b2-refactor-video-audio-game`, was cut from the head of 18b-1 and kept up to date with it by merges. Its code is in the phase at `d44b4292e`.
+- **18b-2, the refactor:** Phase card BORE-86, branch `phase/s18b2-refactor-video-audio-game`, was cut from the head of 18b-1 and kept up to date with it by merges. Pull request #139, merge commit `e42bf8c9f`.
 - **Lanes:** 18b-2 ran in two sessions of its own besides the main session: lane G (`Game.kt`) and lane V (video and audio).
 - **Wave 0 of 18b-2** fixed known bugs before the refactor: BORE-52 (the audio delay line of the overlay said 0 ms while the PC played no sound) and BORE-121 (the decoder recovery race, below). BORE-33 stays in the backlog, and BORE-102 stays in [Sprint 18c](#sprint-18c-the-behaviour-bound-places-of-the-converted-code).
 - **Extras** are only the small ones, inside the tasks that already touch the place. The Java-facing annotations (`@JvmStatic`, `@JvmField`, `@JvmOverloads`, `@Throws`) go to [Sprint 18d](#sprint-18d-splitting-the-large-converted-classes). The six stateless helpers of `Game` stay members until the class split of 18d.
@@ -2342,8 +2343,8 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
     passes. Open for the owner: a deliberate compare threshold, or one fixed recording machine, if the
     references must never move.
 - **18b-2 ends with a picture-and-sound device round.** The owner ran it on the S22 and the TV. On 2026-12-23 the
-  owner reported that everything passed, with nothing to report; no result was kept per item. The write-up follows
-  the merge (BORE-168).
+  owner reported that everything passed, with nothing to report; no result was kept per item. The record is
+  [section 25 of the device validation](development/device-validation.md#25-results-sprint-18b-2) (BORE-168).
 - **Cards delivered** (subtasks of BORE-86, merged into the phase at `d44b4292e`):
   - wave 0: BORE-52 and BORE-121;
   - lane V, behaviour unchanged: BORE-135 to BORE-150;

@@ -103,7 +103,7 @@ use with what upstream has released (`NewerVersionAvailable`,
 `GradleDependency`, `AndroidGradlePluginVersion` and `OutdatedLibrary`). Their
 result changes with the date, so a build would fail without any change in the
 code. Lint does not check for newer versions; Dependabot does, except for AGP,
-which it ignores (see [dependencies](../policies/dependencies.md#updates-dependabot)).
+which it ignores, and the versions it holds back (see [dependencies](../policies/dependencies.md#updates-dependabot)).
 
 What stays, and why:
 

@@ -1,11 +1,13 @@
 # Device validation runbook
 
-This runbook checks Borealis Phase 1 and Sprints 2 to 17b on two devices against
+This runbook checks Borealis Phase 1 and Sprints 2 to 18b on two devices against
 LuminalShine 26.09.1, 26.10.0-beta.1 and 26.10.1 running on the owner's Windows PC. It is
 for the owner and for the orchestrator who runs the checks. Run the steps in
 order and record the results as a new section with a table, like sections 7 to
-10. Sections 6 to 24 hold the results of Phase 1 and Sprints 2 to 18a, in that
-order. The device round of Sprint 18a has not run: section 24 is its checklist.
+10. Sections 6 to 25 hold the results of Phase 1 and Sprints 2 to 18b, in that
+order. The rounds of Sprints 18a and 18b-2 have no checks section (3.x) of
+their own: section 24 holds the checklist of 18a with its results, and section
+25 links to the checklist of 18b-2.
 
 Sources: [host contract](../host-contract/luminalshine.md) (cited as "contract"),
 [Borealis Android README](../../apps/android/borealis/README.md),
@@ -6757,3 +6759,30 @@ sections 22 and 23 do.
 - **Left on the devices:** the S22 keeps the home-screen shortcut of F15, which is the owner's to
   keep. The apps hidden for E3 and E4 were shown again, and Show hidden apps is off. The TV was put
   to sleep at the end.
+
+## 25. Results: Sprint 18b-2
+
+Sprint 18b-2 refactored the video, audio and stream-activity code without changing behaviour, after it fixed
+the two known bugs of its wave 0 ([roadmap](../roadmap.md#sprint-18b-refactor-of-the-converted-code-video-audio-and-the-stream-activity-and-test-tooling)).
+Sprint 18b-1 changed tests and tooling, with test seams and shared constants in a few app classes and no change
+in behaviour, so it had no device round.
+
+**Result: passed, as the owner reported it.** On 2026-12-23, before pull request 139 was merged, the owner
+said that the round had already run, that everything was OK, and that there was nothing to report.
+
+The report was made from memory, some time after the round. So this section has no table, and it must not be read as a
+`pass` for each step. These were not recorded:
+
+- the date of the round, the devices, and the build and the host version it ran on;
+- a result for each step, or which steps did not run for lack of hardware (for example a pen, DeX or a
+  surround system);
+- whether the known issues of the checklist (BORE-153, BORE-157, BORE-158, BORE-160 and BORE-165) were seen. They
+  stay open.
+
+The round's steps are the
+[checklist on pull request 139](https://github.com/magalz/Borealis/pull/139#issuecomment-6881341316), posted on
+2026-11-14 for the Galaxy S22 and the Google TV Streamer. It covers the start and the end of a stream, the
+picture and the decoder recovery, touch, pen, keyboard and mouse, the audio, and the display modes, HDR and
+gamepads on the TV.
+
+No card came out of the round. A later round that needs a result for one of these steps runs that step again.

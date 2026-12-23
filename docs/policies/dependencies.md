@@ -78,7 +78,8 @@ libraries.
   it also updates the Gradle wrapper, Kotlin and the dependencies inherited from
   upstream, which the version catalog declares since Sprint 8. AGP stays ignored
   until it is declared in one place. Kotlin may lead the version bundled with
-  AGP when CI passes. The vendored moonlight-common-c (`core/third_party/`, [ADR 0054](../adr/0054-declare-independence-from-moonlight.md)) is not
+  AGP when CI passes. Two rules hold versions back: Kotlin 2.5 and later, until Hilt reads
+  its metadata (google/dagger#5415, BORE-170 removes the rule), and KSP 2.3.13 only (BORE-151). The vendored moonlight-common-c (`core/third_party/`, [ADR 0054](../adr/0054-declare-independence-from-moonlight.md)) is not
   tracked by Dependabot; it changes only by a reviewed Borealis commit or an upstream fix cherry-picked on purpose (see
   [core/third_party/README.md](../../core/third_party/README.md)).
 - Security updates are raised immediately.

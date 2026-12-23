@@ -22,6 +22,11 @@ updates:
       # components of :borealis:library ungenerated in CI (BORE-151). Skip that version only.
       - dependency-name: com.google.devtools.ksp*
         versions: ['2.3.13']
+      # Hilt cannot read the metadata of Kotlin 2.5 yet (google/dagger#5415), so the build fails
+      # (BORE-169). Remove this when a Hilt release reads it (BORE-170). The colon keeps
+      # org.jetbrains.kotlinx out of the rule.
+      - dependency-name: 'org.jetbrains.kotlin:*'
+        versions: ['>=2.5.0']
     groups:
       kotlin-and-ksp:
         patterns: ['org.jetbrains.kotlin*', 'com.google.devtools.ksp*']

@@ -118,7 +118,8 @@ From Sprint 17b the work of Borealis is tracked in the itsaplan project `ignis-d
   integration branches and a test fails, rerun the failing test on each branch to find the one that breaks it.
 - **Memory-aware Gradle slots.** A Gradle run takes one of up to three lock slots. Slots two and three open only
   while the machine has at least 10 GB of commit and 6 GB of RAM free, because each extra build takes about 5 to
-  6 GB, and since BORE-161 (Sprint 18b-2) a build that runs the App tests takes about 1 GB more. A slot records
+  6 GB, and since BORE-161 (Sprint 18b-2) a build that runs the App tests can take up to about 1 GB more
+  (their test heap went from 2 GB to 3 GB). A slot records
   the process of the shell that took it, and a slot whose holder is gone is freed when the next run takes a slot. A slot
   is never removed by hand unless its holder is known to be gone: a slot was left by a run that was probably killed
   before its exit trap, and it was freed by hand once (2026-11-03). This replaces the Sprint 15 bullet on one Gradle run
@@ -253,22 +254,22 @@ From Sprint 17b the work of Borealis is tracked in the itsaplan project `ignis-d
   the version, and the tool's own release page named the defect. Read the release notes of a tool before the
   update, and when a flake starts, compare it with the dependency updates of the days before.
 - **A mutant can hang the test JVM.** A mutant that swapped the actions of the Z and Q shortcuts sent the test into a
-  Compose frame loop, and `gradle test` never ended. It held a build slot from 15:04 to 18:20 UTC on 2026-11-12
-  (TODO(verify): the progress file gives no end time), until the owner stopped the process, because the agent was not
-  allowed to stop it (BORE-163). Leave out mutants of that kind, and write the live mutant of the tree, with the
-  command that restores the file, in the progress file, as `s18b2-g7.progress.md` does.
+  Compose frame loop, and `gradle test` did not end by itself. It held a build slot for 16 minutes on 2026-11-12,
+  until the owner stopped the process, because the agent was not allowed to stop it; with nobody there it would have
+  held the slot for as long as the test spun (BORE-163). Leave out mutants of that kind, and write the live mutant of
+  the tree, with the command that restores the file, in the task's progress file, as BORE-130 did.
 - **An out-of-memory error that comes back is a limit to measure.** The App unit tests outgrew their 2 GB heap. Two
   final gates failed with an out-of-memory error on `StreamViewCharacterizationTest`, an unrelated test. Each was
   first read as a known flake and rerun, and in one the rerun also ran out of memory. The measured peak was about
   2.5 GB, so the App unit tests got 3 GB (BORE-161). Read such an error as a limit to measure, not as a flake to
-  rerun (`s18b2-g8.progress.md`, `s18b2-g10.progress.md`).
-- **Mutate the old code before the refactor.** Each task ran up to 60 one-line mutants of the old code first. For
+  rerun (BORE-131, BORE-133).
+- **Mutate the old code before the refactor.** Each refactor task ran up to 60 one-line mutants of the old code first. For
   each survivor that was a real gap, the task wrote a test that kills the mutant, and committed that test before any
   code moved. That found the unpinned behaviour before the refactor could change it (for example
-  `s18b2-g7.progress.md` and `s18b2-g8.progress.md`).
+  BORE-130 and BORE-131).
 - **A refactor that reads every line finds old bugs.** The refactor of 18b-2 found three bugs in the inherited code
   (BORE-157, BORE-158 and BORE-160) and one feature that needs an owner decision (BORE-165). Each one was carded and
   the behaviour was kept, so the refactor and the fixes stay apart; the fixes are candidates for Sprint 18c.
-- **A paused task can lose its brief.** The docs task paused on 2026-11-14 before it wrote the docs. Its brief was in
+- **A paused task can lose its brief.** The docs task paused on 2026-11-14 before it wrote the Markdown docs. Its brief was in
   the session's temporary folder, which was cleaned by 2026-12-23. The card and the pull request were enough to write
   the brief again. Keep what a resume needs on the card or in the progress file.

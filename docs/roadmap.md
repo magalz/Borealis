@@ -1959,6 +1959,8 @@ that name a sprint are scheduled in that sprint; the others are not scheduled.
   Taken by [Sprint 18a](#sprint-18a-refactor-of-the-converted-code-network-host-and-input) (wave 0).
 - **BORE-52, found in the round: the audio delay reads "0 ms" with a silent PC.** The three stages of the Audio delay
   line need sound on the PC (section 23, finding 4).
+  Taken by [Sprint 18b](#sprint-18b-refactor-of-the-converted-code-video-audio-and-the-stream-activity-and-test-tooling)
+  (wave 0 of 18b-2).
 - **BORE-53, found in the round, low: the stream's notices leave the screen too soon** (section 23, finding 6).
 - **BORE-54, found by the agent: a pad that leaves while a button is held in mouse emulation leaves the PC's mouse
   button down.** `ControllerHandler.destroy` sends no button up for the held buttons. Inherited code, found by
@@ -1970,8 +1972,9 @@ that name a sprint are scheduled in that sprint; the others are not scheduled.
 **Status: Done and merged.** Planned and started on
 2026-11-05, and run to 2026-11-06. Phase card BORE-60, pull request
 [#129](https://github.com/magalz/Borealis/pull/129) from `phase/s18a-refactor-network-input`, merged by the
-owner on 2026-11-07 as merge commit `52069315d`. Every
-task card listed under "Cards delivered" is merged into the phase at its head `91ad89148`; BORE-62
+owner on 2026-11-07 (UTC) as merge commit `52069315d`. Every
+task card listed under "Cards delivered" is merged into the phase at `91ad89148`; the phase went on to
+`09deeab32` (review fixes, shared test rigs and the round results), which #129 merged. BORE-62
 only ran a proof and has no commit. The marker counts below are at `91ad89148`: the multi-line search
 for `Sprint 1[23]` finds no `(Sprint 12 backlog)` or `(Sprint 13 backlog)` marker, and 52
 `(Sprint 18c backlog)` and 13 `(Sprint 18d backlog)` labels stand. The device round ran on 2026-11-06, and its
@@ -2176,8 +2179,8 @@ The numbers of the later sprints do not change.
 Started on 2026-11-11, in two pull requests, with both Phase cards: BORE-105 for 18b-1 and BORE-86 for 18b-2.
 18b-1 was merged by the owner on 2026-11-12 as #134 (`1820fef40`). The code of 18b-2 is in the phase at
 `d44b4292e`, with green CI there; its pull request [#139](https://github.com/magalz/Borealis/pull/139) is not
-merged into `main` yet. The sprint paused from 2026-11-14 to 2026-12-23 on a usage limit, with only these docs
-left. On 2026-12-23 the owner reported that the picture-and-sound device round passed (see below). Split from
+merged into `main` yet. The sprint paused from 2026-11-14 to 2026-12-23 on a usage limit, with only its docs
+(BORE-166) left. On 2026-12-23 the owner reported that the picture-and-sound device round passed (see below). Split from
 Sprint 18 by the owner on 2026-11-05; see
 [Sprint 18a](#sprint-18a-refactor-of-the-converted-code-network-host-and-input).
 
@@ -2197,8 +2200,10 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
 - **MoonBridge and VideoDecoderRenderer** (`nvstream/jni/MoonBridge.kt`, 8 places, and
   `nvstream/av/video/VideoDecoderRenderer.kt`, 1 place) are bound to the JNI, so they are relabeled
   `(Sprint 18c backlog)` and not refactored. See [Sprint 18c](#sprint-18c-the-behaviour-bound-places-of-the-converted-code).
-  The `VideoDecoderRenderer` marker is a `(Sprint 12 backlog)` one, so the relabel sweep of
-  [Sprint 18a](#sprint-18a-refactor-of-the-converted-code-network-host-and-input) (BORE-84) took it.
+  **Done in Sprint 18b-2 (BORE-92).** In `MoonBridge`, six places carry `(Sprint 18c backlog)`, the class header
+  `(Sprint 18d backlog)`, and the rename to `capabilitySlicesPerFrame` cleared one. The class header of
+  `VideoDecoderRenderer` was still a `(Sprint 14 backlog)` marker and is now `(Sprint 18c backlog)`; its
+  decode-unit callback had been relabeled by BORE-84 in 18a.
 - **The count.** 51 `(Sprint 14 backlog)` markers were left at the end of 18a, none touched by it (the
   multi-line search of the [recount](#sprint-18a-refactor-of-the-converted-code-network-host-and-input)).
   **Done in Sprint 18b-2 (51 to 0).** At `d44b4292e` the same multi-line search finds no `(Sprint 12 backlog)`,
@@ -2219,8 +2224,8 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
   JNI; renamed `MoonBridge.CAPABILITY_SLICES_PER_FRAME` to `capabilitySlicesPerFrame`; and removed the
   `ForbiddenComment` suppressions of the inherited TODO and FIXME notes. Four Borealis-native structural
   suppressions carry a "Kept (BORE-92)" reason (`StreamSessionFactory`, `GameStreamActions`,
-  `ComputerHostRepository` and `LibraryAdapterModule`). Every structural suppression left in the App code carries
-  an 18c or 18d label, a native reason, or "Kept".
+  `ComputerHostRepository` and `LibraryAdapterModule`). Every structural suppression left in the main code of
+  `:app` (`app/src/main`) carries an 18c or 18d label, or "Kept".
 - **A8**, moved here by Sprint 16: a comment on the 7.1 mask `0x18FC` of `AndroidAudioRenderer`
   still says that the constant is hardcoded for Lollipop. Only the value is pinned, by
   `AudioRendererSetupCharacterizationTest`, "8 channels ask for the 7 point 1 surround mask".
@@ -2345,8 +2350,9 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
   - lane G, behaviour unchanged: BORE-123 to BORE-134;
   - BORE-92 (the relabel sweep) and BORE-161 (the heap of the App unit tests).
 - **Checks.** Each task had an independent review, each lane an independent merge review, and a whole-phase review
-  of `origin/main...HEAD` found nothing blocking. The App unit tests were 5,139 on lane V (`7447986ba`) and 5,236 on
-  lane G (`b4b534cdf`), with 0 failures.
+  of the phase against `main` found nothing blocking. The App unit tests were 5,139 on lane V (`7447986ba`) and 5,236 on
+  lane G (`b4b534cdf`), with 0 failures. On 2026-11-14 the load entry of `RendererRecoveryTest` ran 2,000 passes of
+  its recovery cases on `d44b4292e` with no failure (BORE-121).
 - **New findings.**
   - **BORE-121, the decoder recovery race** (Bug, fixed first in 18b-2, wave 0): when a second recovery is
     asked for right as the first ends, a waiting thread stays in the wait of the old recovery without
@@ -2375,8 +2381,8 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
       view is sent as a mouse, not as a pen.
   - **Tests and tooling, in the backlog with no sprint assigned:** BORE-159 (three one-line changes in
     `submitDecodeUnit` that no renderer test catches), BORE-162 (allocations on every key, pen and touch event
-    outside the refactored code), BORE-163 (a unit test that hangs holds a build slot for hours; the test tasks need
-    a timeout), BORE-164 (low notes on the `Game` tests) and BORE-167 (test helpers that 18b-2 duplicated).
+    outside the refactored code), BORE-163 (a unit test that hangs holds a build slot until someone stops it; the
+    test tasks need a timeout), BORE-164 (low notes on the `Game` tests) and BORE-167 (test helpers that 18b-2 duplicated).
 
 ### Sprint 18c: the behaviour-bound places of the converted code
 
@@ -3162,7 +3168,7 @@ took item (b), and each of its entries now ends with its triage id and what Spri
     Robolectric 4.17) and evicts the least recently used one. Each distinct
     `@Config(shadows = ...)` set and SDK level needs a sandbox. The phase review counted 32
     distinct sandboxes at `895d0419a`, and the `:app` test heap peaked at 1.17 GB of its 2 GB
-    (the heap is 2 GB since Sprint 13). **Done in Sprint 18b-1 (BORE-119).**
+    then (the heap was 2 GB from Sprint 13 until BORE-161 raised it to 3 GB in Sprint 18b-2). **Done in Sprint 18b-1 (BORE-119).**
 - **(d) Found in the Sprint 13 device round (2026-10-26), on the S22.** None is a Sprint 13
   regression. The results are in
   [device-validation section 18](development/device-validation.md#18-results-sprint-13).
@@ -3431,6 +3437,7 @@ test is named, none pins the item.
       Only the value is pinned: `AudioRendererSetupCharacterizationTest`, "8 channels ask for the
       7 point 1 surround mask". **A8, Sprint 16:** moved to
       [Sprint 18b](#sprint-18b-refactor-of-the-converted-code-video-audio-and-the-stream-activity-and-test-tooling).
+      **Done in Sprint 18b-2 (BORE-135).**
   - **MoonBridge** (`nvstream/jni/MoonBridge.kt` and `app/src/main/jni/moonlight-core/`):
     - `VIDEO_FORMAT_MASK_10BIT` is `0x2200` in Kotlin and `0xAA00` in `Limelight.h`, which also
       counts the 4:4:4 formats. It has no effect today, because the client never asks for them.

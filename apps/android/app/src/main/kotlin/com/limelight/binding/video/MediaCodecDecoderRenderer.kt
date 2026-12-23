@@ -95,8 +95,7 @@ private const val MIME_AVC = "video/avc"
 private const val MIME_HEVC = "video/hevc"
 private const val MIME_AV1 = "video/av01"
 
-// Converted as is from the inherited Java; LargeClass and TooManyFunctions stay because the class
-// waits for its split (Sprint 18d backlog).
+// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
 @Suppress("LargeClass", "TooManyFunctions")
 class MediaCodecDecoderRenderer(
     private val activity: Activity,

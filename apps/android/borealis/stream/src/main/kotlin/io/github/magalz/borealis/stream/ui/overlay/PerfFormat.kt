@@ -63,8 +63,9 @@ internal class PerfFormat(private val resources: Resources) {
     }
 
     /**
-     * The audio delay, for example "42 ms", or a dash until the audio track has a timestamp, with
-     * "(Bluetooth)" after it while the audio goes out over Bluetooth.
+     * The audio delay, for example "42 ms", or a dash until the audio track has a timestamp or
+     * while it holds no sound to play, with "(Bluetooth)" after it while the audio goes out over
+     * Bluetooth.
      */
     private fun audioDelay(perf: PerfSnapshot?): String {
         val delay =

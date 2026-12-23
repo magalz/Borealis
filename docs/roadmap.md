@@ -2176,13 +2176,12 @@ The numbers of the later sprints do not change.
 
 ### Sprint 18b: refactor of the converted code (video, audio and the stream activity) and test tooling
 
-**Status: Done and merged.** Started on 2026-11-11, in two pull requests, with both Phase cards: BORE-105 for 18b-1 and BORE-86 for 18b-2.
-18b-1 was merged by the owner on 2026-11-12 as #134 (`1820fef40`). 18b-2 was merged
+**Status: Done and merged.** Started on 2026-11-11, in two pull requests, with both Phase cards: BORE-105 for
+18b-1 and BORE-86 for 18b-2. 18b-1 was merged by the owner on 2026-11-12 as #134 (`1820fef40`). 18b-2 was merged
 by the owner on 2026-12-23 as [#139](https://github.com/magalz/Borealis/pull/139) (merge commit `e42bf8c9f`); its
 last code change is `d44b4292e`, and the docs (BORE-166) came after it. The sprint paused from 2026-11-14 to
 2026-12-23 on a usage limit, with only its docs left. On 2026-12-23 the owner reported that the picture-and-sound
-device round passed (see below). Split from
-Sprint 18 by the owner on 2026-11-05; see
+device round passed (see below). Split from Sprint 18 by the owner on 2026-11-05; see
 [Sprint 18a](#sprint-18a-refactor-of-the-converted-code-network-host-and-input).
 
 Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test and tooling first.
@@ -2342,8 +2341,9 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
     colour level. The likely cause is the machine's rounding of the icon edges (not confirmed). The verify
     passes. Open for the owner: a deliberate compare threshold, or one fixed recording machine, if the
     references must never move.
-- **18b-2 ends with a picture-and-sound device round.** The owner ran it on the S22 and the TV. On 2026-12-23 the
-  owner reported that everything passed, with nothing to report; no result was kept per item. The record is
+- **18b-2 ends with a picture-and-sound device round.** Its checklist covers the S22 and the TV. On 2026-12-23
+  the owner reported that the round had run and everything passed, with nothing to report; no result was kept per
+  item, and the devices were not recorded. The record is
   [section 25 of the device validation](development/device-validation.md#25-results-sprint-18b-2) (BORE-168).
 - **Cards delivered** (subtasks of BORE-86, merged into the phase at `d44b4292e`):
   - wave 0: BORE-52 and BORE-121;

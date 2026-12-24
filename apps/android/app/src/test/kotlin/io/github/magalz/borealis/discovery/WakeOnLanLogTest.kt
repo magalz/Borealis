@@ -7,7 +7,6 @@ import com.limelight.nvstream.wol.WakeOnLanSender
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.testing.line
 import io.github.magalz.borealis.testing.lines
 import java.io.IOException
 import org.junit.Assert.assertThrows
@@ -15,9 +14,9 @@ import org.junit.Rule
 import org.junit.Test
 
 /**
- * The records of a wake: a DEBUG record for each send or name that fails, and one ERROR record when
- * nothing went out. They hold only the class of the exception, because its message holds the
- * address.
+ * The records of a wake: a DEBUG record for each send or name that fails. When nothing goes out the
+ * sender throws and writes nothing more: its caller logs the failure. The records hold only the class
+ * of the exception, because its message holds the address.
  */
 class WakeOnLanLogTest {
     @get:Rule val records = RecordingLog()
@@ -55,14 +54,13 @@ class WakeOnLanLogTest {
     }
 
     @Test
-    fun `when no packet goes out there is one error record and the failure reaches the caller`() {
+    fun `when no packet goes out the failure reaches the caller, which is the one to log it`() {
         val socket = RecordingWolSocket { attempt -> IOException("refused ${attempt.target}") }
 
         val failure = assertThrows(IOException::class.java) { wake(socket) }
 
         assertThat(failure).hasMessageThat().contains("127.0.0.1")
-        assertThat(records.records.filter { it.level == LogLevel.ERROR }.map { it.line() })
-            .containsExactly("ERROR HOST Wake-on-LAN failed [(error, IOException)] null")
+        assertThat(records.records.filter { it.level == LogLevel.ERROR }).isEmpty()
         assertThat(records.lines(LogTag.HOST).filter { it == failedSend }).hasSize(2 * PORTS)
     }
 

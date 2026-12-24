@@ -32,8 +32,11 @@ class IdentityManager(c: Context) {
         fun loadUniqueId(c: Context): String? {
             LimeLog.info("Reading UID from disk")
             return try {
-                InputStreamReader(c.openFileInput(UNIQUE_ID_FILE_NAME)).use { reader ->
+                val reader = InputStreamReader(c.openFileInput(UNIQUE_ID_FILE_NAME))
+                try {
                     readUniqueId(reader)
+                } finally {
+                    closeReader(reader)
                 }
             } catch (ignored: FileNotFoundException) {
                 LimeLog.info("No UID file found")
@@ -42,6 +45,15 @@ class IdentityManager(c: Context) {
                 LimeLog.severe("Error while reading UID file")
                 e.printStackTrace()
                 null
+            }
+        }
+
+        /** A failed close comes after the read, so it must not drop the id that was read. */
+        private fun closeReader(reader: Reader) {
+            try {
+                reader.close()
+            } catch (ignored: IOException) {
+                LimeLog.warning("Error while closing UID file")
             }
         }
 

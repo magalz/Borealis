@@ -73,6 +73,7 @@ import io.github.magalz.borealis.host.launch.ConflictChoice
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.AudioOutput
 import io.github.magalz.borealis.stream.AudioOutputs
@@ -96,7 +97,6 @@ import io.github.magalz.borealis.stream.host.HeldKeys
 import io.github.magalz.borealis.stream.host.InputRoute
 import io.github.magalz.borealis.stream.host.StreamChromeHost
 import java.io.ByteArrayInputStream
-import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -1013,9 +1013,6 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace stays because the reflected Samsung
-    // call writes its failures to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun setMetaKeyCaptureState(enabled: Boolean) {
         // Android has native keyboard capture support starting in API 36.1
         if (
@@ -1044,12 +1041,13 @@ class Game :
                 } else {
                     LimeLog.warning("SemWindowManager.getInstance() returned null")
                 }
-            } catch (ignored: ClassNotFoundException) {} catch (e: NoSuchMethodException) {
-                e.printStackTrace()
-            } catch (e: InvocationTargetException) {
-                e.printStackTrace()
-            } catch (e: IllegalAccessException) {
-                e.printStackTrace()
+            } catch (ignored: ClassNotFoundException) {} catch (e: ReflectiveOperationException) {
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.APP,
+                    "Cannot change the capture of the meta keys.",
+                    throwable = e,
+                )
             }
         }
     }

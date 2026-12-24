@@ -63,7 +63,8 @@ class NvHTTP
 constructor(
     address: AddressTuple,
     httpsPort: Int,
-    // The id that the caller passes is not used: every client sends the same one.
+    // Kept (BORE-100): requests send a fixed id; the unused one leaves with NvConnection's
+    // constructor (BORE-186).
     @Suppress("UNUSED_PARAMETER", "UnusedPrivateProperty") uniqueId: String?,
     serverCert: X509Certificate?,
     cryptoProvider: LimelightCryptoProvider,
@@ -920,8 +921,8 @@ constructor(
                 "&clientHdrCapMetaDataId=NV_STATIC_METADATA_TYPE_1" +
                 "&clientHdrCapDisplayData=0x0x0x0x0x0x0x0x0x0x0"
 
-        // Print URL and content to logcat on debug builds. Not final, as in the Java: the tests
-        // switch it to reach the release path.
+        // Print URL and content to logcat on debug builds.
+        // Kept (BORE-100): HttpFailureTest switches this field by reflection; it must stay a var.
         @Suppress("VarCouldBeVal") private var verbose = BuildConfig.DEBUG
 
         private val hexArray = "0123456789ABCDEF".toCharArray()

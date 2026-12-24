@@ -38,9 +38,9 @@ private class FaultyOps(
 }
 
 /**
- * A valid identity on disk survives a failed write and a crash between the two renames of the
- * save: a load never mixes the certificate of one pair with the key of another, and it never
- * generates while a complete pair exists.
+ * A valid identity on disk survives a failed write and a crash between the two renames of the save:
+ * a load never mixes the certificate of one pair with the key of another, and it never generates
+ * while a complete pair exists.
  */
 @RunWith(RobolectricTestRunner::class)
 class AndroidCryptoProviderWriteSafetyTest {
@@ -61,7 +61,9 @@ class AndroidCryptoProviderWriteSafetyTest {
     private fun strayFiles(): List<String> =
         context.filesDir.list().orEmpty().filter { it.endsWith(".tmp") }
 
-    /** Loads with a fresh provider and checks that it used what is on disk and generated nothing. */
+    /**
+     * Loads with a fresh provider and checks that it used what is on disk and generated nothing.
+     */
     private fun loadWithoutGenerating(): AndroidCryptoProvider {
         val provider = AndroidCryptoProvider(context)
         LimeLogCapture().start().use { log ->

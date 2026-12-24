@@ -10,8 +10,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * The certificate and the key that the provider hands out are always the two halves of one pair:
- * a half that cannot be used is never kept beside a half of another pair.
+ * The certificate and the key that the provider hands out are always the two halves of one pair: a
+ * half that cannot be used is never kept beside a half of another pair.
  */
 @RunWith(RobolectricTestRunner::class)
 class AndroidCryptoProviderWholePairTest {

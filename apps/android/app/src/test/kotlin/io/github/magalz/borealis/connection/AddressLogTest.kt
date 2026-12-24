@@ -54,16 +54,33 @@ class AddressLogTest {
 
     private fun refusedPort(): Int = ServerSocket(0).use { it.localPort }
 
+    private val noAnswer =
+        "WARN LAUNCH no address of the host answered, using the first " +
+            "[(error, ConnectException)] null"
+
+    private val tryingTheNext =
+        "DEBUG LAUNCH could not resolve this address, trying the next " +
+            "[(error, ConnectException)] null"
+
     @Test
-    fun `an address that refuses the connection is logged and the first address is used`() {
+    fun `an address that refuses the connection with no other is a warning and is still used`() {
         val address = resolve(connectionTo("127.0.0.1", refusedPort()))
 
         assertThat(address.hostAddress).isEqualTo("127.0.0.1")
+        assertThat(records.lines(LogTag.LAUNCH)).containsExactly(noAnswer)
+    }
+
+    @Test
+    fun `when every address refuses the last one is a warning and the first one is used`() {
+        val addresses = InetAddress.getAllByName("localhost")
+        assumeTrue(addresses.size == 2)
+
+        val address = resolve(connectionTo("localhost", refusedPort()))
+
+        assertThat(address).isEqualTo(addresses[0])
         assertThat(records.lines(LogTag.LAUNCH))
-            .containsExactly(
-                "DEBUG LAUNCH could not resolve this address, trying the next " +
-                    "[(error, ConnectException)] null"
-            )
+            .containsExactly(tryingTheNext, noAnswer)
+            .inOrder()
     }
 
     @Test
@@ -76,11 +93,7 @@ class AddressLogTest {
 
             assertThat(address).isEqualTo(addresses[1])
         }
-        assertThat(records.lines(LogTag.LAUNCH))
-            .containsExactly(
-                "DEBUG LAUNCH could not resolve this address, trying the next " +
-                    "[(error, ConnectException)] null"
-            )
+        assertThat(records.lines(LogTag.LAUNCH)).containsExactly(tryingTheNext)
     }
 
     @Test

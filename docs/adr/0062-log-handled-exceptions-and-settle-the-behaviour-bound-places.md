@@ -28,11 +28,11 @@ Sprint 18c settles the places marked `(Sprint 18c backlog)` in the converted cod
 
 Chosen option: "Log the class in the network, pairing and identity code, and the exception everywhere else", because it keeps the stack traces that diagnose the decoder, audio, input and app failures, and keeps out of the log the messages that can hold an address.
 
-1. **A handled exception is one `BorealisLog` record, never `printStackTrace`.** The standard error stream reaches only logcat, so the log file and the diagnostic bundle miss it, and nothing redacts it. Where a `LimeLog` line beside the print says the same thing, the two become one record. A condition around the print stays. The debug-only HTTP log keeps its `LimeLog` line, which writes the URL and the error, and loses the print beside it: what that line may write is Sprint 19's.
+1. **A handled exception is one `BorealisLog` record, never `printStackTrace`.** The standard error stream reaches only logcat, so the log file and the diagnostic bundle miss it, and nothing redacts it. Where a `LimeLog` line beside the print says the same thing, the two become one record, under the tag of decision 3 and at the level of decision 2, whatever the level of the old line was. A condition around the print stays. The debug-only HTTP log keeps its `LimeLog` line, which writes the URL and the error, and loses the print beside it: what that line may write is Sprint 19's. A catch that throws again logs nothing: the place that handles the exception in the end logs it, and the author checks that it does. A catch that throws again only sometimes logs when it does not.
 2. **Level.**
    * WARN when the app handles the exception and goes on. This is the usual case.
-   * ERROR when what the user asked for fails because of it.
-   * DEBUG when it is expected or repeats (an interrupted wait, a poll of a PC that is off). Release builds write INFO and above unless the user turns "Verbose logging" on, so it cannot fill the file.
+   * ERROR when what the user asked for fails because of it, as when it ends the stream.
+   * DEBUG when it is part of normal use or repeats (an interrupted wait, a poll that fails for any reason), and for a try that a later try or a fallback of the same operation replaces. When the last try fails too, that one is WARN or ERROR. Release builds write INFO and above unless the user turns "Verbose logging" on, so it cannot fill the file.
 3. **Tag by package.** Pairing, `binding/crypto` and the client identity are PAIR, whatever package holds them. The rest goes by package:
 
    | Code | Tag |
@@ -44,17 +44,17 @@ Chosen option: "Log the class in the network, pairing and identity code, and the
    | `binding/input` | INPUT |
    | `Game`, `utils` | APP |
 
-4. **Code that talks to the network, pairs or handles the identity logs only the class of the exception** (`"error" to e.javaClass.simpleName`, as `NvConnection` and `ComputerHostRepository` do today), not its message or stack trace. The certificate of a host counts as identity, wherever it is read or written. Such a message can hold an address, and the mask for public and Tailscale addresses comes in Sprint 19. All other code logs the exception itself:
+4. **Every record with the tag HOST, PAIR or LAUNCH, and every record about the certificate of a host, has only the class of the exception** (`"error" to e.javaClass.simpleName`, as `NvConnection` and `ComputerHostRepository` do today), not its message or stack trace. The tag decides, so a place of `computers` that only writes a file follows the rule too. A record about a host's certificate keeps the tag of its package; it is in the rule because the certificate identifies the host. The message of a network exception can hold an address, and the mask for public and Tailscale addresses comes in Sprint 19. All other code logs the exception itself:
 
    | Record | Call |
    | --- | --- |
    | WARN with the exception | `BorealisLog.w(tag, message, e, fields)` |
    | ERROR with the exception | `BorealisLog.e(tag, message, e, fields)` |
-   | DEBUG with the exception | `BorealisLog.log(LogLevel.DEBUG, tag, message, listOf(fields), e)` |
+   | DEBUG with the exception | `BorealisLog.log(LogLevel.DEBUG, tag, message, throwable = e)` |
    | Class only, VERBOSE to WARN | `BorealisLog.v`, `d`, `i` or `w` `(tag, message, "error" to e.javaClass.simpleName)` |
    | Class only, ERROR | `BorealisLog.e(tag, message, null, "error" to e.javaClass.simpleName)` |
 
-5. **A generic catch is narrowed when it is known what the call throws.** Around codecs, vendor APIs and calls that are known to throw undocumented exceptions it stays, with the reason. A catch for something that cannot happen is removed when the caller could not go on anyway.
+5. **A generic catch is narrowed when it is known what the call throws.** Around codecs, vendor APIs and calls that are known to throw undocumented exceptions it stays, with the reason. A catch for something that cannot happen is removed when the caller could not go on anyway, also when it wraps the exception in another one: no Android is without AES, SHA-1 or SHA-256. A catch that wraps a failure that can happen keeps the wrapper, because a caller may expect its type.
 6. **A deprecated call is swapped when a call with the same effect exists from Android 9 (API 28)**, directly, through `androidx.core`, or behind a version check. Both sides of a check are tested. With no equal call, it stays with the reason.
 7. **A place that stays has one form:** `// Kept (BORE-N): <reason>` on the suppression, at the narrowest scope that works. `BORE-N` is the card of the task that keeps it. The signatures bound to the JNI or to a frozen interface are kept this way and do not change.
 
@@ -63,7 +63,7 @@ Chosen option: "Log the class in the network, pairing and identity code, and the
 * Good, because a handled exception reaches the log file and the diagnostic bundle, through the `Redactor`.
 * Good, because each place ends either changed or with a written reason.
 * Bad, because the stack trace of a network failure is not in the log, so the message of the record must say what was being done.
-* Bad, because the author of a change has to decide whether the code talks to the network, pairs or handles the identity.
+* Neutral: a `LimeLog` line that becomes a record moves from the tag UPSTREAM to the tag of its package.
 * Neutral: Sprint 19 can lift decision 4 when the `Redactor` masks the public and Tailscale addresses.
 * Neutral: the `(Sprint 18d backlog)` markers stay for the class splits.
 

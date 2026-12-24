@@ -119,6 +119,20 @@ class RendererSubmitH264Test : RendererTestBase() {
     }
 
     @Test
+    fun `a three byte start code is told from a four byte one by the header that follows it`() {
+        val renderer = h264()
+        // The default SPS comes out the same when it is read a byte late (profile 100, no
+        // constraint flags, level 40), so the test above cannot tell. This profile, flag and level
+        // come out different.
+        val main = original.copy(profile = 77, constraintSets = setOf(1), level = 31)
+
+        renderer.sendIdr(main.nal(H264Sps.START_CODE_3))
+
+        val expected = main.copy(numRefFrames = 1, vui = patched.vui)
+        assertThat(queued().first().hex).isEqualTo(hex(expected.nal(H264Sps.START_CODE_3) + pps))
+    }
+
+    @Test
     fun `a decoder that invalidates reference frames keeps the references of the SPS`() {
         val renderer = h264("c2.qti.avc.decoder")
 

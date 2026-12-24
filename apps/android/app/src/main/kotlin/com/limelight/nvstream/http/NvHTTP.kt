@@ -851,7 +851,7 @@ constructor(
         // Newer GFE versions will just return success even if quitting fails
         // if we're not the original requestor.
         val checkSent = System.nanoTime()
-        val runningGame = getCurrentGame(getServerInfo(true))
+        val runningGame = gameRunningAfterQuit() ?: return true
         BorealisLog.i(LogTag.HOST, "quit check answered", "ms" to elapsedMs(checkSent))
         if (runningGame != 0) {
             // Generate a synthetic GfeResponseException letting the caller know
@@ -861,6 +861,22 @@ constructor(
 
         return true
     }
+
+    private fun gameRunningAfterQuit(): Int? =
+        try {
+            getCurrentGame(getServerInfo(true))
+        } catch (e: IOException) {
+            if (isHostAnswer(e)) {
+                throw e
+            }
+            BorealisLog.w(LogTag.HOST, "quit check failed", "kind" to e.javaClass.simpleName)
+            null
+        }
+
+    private fun isHostAnswer(e: IOException): Boolean =
+        e is HostHttpResponseException ||
+            e is CertificateMismatchException ||
+            e is FileNotFoundException
 
     private fun elapsedMs(sinceNanos: Long): Long =
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos)

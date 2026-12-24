@@ -66,7 +66,7 @@ class AddressLogTest {
             "[(error, ConnectException)] null"
 
     private val tryingTheNext =
-        "DEBUG LAUNCH could not resolve this address, trying the next " +
+        "DEBUG LAUNCH could not reach this address, trying the next " +
             "[(error, ConnectException)] null"
 
     @Test

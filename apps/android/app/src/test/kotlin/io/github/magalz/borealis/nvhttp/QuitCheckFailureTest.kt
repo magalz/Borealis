@@ -11,6 +11,7 @@ import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogRecord
 import io.github.magalz.borealis.logging.LogTag
 import java.io.Closeable
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.InetAddress
 import java.net.SocketTimeoutException
@@ -205,6 +206,16 @@ class QuitCheckFailureTest {
         val error = assertThrows(HostHttpResponseException::class.java) { client(host).quitApp() }
 
         assertThat(error.errorCode).isEqualTo(503)
+        assertNoWarning()
+    }
+
+    @Test
+    fun `a check that the host answers with 404 is an answer of the host, not a network failure`() {
+        val host = host()
+        host.answer("/serverinfo", HostReply.status(404, "Not Found", ByteArray(0)), "https")
+
+        assertThrows(FileNotFoundException::class.java) { client(host).quitApp() }
+
         assertNoWarning()
     }
 

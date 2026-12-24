@@ -134,6 +134,33 @@ class StartFailuresTest {
         assertThat(listener.events.last()).isEqualTo("stageFailed serverinfo ports=3 error=0")
     }
 
+    // Without a pinned certificate the serverinfo comes over HTTP, so the version is first read
+    // when the connection accepts the server.
+    @Test
+    fun `a host without an app version fails the start with the missing field, and nothing is shown`() {
+        rig.script.serverInfoReplies +=
+            HostReply.root(
+                "<hostname>HOST</hostname>" +
+                    "<uniqueid>00000000-0000-0000-0000-000000000001</uniqueid>" +
+                    "<PairStatus>1</PairStatus><currentgame>0</currentgame>" +
+                    "<state>${HostScript.FREE}</state>"
+            )
+
+        startAndFail(rig.connection(serverCert = null))
+
+        assertThat(listener.events)
+            .containsExactly(
+                "stageStarting $DESKTOP_NAME",
+                "stageFailed serverinfo ports=3 error=0",
+            )
+            .inOrder()
+        assertThat(rig.requests()).containsExactly("http /serverinfo")
+        assertThat(startLogged().single())
+            .contains(
+                "XmlPullParserException: Missing mandatory field in host response: appversion"
+            )
+    }
+
     @Test
     fun `a certificate that is not the pinned one is a mismatch, whatever the fallback says`() {
         rig.host.identity = TestIdentities.otherHostRsa

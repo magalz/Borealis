@@ -339,7 +339,10 @@ class ControllerHandler(
             // A poll behind the reset would set the flag again: the pad retires before the reset is
             // queued, and destroy() comes only after the zero packet below
             (context as? InputDeviceContext)?.retired = true
-            backgroundThreadHandler.post { numberHasNoBattery[freedNumber] = false }
+            // A pad can go after the stop, when the thread has quit; no new pad reads the flag then
+            if (!stopped) {
+                backgroundThreadHandler.post { numberHasNoBattery[freedNumber] = false }
+            }
 
             // The PC drops the controller with the zeroed packet below, so it has no input to
             // release

@@ -727,8 +727,7 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // A try that is not thrown is replaced by the next one. One that is thrown is logged where it
-    // is handled.
+    // A try that is thrown is logged where it is handled, not here.
     private fun recordFailedTry(decoderName: String, e: Exception) {
         BorealisLog.log(
             LogLevel.DEBUG,

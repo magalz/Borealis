@@ -493,6 +493,30 @@ class UsbDriverServiceTest {
     }
 
     @Test
+    fun `stopping the service zeroes a rumbling pad before it reports it removed`() {
+        plugIn(xbox360())
+        createService()
+        binder.start()
+        val pad = heldControllers().single()
+        val connection = connections().single()
+        pad.rumble(0x7FFF, 0x7FFF)
+        var lastWriteAtRemoval = emptyList<Int>()
+        binder.setListener(
+            object : UsbDriverListener by listener {
+                override fun deviceRemoved(controller: AbstractController) {
+                    lastWriteAtRemoval = connection.writes.last().data.map { it.toInt() }
+                }
+            }
+        )
+
+        serviceController?.destroy()
+
+        // The connection records no write once it is closed: the zero also came before the close.
+        assertThat(lastWriteAtRemoval).isEqualTo(listOf(0x00, 0x08, 0x00, 0, 0, 0, 0, 0))
+        assertThat(connection.closes).isEqualTo(1)
+    }
+
+    @Test
     fun `a pad removed while the listener is replayed does not break the replay`() {
         // The input thread of a failing pad removes it while the main thread replays the list.
         plugIn(xbox360(name = "/dev/first"))

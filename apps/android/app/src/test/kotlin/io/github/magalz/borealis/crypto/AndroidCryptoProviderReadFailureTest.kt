@@ -145,4 +145,15 @@ class AndroidCryptoProviderReadFailureTest {
         val pem = checkNotNull(provider.pemEncodedClientCertificate)
         assertThat(parseCertificate(pem).encoded).isEqualTo(certificate.encoded)
     }
+
+    @Test
+    fun `the saved pair is used again as soon as it can be read`() {
+        savePairAndLeftovers()
+        AndroidCryptoProvider(context, FaultyOps(failRead = "client.crt")).clientCertificate
+
+        val provider = AndroidCryptoProvider(context)
+
+        assertThat(provider.clientCertificate?.encoded).isEqualTo(saved.certificate.encoded)
+        assertThat(provider.clientPrivateKey?.encoded).isEqualTo(saved.keyPair.private.encoded)
+    }
 }

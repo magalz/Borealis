@@ -871,10 +871,8 @@ class MediaCodecDecoderRenderer(
     }
 
     // All threads that interact with the MediaCodec instance must call this function regularly!
-    // Object.wait and Object.notifyAll are not members of Kotlin's Any, so the monitor is cast to
-    // java.lang.Object, as the Java used it.
-    // The interrupted wait prints its stack trace, as the Java did (Sprint 18c backlog).
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN", "PrintStackTrace")
+    // Kept (BORE-180): wait and notify are Object members; the monitor is cast as the Java used it.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private fun doCodecRecoveryIfRequired(quiescenceFlag: Int): Boolean {
         // NB: We cannot check 'stopping' here because we could end up bailing in a partially
         // quiesced state that will cause the quiesced threads to never wake up.
@@ -931,7 +929,12 @@ class MediaCodecDecoderRenderer(
                         )
                         (codecRecoveryMonitor as Object).wait(QUIESCE_WAIT_MS)
                     } catch (e: InterruptedException) {
-                        e.printStackTrace()
+                        BorealisLog.log(
+                            LogLevel.DEBUG,
+                            LogTag.VIDEO,
+                            "Interrupted while waiting for the codec recovery",
+                            throwable = e,
+                        )
 
                         // InterruptedException clears the thread's interrupt status. Since we can't
                         // handle that here, we will re-interrupt the thread to set the interrupt
@@ -1212,9 +1215,9 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // WindowManager.getDefaultDisplay is deprecated since API 30; the Java used it.
-    // The stack trace that the Java printed to stderr also stays as it was (Sprint 18c backlog).
-    @Suppress("DEPRECATION", "PrintStackTrace")
+    // Kept (BORE-180): WindowManager.defaultDisplay is read for appVsyncOffsetNanos, which the frame
+    // path keeps; Activity.getDisplay needs API 30.
+    @Suppress("DEPRECATION")
     override fun doFrame(frameTimeNanos: Long) {
         // Do nothing if we're stopping
         if (stopping) {
@@ -1249,7 +1252,12 @@ class MediaCodecDecoderRenderer(
                     } catch (e: IllegalStateException) {
                         // This will leak nextOutputBuffer, but there's really nothing else we can
                         // do
-                        e.printStackTrace()
+                        BorealisLog.log(
+                            LogLevel.DEBUG,
+                            LogTag.VIDEO,
+                            "Could not release an output buffer, it is leaked",
+                            throwable = e,
+                        )
                         handleDecoderException(e)
                     }
                 }
@@ -1537,8 +1545,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The stack trace that the Java printed to stderr stays as it was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     override fun stop() {
         // May be called already, but we'll call it now to be safe
         prepareForStop()
@@ -1548,7 +1554,12 @@ class MediaCodecDecoderRenderer(
             try {
                 thread.join()
             } catch (e: InterruptedException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Interrupted while waiting for the choreographer to end",
+                    throwable = e,
+                )
 
                 // InterruptedException clears the thread's interrupt status. Since we can't
                 // handle that here, we will re-interrupt the thread to set the interrupt
@@ -1561,7 +1572,12 @@ class MediaCodecDecoderRenderer(
         try {
             rendererThread?.join()
         } catch (e: InterruptedException) {
-            e.printStackTrace()
+            BorealisLog.log(
+                LogLevel.DEBUG,
+                LogTag.VIDEO,
+                "Interrupted while waiting for the renderer thread to end",
+                throwable = e,
+            )
 
             // InterruptedException clears the thread's interrupt status. Since we can't
             // handle that here, we will re-interrupt the thread to set the interrupt

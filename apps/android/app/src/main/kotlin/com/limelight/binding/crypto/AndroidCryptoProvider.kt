@@ -10,10 +10,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.io.StringWriter
 import java.math.BigInteger
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -39,9 +39,49 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
-class AndroidCryptoProvider(c: Context) : LimelightCryptoProvider {
+/** The file operations that write the identity, apart so that a test can fail each step. */
+internal interface IdentityFileOps {
+    fun write(file: File, bytes: ByteArray)
+
+    fun move(source: File, target: File)
+}
+
+internal object DiskIdentityFileOps : IdentityFileOps {
+    override fun write(file: File, bytes: ByteArray) {
+        FileOutputStream(file).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+    }
+
+    override fun move(source: File, target: File) {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+}
+
+/** The four files of the client identity and the way they are written. */
+internal class IdentityFiles(
+    val certFile: File,
+    val keyFile: File,
+    private val ops: IdentityFileOps,
+) {
+    val certTmp = File(certFile.path + ".tmp")
+    val keyTmp = File(keyFile.path + ".tmp")
+
+    @Throws(IOException::class)
+    fun save(certPem: ByteArray, keyBytes: ByteArray) {
+        ops.write(certFile, certPem)
+        ops.write(keyFile, keyBytes)
+    }
+}
+
+class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOps) :
+    LimelightCryptoProvider {
+    constructor(c: Context) : this(c, DiskIdentityFileOps)
+
     private val certFile: File
     private val keyFile: File
+    private val files: IdentityFiles
 
     private var cert: X509Certificate? = null
     private var key: PrivateKey? = null
@@ -52,6 +92,7 @@ class AndroidCryptoProvider(c: Context) : LimelightCryptoProvider {
 
         certFile = File(dataPath + File.separator + "client.crt")
         keyFile = File(dataPath + File.separator + "client.key")
+        files = IdentityFiles(certFile, keyFile, ops)
     }
 
     private fun loadFileToBytes(f: File): ByteArray? {
@@ -173,16 +214,9 @@ class AndroidCryptoProvider(c: Context) : LimelightCryptoProvider {
     @Suppress("PrintStackTrace")
     private fun saveCertKeyPair() {
         try {
-            FileOutputStream(certFile).use { certOut ->
-                FileOutputStream(keyFile).use { keyOut ->
-                    writePemCertificate(certOut)
-
-                    // Write the private out in PKCS8 format
-                    keyOut.write(checkNotNull(key).encoded)
-
-                    LimeLog.info("Saved generated key pair to disk")
-                }
-            }
+            // The private key goes out in PKCS8 format
+            files.save(pemBytes(), checkNotNull(key).encoded)
+            LimeLog.info("Saved generated key pair to disk")
         } catch (e: IOException) {
             // This isn't good because it means we'll have
             // to re-pair next time
@@ -190,21 +224,13 @@ class AndroidCryptoProvider(c: Context) : LimelightCryptoProvider {
         }
     }
 
-    private fun writePemCertificate(certOut: OutputStream) {
+    private fun pemBytes(): ByteArray {
         // Write the certificate in OpenSSL PEM format (important for the server)
         val strWriter = StringWriter()
         JcaPEMWriter(strWriter).use { pemWriter -> pemWriter.writeObject(cert) }
 
         // Line endings MUST be UNIX for the PC to accept the cert properly
-        OutputStreamWriter(certOut).use { certWriter ->
-            val pemStr = strWriter.buffer.toString()
-            for (i in pemStr.indices) {
-                val c = pemStr[i]
-                if (c != '\r') {
-                    certWriter.append(c)
-                }
-            }
-        }
+        return strWriter.toString().replace("\r", "").toByteArray(Charsets.US_ASCII)
     }
 
     override val clientCertificate: X509Certificate?

@@ -91,14 +91,11 @@ class RendererRecoveryStopRaceTest : RendererTestBase() {
             .isEqualTo(NONE)
         // A request made again after the stop would be asked for, and the threads that are left
         // would either do the recovery or wait for ever for the ones that ended.
-        assertWithMessage("the recoveries asked for or done after the stop")
-            .that(
-                log.lines().filter {
-                    it.startsWith("INFO: Decoder requires") ||
-                        it.startsWith("INFO: Decoder restart promoted") ||
-                        it.startsWith("INFO: Codec recovery attempt")
-                }
-            )
+        assertWithMessage("the recoveries asked for after the stop")
+            .that(recoveriesAsked())
+            .isEmpty()
+        assertWithMessage("the recoveries done after the stop")
+            .that(log.lines().filter { it.startsWith("INFO: Codec recovery attempt") })
             .isEmpty()
         await("the renderer thread to end") { threadNamed(RENDERER_THREAD_NAME) == null }
         assertThat(crashes).isEmpty()
@@ -156,8 +153,10 @@ class RendererRecoveryStopRaceTest : RendererTestBase() {
         assertThat(result).isEqualTo(MoonBridge.DR_NEED_IDR)
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
         assertThat(renderer.recoveryType().get()).isEqualTo(NONE)
-        assertThat(log.lines())
-            .contains("INFO: Decoder restart promoted to reset for IllegalStateException")
+        assertThat(recoveriesAsked())
+            .contains(
+                LogLevel.WARN to "Decoder restart promoted to reset for IllegalStateException"
+            )
     }
 
     @Test
@@ -232,10 +231,17 @@ class RendererRecoveryStopRaceTest : RendererTestBase() {
     private fun stopBeforeFirstRequest(failure: () -> Throwable, requested: String) {
         val renderer = stepped()
         val atRequest = AtomicInteger(UNSEEN)
-        withTriggers(
-            LogTrigger(Level.SEVERE, "") { renderer.prepareForStop() },
-            LogTrigger(Level.INFO, requested) { atRequest.set(renderer.recoveryType().get()) },
-        ) {
+        val request =
+            object : LogSink {
+                override fun write(record: io.github.magalz.borealis.logging.LogRecord) {
+                    if (record.message.startsWith(requested)) {
+                        atRequest.compareAndSet(UNSEEN, renderer.recoveryType().get())
+                    }
+                }
+            }
+        // The request is a record, not a line: the sink that reads it comes beside the collector.
+        BorealisLog.initialize(listOf(recorded, request), LogLevel.VERBOSE)
+        withTriggers(LogTrigger(Level.SEVERE, "") { renderer.prepareForStop() }) {
             ShadowRecordingVideoCodec.failNext(CodecPoint.DEQUEUE_INPUT, 1, failure)
             val input = InputCall { renderer.submit(pFrame(1)) }
             await("the request that follows the stop") { atRequest.get() != UNSEEN }

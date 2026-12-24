@@ -231,6 +231,15 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     /** The records with the video tag, oldest first. */
     protected fun videoRecords() = recorded.records.filter { it.tag == LogTag.VIDEO }
 
+    /** The recoveries that were asked for, as the level and the message of their records. */
+    protected fun recoveriesAsked() =
+        videoRecords()
+            .filter {
+                it.message.startsWith("Decoder requires") ||
+                    it.message.startsWith("Decoder restart")
+            }
+            .map { it.level to it.message }
+
     /** The same lines with the thread that wrote each, and the waits of the recoveries. */
     protected val threadLog = ThreadedLog()
 

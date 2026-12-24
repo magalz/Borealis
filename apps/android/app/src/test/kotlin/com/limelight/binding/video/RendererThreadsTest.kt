@@ -3,6 +3,7 @@ package com.limelight.binding.video
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
+import io.github.magalz.borealis.logging.LogLevel
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertThrows
@@ -33,6 +34,23 @@ class RendererThreadsTest : RendererTestBase() {
         await("the input thread to wait for an input buffer") {
             ShadowRecordingVideoCodec.dequeueInputCalls.get() >= 1
         }
+    }
+
+    // Frames that stream well
+
+    @Test
+    fun `frames that are decoded and shown add no record`() {
+        val renderer = running()
+        renderer.submit(pFrame(1))
+        await("the first frame to be shown") { events<CodecEvent.Output>().isNotEmpty() }
+        val before = recorded.records.toList()
+
+        for (number in 2..20) {
+            assertThat(renderer.submit(pFrame(number))).isEqualTo(MoonBridge.DR_OK)
+            await("frame $number to be shown") { events<CodecEvent.Output>().size >= number }
+        }
+
+        assertThat(recorded.records).isEqualTo(before)
     }
 
     // The decoder that gives no input buffer
@@ -170,7 +188,8 @@ class RendererThreadsTest : RendererTestBase() {
 
         input.result()
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
-        assertThat(log.lines()).contains("INFO: Decoder requires reset for IllegalStateException")
+        assertThat(recoveriesAsked())
+            .contains(LogLevel.WARN to "Decoder requires reset for IllegalStateException")
     }
 
     // A recovery that fails

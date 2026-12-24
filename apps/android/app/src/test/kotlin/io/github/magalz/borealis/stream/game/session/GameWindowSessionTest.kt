@@ -155,7 +155,7 @@ internal class GameWindowSessionTest : GameTestBase() {
         idle(HIDE_DELAY_MS)
         shadowOf(rig.game).setInMultiWindowMode(true)
 
-        rig.game.onMultiWindowModeChanged(true)
+        rig.game.onMultiWindowModeChanged(true, Configuration())
         idle(MULTI_WINDOW_DELAY_MS)
 
         assertThat(decorView.systemUiVisibility).isEqualTo(systemBarsShown)
@@ -166,12 +166,12 @@ internal class GameWindowSessionTest : GameTestBase() {
         rig.streaming()
         idle(HIDE_DELAY_MS)
         shadowOf(rig.game).setInMultiWindowMode(true)
-        rig.game.onMultiWindowModeChanged(true)
+        rig.game.onMultiWindowModeChanged(true, Configuration())
         idle(MULTI_WINDOW_DELAY_MS)
         assertThat(decorView.systemUiVisibility).isEqualTo(systemBarsShown)
 
         shadowOf(rig.game).setInMultiWindowMode(false)
-        rig.game.onMultiWindowModeChanged(false)
+        rig.game.onMultiWindowModeChanged(false, Configuration())
         // The bars come back after the two seconds that a report of shown bars waits, not after
         // the 50 milliseconds of the request that leaving the mode makes.
         idle(BARS_BACK_DELAY_MS + FRAME_MARGIN_MS)

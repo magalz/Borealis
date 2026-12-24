@@ -151,7 +151,7 @@ internal class GameWindowTest : GameTestBase() {
         idle(HIDE_DELAY_MS)
         barsShown(systemBarsShown)
 
-        rig.game.onMultiWindowModeChanged(true)
+        rig.game.onMultiWindowModeChanged(true, Configuration())
         assertThat(rig.game.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
             .isEqualTo(0)
         idle(MULTI_WINDOW_DELAY_MS)
@@ -162,9 +162,9 @@ internal class GameWindowTest : GameTestBase() {
     @Test
     fun `a window that leaves multi-window mode is full screen again`() {
         rig.create()
-        rig.game.onMultiWindowModeChanged(true)
+        rig.game.onMultiWindowModeChanged(true, Configuration())
 
-        rig.game.onMultiWindowModeChanged(false)
+        rig.game.onMultiWindowModeChanged(false, Configuration())
 
         assertThat(rig.game.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
             .isNotEqualTo(0)

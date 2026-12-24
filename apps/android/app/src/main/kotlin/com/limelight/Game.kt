@@ -37,6 +37,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import com.limelight.binding.PlatformBinding
@@ -503,7 +504,7 @@ class Game :
         }
 
         // Start our HDR checklist
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
         val hdrCaps = display.hdrCapabilities
 
         // We must now ensure our display is compatible with HDR10
@@ -894,7 +895,7 @@ class Game :
     // Kept (BORE-182): locking the orientation is behaviour that the user sees.
     @SuppressLint("SourceLockedOrientationActivity")
     private fun setPreferredOrientationForCurrentDisplay() {
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
 
         // For semi-square displays, we use more complex logic to determine which orientation to use
         // (if any)
@@ -1118,7 +1119,7 @@ class Game :
             return false
         }
 
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
         for (candidate in display.supportedModes) {
             // Ignore insets if this is an exact match for the display resolution
             if (isModeSize(width, height, candidate)) {
@@ -1198,7 +1199,7 @@ class Game :
         }
 
     private fun prepareDisplayForRendering(): Float {
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
 
         val bestMode = pickBestDisplayMode(display)
 
@@ -1382,7 +1383,7 @@ class Game :
         } else {
             // Use the lower of the current refresh rate and the selected refresh rate.
             // The preferred refresh rate may not actually be applied (ex: Battery Saver mode).
-            min(windowManager.defaultDisplay.refreshRate, displayRefreshRate)
+            min(ContextCompat.getDisplayOrDefault(this).refreshRate, displayRefreshRate)
         }
     }
 

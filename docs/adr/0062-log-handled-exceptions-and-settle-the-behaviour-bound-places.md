@@ -28,7 +28,7 @@ Sprint 18c settles the places marked `(Sprint 18c backlog)` in the converted cod
 
 Chosen option: "Log the class in the network, pairing and identity code, and the exception everywhere else", because it keeps the stack traces that diagnose the decoder, audio, input and app failures, and keeps out of the log the messages that can hold an address.
 
-1. **A handled exception is one `BorealisLog` record, never `printStackTrace`.** The standard error stream reaches only logcat, so the log file and the diagnostic bundle miss it, and nothing redacts it. Where a `LimeLog` line beside the print says the same thing, the two become one record. A condition around the print (the debug-only HTTP log) stays.
+1. **A handled exception is one `BorealisLog` record, never `printStackTrace`.** The standard error stream reaches only logcat, so the log file and the diagnostic bundle miss it, and nothing redacts it. Where a `LimeLog` line beside the print says the same thing, the two become one record. A condition around the print stays. The debug-only HTTP log keeps its `LimeLog` line, which writes the URL and the error, and loses the print beside it: what that line may write is Sprint 19's.
 2. **Level.**
    * WARN when the app handles the exception and goes on. This is the usual case.
    * ERROR when what the user asked for fails because of it.
@@ -44,7 +44,7 @@ Chosen option: "Log the class in the network, pairing and identity code, and the
    | `binding/input` | INPUT |
    | `Game`, `utils` | APP |
 
-4. **Code that talks to the network, pairs or handles the identity logs only the class of the exception** (`"error" to e.javaClass.simpleName`, as `NvConnection` and `ComputerHostRepository` do today), not its message or stack trace. Such a message can hold an address, and the mask for public and Tailscale addresses comes in Sprint 19. All other code logs the exception itself:
+4. **Code that talks to the network, pairs or handles the identity logs only the class of the exception** (`"error" to e.javaClass.simpleName`, as `NvConnection` and `ComputerHostRepository` do today), not its message or stack trace. The certificate of a host counts as identity, wherever it is read or written. Such a message can hold an address, and the mask for public and Tailscale addresses comes in Sprint 19. All other code logs the exception itself:
 
    | Record | Call |
    | --- | --- |

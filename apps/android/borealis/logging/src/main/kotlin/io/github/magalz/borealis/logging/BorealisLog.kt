@@ -4,6 +4,8 @@ package io.github.magalz.borealis.logging
  * Process-wide logging facade. Records are redacted and then fanned out to the configured sinks.
  * Until [initialize] is called, records are dropped. Logging never throws.
  */
+// Kept (BORE-177): the facade has one function for each level, and two for WARN.
+@Suppress("TooManyFunctions")
 object BorealisLog {
     private data class State(
         val sinks: List<LogSink>,
@@ -99,6 +101,13 @@ object BorealisLog {
 
     fun w(tag: LogTag, message: String, vararg fields: Pair<String, Any?>) =
         log(LogLevel.WARN, tag, message, fields.asList())
+
+    fun w(
+        tag: LogTag,
+        message: String,
+        throwable: Throwable,
+        vararg fields: Pair<String, Any?>,
+    ) = log(LogLevel.WARN, tag, message, fields.asList(), throwable)
 
     fun e(
         tag: LogTag,

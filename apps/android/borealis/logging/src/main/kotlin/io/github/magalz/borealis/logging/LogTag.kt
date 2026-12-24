@@ -8,6 +8,7 @@ enum class LogTag {
     LAUNCH,
     RTSP,
     VIDEO,
+    AUDIO,
     PYROWAVE,
     INPUT,
     REST,

@@ -89,3 +89,4 @@ Never rewrite an accepted ADR to change its decision. If a decision changes, wri
 | 0059 | [Convert the inherited Java to Kotlin](0059-convert-the-inherited-java-to-kotlin.md) | accepted | 2026-10-23 |
 | 0060 | [Convert MoonBridge to a Kotlin object](0060-convert-moonbridge-to-a-kotlin-object.md) | accepted | 2026-10-26 |
 | 0061 | [Show the glass and the animated background in the stream](0061-glass-and-the-animated-background-in-the-stream.md) | accepted | 2026-10-28 |
+| 0062 | [Log handled exceptions, and settle the behaviour-bound places of the converted code](0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md) | accepted | 2026-12-24 |

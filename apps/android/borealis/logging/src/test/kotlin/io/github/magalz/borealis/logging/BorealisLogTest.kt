@@ -192,6 +192,40 @@ class BorealisLogTest {
     }
 
     @Test
+    fun `a warning with an exception carries the message, the fields and the stack trace`() {
+        BorealisLog.initialize(listOf(sink), clock = { 42L })
+        val failure = IllegalStateException("socket closed")
+
+        BorealisLog.w(LogTag.VIDEO, "decoder not released", failure, "codec" to "hevc", "try" to 2)
+
+        val record = sink.records.single()
+        assertThat(record.level).isEqualTo(LogLevel.WARN)
+        assertThat(record.message).isEqualTo("decoder not released")
+        assertThat(record.fields).containsExactly("codec" to "hevc", "try" to "2").inOrder()
+        assertThat(record.stackTrace).isEqualTo(failure.stackTraceToString())
+    }
+
+    @Test
+    fun `a warning keeps the secrets of the exception out of the stack trace`() {
+        BorealisLog.initialize(listOf(sink))
+
+        BorealisLog.w(LogTag.REST, "request failed", IllegalStateException("bad token=hunter2"))
+
+        val stack = sink.records.single().stackTrace
+        assertThat(stack).startsWith("java.lang.IllegalStateException: bad token=[REDACTED]")
+        assertThat(stack).doesNotContain("hunter2")
+    }
+
+    @Test
+    fun `a warning with fields only has no stack trace`() {
+        BorealisLog.initialize(listOf(sink))
+
+        BorealisLog.w(LogTag.HOST, "slow", "rtt" to 120)
+
+        assertThat(sink.records.single().stackTrace).isNull()
+    }
+
+    @Test
     fun `field names are sanitised`() {
         BorealisLog.initialize(listOf(sink))
 

@@ -16,9 +16,11 @@ import com.limelight.nvstream.input.ControllerPacket.LB_FLAG
 import com.limelight.nvstream.input.ControllerPacket.PLAY_FLAG
 import com.limelight.nvstream.input.ControllerPacket.SPECIAL_BUTTON_FLAG
 import com.limelight.nvstream.input.ControllerPacket.TOUCHPAD_FLAG
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.OwnedResources
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,34 +35,27 @@ import org.robolectric.RobolectricTestRunner
 class ButtonTimingCharacterizationTest {
     @get:Rule val owned = OwnedResources()
     @get:Rule val rig = EventsRig()
+    @get:Rule val log = RecordingLog()
     private val pad = rig.addPad(7)
 
     // ----- The wait before a short press goes up -----
 
-    /** Runs [block] with the error stream captured; answers what was written to it. */
-    private fun errorOutput(block: () -> Unit): String {
-        val original = System.err
-        val captured = ByteArrayOutputStream()
-        System.setErr(PrintStream(captured, true))
-        try {
-            block()
-        } finally {
-            System.setErr(original)
+    /** The records of the input code that say a wait was interrupted. */
+    private fun interrupted(): List<LogRecord> =
+        log.records.filter {
+            it.tag == LogTag.INPUT && it.stackTrace.orEmpty().contains("InterruptedException")
         }
-        return captured.toString()
-    }
 
     /**
      * Lets go of A as if it had been held for [heldMs] and answers whether the handler tried to
-     * wait, which an interrupted thread shows: the wait throws and the handler prints the error.
+     * wait, which an interrupted thread shows: the wait throws and the handler logs the error.
      */
     private fun waited(heldMs: Long): Boolean {
+        val before = interrupted().size
         Thread.currentThread().interrupt()
         try {
-            val output = errorOutput {
-                pad.release(KEYCODE_BUTTON_A, at = rig.now, downTime = rig.now - heldMs)
-            }
-            return "InterruptedException" in output
+            pad.release(KEYCODE_BUTTON_A, at = rig.now, downTime = rig.now - heldMs)
+            return interrupted().size > before
         } finally {
             // The handler puts the interrupt flag back, so this test must clear it.
             assertThat(Thread.interrupted()).isTrue()
@@ -98,7 +93,7 @@ class ButtonTimingCharacterizationTest {
     }
 
     @Test
-    fun `an interrupted wait still sends the release and leaves the thread interrupted`() {
+    fun `an interrupted wait is one debug record, sends the release and stays interrupted`() {
         pad.press(KEYCODE_BUTTON_A)
 
         Thread.currentThread().interrupt()
@@ -112,6 +107,7 @@ class ButtonTimingCharacterizationTest {
 
         assertThat(handled).isTrue()
         assertThat(rig.buttons()).containsExactly(A_FLAG, 0).inOrder()
+        assertThat(interrupted().map { it.level }).containsExactly(LogLevel.DEBUG)
     }
 
     @Test

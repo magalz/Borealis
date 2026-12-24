@@ -69,7 +69,8 @@ class ManagerLifecycleCharacterizationTest {
 
         assertThat(id).matches("[0-9a-f]{16}")
         assertThat(File(rig.app.filesDir, UNIQUE_ID_FILE).readText()).isEqualTo(id)
-        assertThat(log.lines()).contains("INFO: UID is now: $id")
+        assertThat(log.lines()).contains("INFO: UID is ready")
+        assertThat(log.lines().filter { id in it }).isEmpty()
     }
 
     @Test

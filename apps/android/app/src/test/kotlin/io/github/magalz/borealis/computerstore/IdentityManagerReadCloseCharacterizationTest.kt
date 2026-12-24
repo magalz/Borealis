@@ -57,7 +57,7 @@ class IdentityManagerReadCloseCharacterizationTest {
             .containsExactly(
                 "INFO: Reading UID from disk",
                 "WARNING: Error while closing UID file",
-                "INFO: UID is now: 0123456789abcdef",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -76,7 +76,7 @@ class IdentityManagerReadCloseCharacterizationTest {
                 "WARNING: Error while closing UID file",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -94,7 +94,7 @@ class IdentityManagerReadCloseCharacterizationTest {
                 "INFO: Reading UID from disk",
                 "WARNING: UID file data is not hex digits, the saved id is kept",
                 "WARNING: Error while closing UID file",
-                "INFO: UID is now: ABCDEF 0123 xyz!",
+                "INFO: UID is ready",
             )
             .inOrder()
     }

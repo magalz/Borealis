@@ -51,7 +51,7 @@ class IdentityManagerCharacterizationTest {
         assertThat(identity.uniqueId).isEqualTo(FIXTURE_UNIQUE_ID)
         assertThat(idFile.readText()).isEqualTo(FIXTURE_UNIQUE_ID)
         assertThat(lines())
-            .containsExactly("INFO: Reading UID from disk", "INFO: UID is now: $FIXTURE_UNIQUE_ID")
+            .containsExactly("INFO: Reading UID from disk", "INFO: UID is ready")
             .inOrder()
     }
 
@@ -76,7 +76,7 @@ class IdentityManagerCharacterizationTest {
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -90,8 +90,24 @@ class IdentityManagerCharacterizationTest {
         assertThat(second).isEqualTo(first)
         assertThat(idFile.readText()).isEqualTo(first)
         assertThat(lines().takeLast(2))
-            .containsExactly("INFO: Reading UID from disk", "INFO: UID is now: $first")
+            .containsExactly("INFO: Reading UID from disk", "INFO: UID is ready")
             .inOrder()
+    }
+
+    @Test
+    fun `no log line holds the id that was generated`() {
+        val identity = IdentityManager(context)
+
+        assertThat(lines().filter { identity.uniqueId in it }).isEmpty()
+    }
+
+    @Test
+    fun `no log line holds the id that was loaded`() {
+        installFixture(UNIQUE_ID_FILE, idFile)
+
+        IdentityManager(context)
+
+        assertThat(lines().filter { FIXTURE_UNIQUE_ID in it }).isEmpty()
     }
 
     @Test
@@ -137,7 +153,7 @@ class IdentityManagerCharacterizationTest {
                 "SEVERE: UID file data is truncated",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -162,7 +178,7 @@ class IdentityManagerCharacterizationTest {
         assertThat(identity.uniqueId).isEqualTo("0123456789abcdef")
         assertThat(idFile.readText()).isEqualTo("0123456789abcdefEXTRA")
         assertThat(lines())
-            .containsExactly("INFO: Reading UID from disk", "INFO: UID is now: 0123456789abcdef")
+            .containsExactly("INFO: Reading UID from disk", "INFO: UID is ready")
             .inOrder()
     }
 
@@ -182,7 +198,7 @@ class IdentityManagerCharacterizationTest {
             .containsExactly(
                 "INFO: Reading UID from disk",
                 "WARNING: UID file data is not hex digits, the saved id is kept",
-                "INFO: UID is now: ABCDEF 0123 xyz!",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -321,7 +337,7 @@ class IdentityManagerCharacterizationTest {
                 "SEVERE: Error while reading UID file",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -340,7 +356,7 @@ class IdentityManagerCharacterizationTest {
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
                 "SEVERE: Error while writing UID file",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -361,7 +377,7 @@ class IdentityManagerCharacterizationTest {
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
                 "SEVERE: Error while writing UID file",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
@@ -383,7 +399,7 @@ class IdentityManagerCharacterizationTest {
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
                 "SEVERE: Error while writing UID file",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }

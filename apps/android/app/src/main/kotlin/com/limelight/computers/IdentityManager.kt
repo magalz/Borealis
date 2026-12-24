@@ -16,7 +16,7 @@ class IdentityManager(c: Context) {
     init {
         uniqueId = loadUniqueId(c) ?: generateNewUniqueId(c)
 
-        LimeLog.info("UID is now: $uniqueId")
+        LimeLog.info("UID is ready")
     }
 
     private companion object {

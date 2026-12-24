@@ -5,6 +5,8 @@ import android.content.Context
 import android.util.Base64
 import com.limelight.LimeLog
 import com.limelight.nvstream.http.LimelightCryptoProvider
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -187,9 +189,10 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         pemCertBytes = pair.pem
     }
 
-    // Converted as is from the inherited Java; the TrulyRandom lint suppression and the generic
-    // RuntimeException that wraps every failure stay as they were (Sprint 18c backlog).
+    // Kept (BORE-178): the lint rule is about the random source of Android before 4.4.
     @SuppressLint("TrulyRandom")
+    // Kept (BORE-178): BouncyCastle throws undocumented exceptions, and the RuntimeException wraps
+    // failures that can happen.
     @Suppress("TooGenericExceptionCaught", "TooGenericExceptionThrown")
     private fun generateCertKeyPair() {
         val snBytes = ByteArray(SERIAL_BYTES)
@@ -255,9 +258,6 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         saveCertKeyPair()
     }
 
-    // Converted as is from the inherited Java; the stack trace that it prints to the standard error
-    // stream stays as it was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun saveCertKeyPair() {
         try {
             // The private key goes out in PKCS8 format
@@ -266,8 +266,11 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         } catch (e: IOException) {
             // The generated pair stays in memory for this run, and a pair that is
             // complete on disk is recovered by the next load
-            LimeLog.severe("Error while saving the generated key pair")
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.PAIR,
+                "Error while saving the generated key pair",
+                "error" to e.javaClass.simpleName,
+            )
         }
     }
 
@@ -356,8 +359,7 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
          * The pair that [certBytes] and [keyBytes] hold, or null when either is missing, corrupt or
          * not the half of the same pair. Nothing is kept in memory here.
          */
-        // Converted as is from the inherited Java; the RuntimeException that wraps the cause of a
-        // missing algorithm stays as it was (Sprint 18c backlog).
+        // Kept (BORE-178): ADR 0062 does not list RSA as always present, so the wrapper stays.
         @Suppress("TooGenericExceptionThrown")
         private fun parsePair(certBytes: ByteArray?, keyBytes: ByteArray?): LoadedPair? {
             if (certBytes == null || keyBytes == null) {

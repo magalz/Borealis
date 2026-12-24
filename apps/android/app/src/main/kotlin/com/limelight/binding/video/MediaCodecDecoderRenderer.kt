@@ -2186,14 +2186,7 @@ class MediaCodecDecoderRenderer(
             str += "AVC Decoder: " + (avcDecoder?.name ?: "(none)") + DELIMITER
             str += "HEVC Decoder: " + (hevcDecoder?.name ?: "(none)") + DELIMITER
             str += "AV1 Decoder: " + (av1Decoder?.name ?: "(none)") + DELIMITER
-            if (avcDecoder != null) {
-                val avcCaps =
-                    avcDecoder
-                        .getCapabilitiesForType("video/avc")
-                        .videoCapabilities
-                        .orNpe("The AVC video capabilities")
-                str += rangeLines("AVC", avcCaps, renderer)
-            }
+            str += optionalDecoderLines("AVC", avcDecoder, "video/avc", renderer)
             str += optionalDecoderLines("HEVC", hevcDecoder, "video/hevc", renderer)
             str += optionalDecoderLines("AV1", av1Decoder, "video/av01", renderer)
             str += settingsLines(renderer)
@@ -2243,8 +2236,8 @@ class MediaCodecDecoderRenderer(
             return str
         }
 
-        // BOREALIS: an HEVC or AV1 decoder may be one that throws for its capabilities, which has
-        // none to report
+        // BOREALIS: an AVC, HEVC or AV1 decoder may be one that throws for its capabilities, which
+        // has none to report
         private fun optionalDecoderLines(
             label: String,
             decoder: MediaCodecInfo?,

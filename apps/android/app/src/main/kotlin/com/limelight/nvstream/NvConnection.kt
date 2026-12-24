@@ -49,7 +49,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
-import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.Semaphore
@@ -69,9 +68,6 @@ import org.xmlpull.v1.XmlPullParserException
 // What is left of the inherited Java's suppressions waits for later sprints:
 // - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split, and until
 //   then the constructor has the seven parameters of the Java (Sprint 18d backlog).
-// - PrintStackTrace and TooGenericExceptionThrown: the stack traces that the Java prints to stderr
-//   and the RuntimeException that wraps the cause of a missing AES provider stay as they were
-//   (Sprint 18c backlog).
 @Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
 open class NvConnection(
     // Context parameters
@@ -1348,19 +1344,13 @@ open class NvConnection(
         private const val STATUS_MINIMIZED = 525
         private const val STATUS_NOT_YOUR_SESSION_TO_QUIT = 599
 
-        @Suppress("PrintStackTrace", "TooGenericExceptionThrown")
         private fun generateRiAesKey(): SecretKey {
-            try {
-                val keyGen = KeyGenerator.getInstance("AES")
+            val keyGen = KeyGenerator.getInstance("AES")
 
-                // RI keys are 128 bits
-                keyGen.init(AES_KEY_BITS)
+            // RI keys are 128 bits
+            keyGen.init(AES_KEY_BITS)
 
-                return keyGen.generateKey()
-            } catch (e: NoSuchAlgorithmException) {
-                e.printStackTrace()
-                throw RuntimeException(e)
-            }
+            return keyGen.generateKey()
         }
 
         private fun generateRiKeyId(): Int = SecureRandom().nextInt()

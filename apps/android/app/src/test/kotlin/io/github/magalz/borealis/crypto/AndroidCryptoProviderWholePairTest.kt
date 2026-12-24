@@ -48,8 +48,6 @@ class AndroidCryptoProviderWholePairTest {
         assertThat(certificate.encoded).isNotEqualTo(saved.certificate.encoded)
         assertThat(key.encoded).isNotEqualTo(saved.keyPair.private.encoded)
         assertSamePair(certificate, key)
-        // The save failed, so the old certificate is still on disk beside the corrupt key, and it
-        // is neither used nor handed out as the PEM of the new key.
         assertThat(certFile.readBytes()).isEqualTo(saved.pem)
         assertThat(provider.pemEncodedClientCertificate).isNull()
     }

@@ -37,24 +37,21 @@ class AndroidCryptoProviderWholePairTest {
     }
 
     @Test
-    fun `a corrupt key beside an unwritable certificate file still gives one pair in memory`() {
+    fun `a corrupt key beside a certificate that cannot be renamed still gives one pair in memory`() {
         writeIdentity(certFile, keyFile, saved)
         keyFile.writeText("this is not a key")
-        certFile.setReadOnly()
 
-        try {
-            val provider = AndroidCryptoProvider(context)
-            val certificate = checkNotNull(provider.clientCertificate)
-            val key = checkNotNull(provider.clientPrivateKey)
+        val provider = AndroidCryptoProvider(context, FaultyOps(failMoveTo = "client.crt"))
+        val certificate = checkNotNull(provider.clientCertificate)
+        val key = checkNotNull(provider.clientPrivateKey)
 
-            assertThat(certificate.encoded).isNotEqualTo(saved.certificate.encoded)
-            assertSamePair(certificate, key)
-            provider.pemEncodedClientCertificate?.let {
-                assertThat(parseCertificate(it).encoded).isEqualTo(certificate.encoded)
-            }
-        } finally {
-            certFile.setWritable(true)
-        }
+        assertThat(certificate.encoded).isNotEqualTo(saved.certificate.encoded)
+        assertThat(key.encoded).isNotEqualTo(saved.keyPair.private.encoded)
+        assertSamePair(certificate, key)
+        // The save failed, so the old certificate is still on disk beside the corrupt key, and it
+        // is neither used nor handed out as the PEM of the new key.
+        assertThat(certFile.readBytes()).isEqualTo(saved.pem)
+        assertThat(provider.pemEncodedClientCertificate).isNull()
     }
 
     @Test

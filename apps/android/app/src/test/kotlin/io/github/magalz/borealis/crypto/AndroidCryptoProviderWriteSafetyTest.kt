@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
  * File operations of the disk that fail at one step: a write to the file named [failWrite], which
  * leaves half of the bytes behind as a full disk does, or a move onto the file named [failMoveTo].
  */
-private class FaultyOps(
+internal class FaultyOps(
     private val failWrite: String? = null,
     private val failMoveTo: String? = null,
 ) : IdentityFileOps {

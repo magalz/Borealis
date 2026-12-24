@@ -19,8 +19,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class HeldThroughCaptureTest {
     @get:Rule val rig = ControllerHandlerRig()
-    // Made on first use: a connected USB pad is what isMouseEmulationOnAnyPad reads, not the
-    // default context
+    // Made on first use, so the system pad tests run with no USB pad connected
     private val pad by lazy {
         FakeUsbController(1, rig.handler).also { rig.handler.deviceAdded(it) }
     }

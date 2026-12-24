@@ -3599,7 +3599,7 @@ class Game :
             // when the spinner gets displayed. On Android Q, even now
             // is too early to capture. We will delay 500 ms to allow
             // the spinner to dismiss before capturing.
-            val h = Handler()
+            val h = Handler(Looper.getMainLooper())
             h.postDelayed({ setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
 
             // Keep the display on

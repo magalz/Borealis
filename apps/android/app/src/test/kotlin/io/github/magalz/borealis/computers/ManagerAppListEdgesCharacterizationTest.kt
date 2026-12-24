@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
  * Two edges of the app list poller of the inherited `ComputerManagerService` that the tests of
  * `ManagerAppListCharacterizationTest` leave out: a poller that runs while nobody listens, and an
  * answer to the request for the app list that is not a document (an answer with no body ends in a
- * parse error, so the poller never reaches its log line for an app list that has no text).
+ * parse error, so the poller never treats it as an app list).
  *
  * Characterization: these tests pass on the code before the refactor of the poller (BORE-76).
  */

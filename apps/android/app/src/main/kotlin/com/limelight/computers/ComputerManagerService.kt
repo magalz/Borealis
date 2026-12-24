@@ -1049,8 +1049,6 @@ class ComputerManagerService : Service() {
                 }
 
                 keepAppList(appList)
-            } else if (appList.isEmpty()) {
-                LimeLog.warning("Null app list received from ${computer.uuid}")
             }
 
             return emptyResponses

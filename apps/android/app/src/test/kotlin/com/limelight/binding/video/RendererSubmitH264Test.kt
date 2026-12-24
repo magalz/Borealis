@@ -119,6 +119,20 @@ class RendererSubmitH264Test : RendererTestBase() {
     }
 
     @Test
+    fun `a three byte start code is told from a four byte one by the header that follows it`() {
+        val renderer = h264()
+        // The default SPS comes out the same when it is read a byte late (profile 100, no
+        // constraint flags, level 40), so the test above cannot tell. This profile, flag and level
+        // come out different.
+        val main = original.copy(profile = 77, constraintSets = setOf(1), level = 31)
+
+        renderer.sendIdr(main.nal(H264Sps.START_CODE_3))
+
+        val expected = main.copy(numRefFrames = 1, vui = patched.vui)
+        assertThat(queued().first().hex).isEqualTo(hex(expected.nal(H264Sps.START_CODE_3) + pps))
+    }
+
+    @Test
     fun `a decoder that invalidates reference frames keeps the references of the SPS`() {
         val renderer = h264("c2.qti.avc.decoder")
 
@@ -443,6 +457,41 @@ class RendererSubmitH264Test : RendererTestBase() {
 
         assertThat(result).isEqualTo(MoonBridge.DR_OK)
         assertThat(queued().single().hex).isEqualTo(hex(bytes("00000001 419a 0011 22")))
+    }
+
+    /** [unit] in an array [extra] bytes longer than the unit, as a reused native buffer comes. */
+    private fun MediaCodecDecoderRenderer.submitPadded(unit: DecodeUnit, extra: Int = 16): Int =
+        submitDecodeUnit(
+            unit.data + ByteArray(extra) { 0xff.toByte() },
+            unit.data.size,
+            unit.type,
+            unit.frameNumber,
+            unit.frameType,
+            0.toChar(),
+            0,
+            0,
+        )
+
+    @Test
+    fun `a PPS in an array longer than the unit is held only up to the length`() {
+        val renderer = h264()
+        renderer.submit(sps(original.nal()))
+
+        renderer.submitPadded(h264Pps())
+        renderer.submit(idrSlice())
+
+        assertThat(queued().first().hex).isEqualTo(hex(patched.nal() + pps))
+    }
+
+    @Test
+    fun `an SPS in an array longer than the unit is rewritten without the extra bytes`() {
+        val renderer = h264()
+
+        renderer.submitPadded(sps(original.nal()))
+        renderer.submit(h264Pps())
+        renderer.submit(idrSlice())
+
+        assertThat(queued().first().hex).isEqualTo(hex(patched.nal() + pps))
     }
 
     @Test

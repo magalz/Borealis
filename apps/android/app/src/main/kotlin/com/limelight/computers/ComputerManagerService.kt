@@ -1039,10 +1039,7 @@ class ComputerManagerService : Service() {
                 // response a few times in a row, we'll go ahead and believe it.
                 emptyResponses++
             }
-            if (
-                appList.isNotEmpty() &&
-                    (list.isNotEmpty() || emptyResponses >= EMPTY_LIST_THRESHOLD)
-            ) {
+            if (list.isNotEmpty() || emptyResponses >= EMPTY_LIST_THRESHOLD) {
                 // Reset empty count if it wasn't empty this time
                 if (list.isNotEmpty()) {
                     emptyResponses = 0

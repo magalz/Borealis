@@ -23,6 +23,8 @@ internal class FaultyOps(
     private val failWrite: String? = null,
     private val failMoveTo: String? = null,
 ) : IdentityFileOps {
+    override fun read(file: File): ByteArray = DiskIdentityFileOps.read(file)
+
     override fun write(file: File, bytes: ByteArray) {
         if (file.name == failWrite) {
             file.writeBytes(bytes.copyOf(bytes.size / 2))

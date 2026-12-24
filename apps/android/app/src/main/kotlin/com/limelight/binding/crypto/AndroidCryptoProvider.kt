@@ -9,7 +9,6 @@ import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogTag
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.StringWriter
@@ -43,14 +42,18 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.openssl.jcajce.JcaPEMWriter
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
-/** The file operations that write the identity, apart so that a test can fail each step. */
+/** The file operations of the identity, apart so that a test can fail each step. */
 internal interface IdentityFileOps {
+    @Throws(IOException::class) fun read(file: File): ByteArray
+
     fun write(file: File, bytes: ByteArray)
 
     fun move(source: File, target: File)
 }
 
 internal object DiskIdentityFileOps : IdentityFileOps {
+    override fun read(file: File): ByteArray = file.readBytes()
+
     override fun write(file: File, bytes: ByteArray) {
         FileOutputStream(file).use { out ->
             out.write(bytes)
@@ -113,8 +116,8 @@ internal class IdentityFiles(
 /** A certificate, the key of its pair and the PEM bytes of the certificate, read from disk. */
 private class LoadedPair(val cert: X509Certificate, val key: PrivateKey, val pem: ByteArray)
 
-class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOps) :
-    LimelightCryptoProvider {
+class AndroidCryptoProvider
+internal constructor(c: Context, private val ops: IdentityFileOps) : LimelightCryptoProvider {
     constructor(c: Context) : this(c, DiskIdentityFileOps)
 
     private val certFile: File
@@ -139,11 +142,9 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         }
 
         return try {
-            FileInputStream(f).use { fin ->
-                val fileData = ByteArray(f.length().toInt())
-                // A short read is a failure to read
-                if (fin.read(fileData).toLong() != f.length()) null else fileData
-            }
+            val fileData = ops.read(f)
+            // A short read is a failure to read
+            if (fileData.size.toLong() != f.length()) null else fileData
         } catch (ignored: IOException) {
             null
         }

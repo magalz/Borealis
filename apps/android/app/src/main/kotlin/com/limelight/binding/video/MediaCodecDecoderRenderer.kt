@@ -973,8 +973,6 @@ class MediaCodecDecoderRenderer(
         synchronized(decodeTimeTracker) { decodeTimeTracker.clear() }
     }
 
-    // The printed stack traces stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun restartCodec() {
         // For "recoverable" exceptions, we can just stop, reconfigure, and restart.
         if (codecRecoveryType.get() == CR_RECOVERY_TYPE_RESTART) {
@@ -984,12 +982,21 @@ class MediaCodecDecoderRenderer(
                 configureAndStartDecoder(configuredFormat.orNpe("The configured format"))
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not restart the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
             } catch (e: IllegalStateException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Could not restart the decoder, falling back to a reset",
+                    throwable = e,
+                )
 
                 // Something went wrong during the restart, let's use a bigger hammer
                 // and try a reset instead.
@@ -998,8 +1005,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The printed stack traces stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun resetCodec() {
         // For "non-recoverable" exceptions on L+, we can call reset() to recover
         // without having to recreate the entire decoder again.
@@ -1010,12 +1015,21 @@ class MediaCodecDecoderRenderer(
                 configureAndStartDecoder(configuredFormat.orNpe("The configured format"))
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not reset the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
             } catch (e: IllegalStateException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Could not reset the decoder, falling back to a new codec",
+                    throwable = e,
+                )
 
                 // Something went wrong during the reset, we'll have to resort to
                 // releasing and recreating the decoder now.
@@ -1023,8 +1037,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The printed stack trace stays as it was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun recreateCodec() {
         // If we _still_ haven't managed to recover, go for the nuclear option and just
         // throw away the old decoder and reinitialize a new one from scratch.
@@ -1036,7 +1048,11 @@ class MediaCodecDecoderRenderer(
                 initializeDecoder(true)
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not recreate the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
@@ -1121,8 +1137,11 @@ class MediaCodecDecoderRenderer(
     private fun requestRestart(e: IllegalStateException) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)) {
             clearIfStopping()
-            LimeLog.info("Decoder requires restart for recoverable CodecException")
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.VIDEO,
+                "Decoder requires restart for recoverable CodecException",
+                e,
+            )
             return
         }
         afterFailedRecoveryRequest()
@@ -1139,8 +1158,7 @@ class MediaCodecDecoderRenderer(
     private fun requestReset(e: IllegalStateException, cause: String) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESET)) {
             clearIfStopping()
-            LimeLog.info("Decoder requires reset for $cause")
-            e.printStackTrace()
+            BorealisLog.w(LogTag.VIDEO, "Decoder requires reset for $cause", e)
             return
         }
         afterFailedRecoveryRequest()
@@ -1153,8 +1171,7 @@ class MediaCodecDecoderRenderer(
                     CR_RECOVERY_TYPE_RESET,
                 ) -> {
                 clearIfStopping()
-                LimeLog.info("Decoder restart promoted to reset for $cause")
-                e.printStackTrace()
+                BorealisLog.w(LogTag.VIDEO, "Decoder restart promoted to reset for $cause", e)
             }
             pending == CR_RECOVERY_TYPE_RESTART || pending == CR_RECOVERY_TYPE_NONE ->
                 if (!stopping) requestReset(e, cause)

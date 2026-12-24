@@ -62,7 +62,7 @@ All three come from the convention plugins (`BorealisCoverage`, `BorealisLicense
 
 `BorealisLog` is the only logging entry point for Borealis code.
 
-- Levels `VERBOSE..ERROR`, subsystem tags `LogTag` (APP, HOST, PAIR, LAUNCH, RTSP, VIDEO, PYROWAVE, INPUT, REST, CORE, UPSTREAM, COMMONC), structured fields: `BorealisLog.i(LogTag.HOST, "paired", "host" to name)` renders as `... INFO HOST paired host=name`.
+- Levels `VERBOSE..ERROR`, subsystem tags `LogTag` (APP, HOST, PAIR, LAUNCH, RTSP, VIDEO, AUDIO, PYROWAVE, INPUT, REST, CORE, UPSTREAM, COMMONC), structured fields: `BorealisLog.i(LogTag.HOST, "paired", "host" to name)` renders as `... INFO HOST paired host=name`.
 - Before `BorealisLog.initialize(...)` (done in `BorealisApplication.onCreate`) records are dropped; sinks never throw into the caller.
 - `Redactor` runs on every message, field and stack trace before any sink: labelled PINs, `Bearer` and `token=`/`apiToken=` values, PEM blocks and long hex/base64 values in `cert`/`key`/`signature` fields, and the pairing and launch secrets of the GameStream requests.
   - URL query values become `[REDACTED]` except for the allowlist in `Redactor.ALLOWED_QUERY_KEYS` (the same list is in `docs/policies/privacy-and-logging.md`); query keys and paths stay, `key=value` pairs in the fragment (`#...`) are treated like query pairs, and `user:password@` in a URL is redacted. The scheme is limited to 32 characters, so a long dotted or hyphenated run cannot make URL detection slow.

@@ -338,6 +338,8 @@ class TvChannelCharacterizationTest {
 
     @Test
     fun `a device that cannot show the channel, or that fails in another way, is not an error`() {
+        // The new channel stores its icon, so that the refused request is the only failure.
+        logoOf(FakeTvProvider.FIRST_ID)
         for (failure in listOf(ActivityNotFoundException(), IllegalStateException("buggy"))) {
             val activity =
                 Robolectric.buildActivity(FailingActivity::class.java).create().get().also {

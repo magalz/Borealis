@@ -4,8 +4,7 @@ package com.limelight.binding.input.virtual_controller
 import android.annotation.SuppressLint
 import android.content.Context
 
-// ViewConstructor lint: the elements have no (Context) constructor on purpose, they need their
-// controller and their id (Sprint 18c backlog).
+// Kept (BORE-181): built only in code, with its controller; no layout inflates it.
 @SuppressLint("ViewConstructor")
 class RightTrigger(controller: VirtualController, layer: Int, context: Context) :
     DigitalButton(controller, EID_RT, layer, context) {

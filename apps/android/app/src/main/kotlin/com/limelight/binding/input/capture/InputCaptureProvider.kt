@@ -2,9 +2,7 @@ package com.limelight.binding.input.capture
 
 import android.view.MotionEvent
 
-// Converted as is from the inherited Java; AbstractClassCanBeConcreteClass stays because the
-// abstract base and its protected fields are part of the Java-visible API that
-// InputJavaVisibleApiTest pins (Sprint 18c backlog).
+// Kept (BORE-181): InputJavaVisibleApiTest pins the abstract base and its protected fields.
 @Suppress("AbstractClassCanBeConcreteClass")
 abstract class InputCaptureProvider {
     @JvmField protected var isCapturing = false

@@ -44,8 +44,7 @@ class UsbDriverService : Service(), UsbDriverListener {
     private var stateListener: UsbDriverStateListener? = null
     private var nextDeviceId = 0
 
-    // Converted as is from the inherited Java; LongParameterList stays because this implements the
-    // frozen UsbDriverListener method (Sprint 18c backlog).
+    // Kept (BORE-181): this implements the method of the frozen UsbDriverListener.
     @Suppress("LongParameterList")
     override fun reportControllerState(
         controllerId: Int,
@@ -241,8 +240,7 @@ class UsbDriverService : Service(), UsbDriverListener {
         }
     }
 
-    // Converted as is from the inherited Java; UnspecifiedRegisterReceiverFlag stays because the
-    // registerReceiver of Android 12 and older has no flag to give (Sprint 18c backlog).
+    // Kept (BORE-181): below Android 13 ContextCompat would add a sender permission to the call.
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun start() {
         val manager = usbManager

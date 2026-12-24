@@ -141,8 +141,7 @@ class ControllerHandler(
             deviceVibrator = vibratorManager.defaultVibrator
         } else {
             deviceVibratorManager = null
-            // Converted as is from the inherited Java; VIBRATOR_SERVICE stays for the API levels
-            // before VibratorManager (Sprint 18c backlog).
+            // Kept (BORE-181): VibratorManager is Android 12; before it there is VIBRATOR_SERVICE.
             @Suppress("DEPRECATION")
             deviceVibrator = activityContext.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
@@ -747,8 +746,7 @@ class ControllerHandler(
             MoonBridge.guessControllerHasShareButton(context.vendorId, context.productId)
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays because the pad's own vibrator
-    // comes from InputDevice.getVibrator, deprecated since Android 12 (Sprint 18c backlog).
+    // Kept (BORE-181): getVibrator is vibrator id -1, not shown to be the defaultVibrator motor.
     @Suppress("DEPRECATION")
     private fun chooseVibrator(context: InputDeviceContext, dev: InputDevice) {
         // Try to use the InputDevice's associated vibrators first
@@ -1183,9 +1181,7 @@ class ControllerHandler(
     // We can make some assumptions about charge state based on the connection type. The arguments
     // are nullable because the service is Java: a null is compared like any other answer.
     //
-    // Converted as is from the inherited Java; InlinedApi stays because the SHIELD service answers
-    // on Android before 12, where the BatteryState statuses are inlined constants (Sprint 18c
-    // backlog).
+    // Kept (BORE-181): below Android 12 the BatteryState statuses are constants inlined at build.
     @SuppressLint("InlinedApi")
     private fun sceBatteryStatus(
         batteryPercentage: Int,
@@ -1271,8 +1267,7 @@ class ControllerHandler(
 
     // The state of the host for a BatteryState status, or null for a status it has none for.
     //
-    // Converted as is from the inherited Java; InlinedApi stays for the same reason as in
-    // sceBatteryStatus (Sprint 18c backlog).
+    // Kept (BORE-181): the BatteryState statuses are inlined constants, as in sceBatteryStatus.
     @SuppressLint("InlinedApi")
     private fun batteryStateOf(status: Int): Byte? =
         when (status) {
@@ -2634,8 +2629,7 @@ class ControllerHandler(
         return if (unsigned != 0 && strength > 0) max(1, scaled).toShort() else scaled.toShort()
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays for the AudioAttributes overloads
-    // of Vibrator.vibrate, which Android before 13 needs (Sprint 18c backlog).
+    // Kept (BORE-181): below Android 13 vibrate takes AudioAttributes, not VibrationAttributes.
     @Suppress("DEPRECATION")
     private fun rumbleSingleVibrator(
         vibrator: Vibrator,
@@ -3508,8 +3502,7 @@ class ControllerHandler(
             else -> 0
         }
 
-    // Converted as is from the inherited Java; LongParameterList stays because the on-screen
-    // controller calls this method with this signature (Sprint 18c backlog).
+    // Kept (BORE-181): the on-screen controller hands over the values of one controller packet.
     @Suppress("LongParameterList")
     fun reportOscState(
         buttonFlags: Int,
@@ -4013,8 +4006,7 @@ class ControllerHandler(
             }
         }
 
-        // Converted as is from the inherited Java; ObjectLiteralToLambda stays because the run
-        // override carries the API level, which a lambda cannot (Sprint 18c backlog).
+        // Kept (BORE-181): the run override carries the API level, which a lambda cannot.
         @Suppress("ObjectLiteralToLambda")
         @JvmField
         val setLedStateRunnable: Runnable =
@@ -4045,8 +4037,7 @@ class ControllerHandler(
                 }
             }
 
-        // Converted as is from the inherited Java; TooGenericExceptionCaught stays because closing
-        // the lights session catches any RuntimeException, as the Java did (Sprint 18c backlog).
+        // Kept (BORE-181): close is a binder call that throws what the input service raises.
         @Suppress("TooGenericExceptionCaught")
         override fun destroy() {
             retired = true
@@ -4478,7 +4469,6 @@ class ControllerHandler(
         private const val KUNAI_START_2 = 266
         private const val KUNAI_SELECT_2 = 267
 
-        @SuppressLint("InlinedApi")
         private val ANDROID_TO_LI_BUTTON_MAP =
             mapOf(
                 KeyEvent.KEYCODE_BUTTON_A to ControllerPacket.A_FLAG,

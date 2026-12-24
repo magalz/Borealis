@@ -132,4 +132,17 @@ class AndroidCryptoProviderReadFailureTest {
         assertThat(second.clientPrivateKey?.encoded).isEqualTo(first.clientPrivateKey?.encoded)
         assertThat(records.lines(LogTag.PAIR)).hasSize(1)
     }
+
+    @Test
+    fun `a process that cannot read the identity still gets a whole pair`() {
+        savePairAndLeftovers()
+
+        val provider = AndroidCryptoProvider(context, FaultyOps(failRead = "client.crt"))
+        val certificate = checkNotNull(provider.clientCertificate)
+        val key = checkNotNull(provider.clientPrivateKey)
+
+        assertSamePair(certificate, key)
+        val pem = checkNotNull(provider.pemEncodedClientCertificate)
+        assertThat(parseCertificate(pem).encoded).isEqualTo(certificate.encoded)
+    }
 }

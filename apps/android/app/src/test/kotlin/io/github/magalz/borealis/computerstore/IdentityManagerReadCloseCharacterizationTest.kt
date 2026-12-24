@@ -19,8 +19,8 @@ import org.robolectric.RobolectricTestRunner
  * [IdentityManagerCharacterizationTest] faults the read; this one faults the close, which comes
  * after the id was read and checked.
  *
- * Characterization of the code as it is: the close failure is an I/O error of the whole read, so
- * the id that was read is dropped and a new one replaces it.
+ * A close failure after the id was read in full does not drop the id: the client keeps its identity
+ * toward every host, and the failure is only logged as a warning.
  */
 @RunWith(RobolectricTestRunner::class)
 class IdentityManagerReadCloseCharacterizationTest {
@@ -46,27 +46,24 @@ class IdentityManagerReadCloseCharacterizationTest {
     }
 
     @Test
-    fun `an id that was read in full is dropped when the close fails, and a new one replaces it`() {
+    fun `an id that was read in full is kept when the close fails, and the file is unchanged`() {
         writeIdFile("0123456789abcdef")
 
         val identity = IdentityManager(FailingCloseContext(context))
 
-        assertThat(identity.uniqueId).matches("[0-9a-f]{16}")
-        assertThat(identity.uniqueId).isNotEqualTo("0123456789abcdef")
-        assertThat(idFile.readText()).isEqualTo(identity.uniqueId)
+        assertThat(identity.uniqueId).isEqualTo("0123456789abcdef")
+        assertThat(idFile.readText()).isEqualTo("0123456789abcdef")
         assertThat(log.lines())
             .containsExactly(
                 "INFO: Reading UID from disk",
-                "SEVERE: Error while reading UID file",
-                "INFO: Generating new UID",
-                "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "WARNING: Error while closing UID file",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
 
     @Test
-    fun `a truncated file whose close fails logs the truncation first, then the read error`() {
+    fun `a truncated file whose close fails logs the truncation first, then the close warning`() {
         writeIdFile("0123456789abcde")
 
         val identity = IdentityManager(FailingCloseContext(context))
@@ -76,29 +73,28 @@ class IdentityManagerReadCloseCharacterizationTest {
             .containsExactly(
                 "INFO: Reading UID from disk",
                 "SEVERE: UID file data is truncated",
-                "SEVERE: Error while reading UID file",
+                "WARNING: Error while closing UID file",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "INFO: UID is ready",
             )
             .inOrder()
     }
 
     @Test
-    fun `a saved id that is not hex and whose close fails is dropped after the warning`() {
+    fun `a saved id that is not hex and whose close fails is kept, with both warnings`() {
         writeIdFile("ABCDEF 0123 xyz!")
 
         val identity = IdentityManager(FailingCloseContext(context))
 
-        assertThat(identity.uniqueId).matches("[0-9a-f]{16}")
+        assertThat(identity.uniqueId).isEqualTo("ABCDEF 0123 xyz!")
+        assertThat(idFile.readText()).isEqualTo("ABCDEF 0123 xyz!")
         assertThat(log.lines())
             .containsExactly(
                 "INFO: Reading UID from disk",
                 "WARNING: UID file data is not hex digits, the saved id is kept",
-                "SEVERE: Error while reading UID file",
-                "INFO: Generating new UID",
-                "INFO: UID written to disk",
-                "INFO: UID is now: ${identity.uniqueId}",
+                "WARNING: Error while closing UID file",
+                "INFO: UID is ready",
             )
             .inOrder()
     }

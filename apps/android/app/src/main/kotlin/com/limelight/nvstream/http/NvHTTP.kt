@@ -483,9 +483,9 @@ constructor(
     }
 
     @Throws(XmlPullParserException::class, IOException::class)
-    fun getServerVersion(serverInfo: String): String? {
+    fun getServerVersion(serverInfo: String): String {
         // appversion is present in all supported GFE versions
-        return getXmlString(serverInfo, "appversion", true)
+        return requireXmlString(serverInfo, "appversion")
     }
 
     @Throws(IOException::class, XmlPullParserException::class)
@@ -701,7 +701,6 @@ constructor(
     @Throws(XmlPullParserException::class, IOException::class)
     fun getServerAppVersionQuad(serverInfo: String): IntArray {
         val serverVersion = getServerVersion(serverInfo)
-        requireNotNull(serverVersion) { "Missing server version field" }
         // Java's String.split drops the empty strings at the end; Kotlin's keeps them.
         val serverVersionSplit = serverVersion.split(".").dropLastWhile { it.isEmpty() }
         require(serverVersionSplit.size == SERVER_VERSION_PARTS) {
@@ -851,7 +850,7 @@ constructor(
         // Newer GFE versions will just return success even if quitting fails
         // if we're not the original requestor.
         val checkSent = System.nanoTime()
-        val runningGame = getCurrentGame(getServerInfo(true))
+        val runningGame = gameRunningAfterQuit() ?: return true
         BorealisLog.i(LogTag.HOST, "quit check answered", "ms" to elapsedMs(checkSent))
         if (runningGame != 0) {
             // Generate a synthetic GfeResponseException letting the caller know
@@ -861,6 +860,22 @@ constructor(
 
         return true
     }
+
+    private fun gameRunningAfterQuit(): Int? =
+        try {
+            getCurrentGame(getServerInfo(true))
+        } catch (e: IOException) {
+            if (isHostAnswer(e)) {
+                throw e
+            }
+            BorealisLog.w(LogTag.HOST, "quit check failed", "kind" to e.javaClass.simpleName)
+            null
+        }
+
+    private fun isHostAnswer(e: IOException): Boolean =
+        e is HostHttpResponseException ||
+            e is CertificateMismatchException ||
+            e is FileNotFoundException
 
     private fun elapsedMs(sinceNanos: Long): Long =
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos)

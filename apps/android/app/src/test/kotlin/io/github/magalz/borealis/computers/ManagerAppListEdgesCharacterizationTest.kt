@@ -5,6 +5,7 @@ import com.limelight.computers.ComputerManagerService.ApplistPoller
 import com.limelight.nvstream.http.ComputerDetails
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.nvhttp.NvFakeHost
+import io.github.magalz.borealis.testing.LimeLogCapture
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Rule
 import org.junit.Test
@@ -15,13 +16,14 @@ import org.robolectric.RobolectricTestRunner
  * Two edges of the app list poller of the inherited `ComputerManagerService` that the tests of
  * `ManagerAppListCharacterizationTest` leave out: a poller that runs while nobody listens, and an
  * answer to the request for the app list that is not a document (an answer with no body ends in a
- * parse error, so the poller never reaches its log line for an app list that has no text).
+ * parse error, so the poller never treats it as an app list).
  *
  * Characterization: these tests pass on the code before the refactor of the poller (BORE-76).
  */
 @RunWith(RobolectricTestRunner::class)
 class ManagerAppListEdgesCharacterizationTest {
-    @get:Rule val rig = ManagerRule()
+    @get:Rule(order = 0) val log = LimeLogCapture()
+    @get:Rule(order = 1) val rig = ManagerRule()
 
     private fun host(reply: HostReply): NvFakeHost =
         rig.reachable(UUID_1).also { it.answer("/applist", reply, "https") }
@@ -71,6 +73,7 @@ class ManagerAppListEdgesCharacterizationTest {
         assertThat(computer.rawAppList).isNull()
         assertThat(rig.appListCache(UUID_1).exists()).isFalse()
         assertThat(updates.events).isEmpty()
+        assertThat(log.messages).doesNotContain("Null app list received from $UUID_1")
 
         // Those answers did not count: an empty list is believed at the third, not before.
         mode.set("empty")

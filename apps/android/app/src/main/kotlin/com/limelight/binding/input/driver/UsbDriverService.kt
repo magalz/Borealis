@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.widget.Toast
+import androidx.core.content.IntentCompat
 import com.limelight.LimeLog
 import com.limelight.R
 import com.limelight.preferences.PreferenceConfiguration
@@ -83,17 +84,12 @@ class UsbDriverService : Service(), UsbDriverListener {
     }
 
     inner class UsbEventReceiver : BroadcastReceiver() {
-        // The deprecated getParcelableExtra stays (the typed one needs API 33), and so does the
-        // no-looper Handler().
-        // Converted as is from the inherited Java; DEPRECATION stays for those two calls
-        // (Sprint 18c backlog).
-        @Suppress("DEPRECATION")
         override fun onReceive(context: Context, intent: Intent) {
             val action = checkNotNull(intent.action)
 
             // Initial attachment broadcast
             if (action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
-                val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+                val device = deviceOf(intent)
                 if (device == null) {
                     LimeLog.warning("USB attach broadcast without a device")
                     return
@@ -106,7 +102,7 @@ class UsbDriverService : Service(), UsbDriverListener {
                 // kernel is capable of running the device. Let's post a delayed
                 // message to process this state change to allow the kernel
                 // some time to bring up the stack.
-                Handler()
+                Handler(Looper.getMainLooper())
                     .postDelayed(
                         {
                             // Continue the state machine
@@ -117,7 +113,7 @@ class UsbDriverService : Service(), UsbDriverListener {
             }
             // Subsequent permission dialog completion intent
             else if (action == ACTION_USB_PERMISSION) {
-                val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+                val device = deviceOf(intent)
                 if (device == null) {
                     LimeLog.warning("USB permission answer without a device")
                     return
@@ -330,6 +326,9 @@ class UsbDriverService : Service(), UsbDriverListener {
 
         // The kernels whose xpad driver does not set the Xbox 360 wireless LEDs (before 4.2).
         private val KERNELS_BEFORE_4_2 = listOf("2.", "3.", "4.0.", "4.1.")
+
+        private fun deviceOf(intent: Intent): UsbDevice? =
+            IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
 
         private fun controllerFor(
             device: UsbDevice,

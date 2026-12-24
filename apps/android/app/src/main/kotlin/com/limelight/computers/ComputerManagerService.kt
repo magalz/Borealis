@@ -529,6 +529,8 @@ class ComputerManagerService : Service() {
     // a trace, and the interrupt stays for the executor. Any other exception ends the add alone,
     // so that the thread is there for the next host; only its class is logged, because its message
     // can carry what a saved row holds.
+    // Kept (BORE-100): the database wraps unreadable saved addresses in a bare RuntimeException, so
+    // this catch must stay generic; one add must not end the thread.
     @Suppress("TooGenericExceptionCaught")
     private fun addDiscoveredComputer(details: ComputerDetails, findExternalAddress: Boolean) {
         try {

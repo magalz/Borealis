@@ -22,10 +22,14 @@ import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import com.limelight.utils.ServerHelper
 import com.limelight.utils.ShortcutHelper
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.PrintStream
 import java.util.logging.Level
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -52,6 +56,8 @@ import org.robolectric.shadow.api.Shadow
 @Config(shadows = [TvChannelCharacterizationTest.RecordingTvInputManager::class])
 class TvChannelCharacterizationTest {
     @get:Rule val log = LimeLogCapture()
+
+    @get:Rule val records = RecordingLog()
 
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val tv =
@@ -92,6 +98,15 @@ class TvChannelCharacterizationTest {
 
     private fun appIntentUri() =
         ServerHelper.createAppShortcutIntent(app, computer, hades).toUri(Intent.URI_INTENT_SCHEME)
+
+    /** The one record of the helper: a warning that carries an exception of the class [failure]. */
+    private fun assertOneWarning(message: String, failure: Class<out Throwable>) {
+        val record = records.records.single()
+        assertThat(record.level).isEqualTo(LogLevel.WARN)
+        assertThat(record.tag).isEqualTo(LogTag.APP)
+        assertThat(record.message).isEqualTo(message)
+        assertThat(record.stackTrace).startsWith(failure.name)
+    }
 
     @Test
     fun `the intent that a channel carries is the URI of the shortcut intent`() {
@@ -233,6 +248,7 @@ class TvChannelCharacterizationTest {
 
         assertThat(tv.channels).isEmpty()
         assertThat(logo.size()).isEqualTo(0)
+        assertOneWarning("Failed to create the TV channel.", IllegalArgumentException::class.java)
     }
 
     @Test
@@ -257,11 +273,21 @@ class TvChannelCharacterizationTest {
         shadowOf(app.contentResolver)
             .registerOutputStream(TvContract.buildChannelLogoUri(FakeTvProvider.FIRST_ID), failing)
 
-        helper.createHostShortcut(computer, false, true)
+        val original = System.err
+        val printed = ByteArrayOutputStream()
+        System.setErr(PrintStream(printed, true))
+        try {
+            helper.createHostShortcut(computer, false, true)
+        } finally {
+            System.setErr(original)
+        }
 
         assertThat(tv.channels).hasSize(1)
-        assertThat(log.messages(Level.WARNING))
-            .containsExactly("Failed to store the logo to the system content provider.")
+        assertOneWarning(
+            "Failed to store the logo to the system content provider.",
+            IOException::class.java,
+        )
+        assertThat(printed.toString()).doesNotContain("no space")
     }
 
     @Test
@@ -321,6 +347,11 @@ class TvChannelCharacterizationTest {
             ShortcutHelper(activity).createHostShortcut(computer, false, true)
 
             assertThat(activity.asked).isTrue()
+            assertOneWarning(
+                "Failed to request that the channel be shown on the home screen.",
+                failure.javaClass,
+            )
+            records.records.clear()
         }
     }
 
@@ -466,6 +497,10 @@ class TvChannelCharacterizationTest {
         helper.reportGameLaunched(computer, hades)
 
         assertThat(shown.requested).isEmpty()
+        assertOneWarning(
+            "Failed to add the program to the TV channel.",
+            IllegalArgumentException::class.java,
+        )
     }
 
     @Test

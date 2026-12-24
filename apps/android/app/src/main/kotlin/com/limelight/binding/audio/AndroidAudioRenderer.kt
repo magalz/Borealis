@@ -194,7 +194,7 @@ class AndroidAudioRenderer(private val context: Context, private val enableAudio
         } catch (e: Exception) {
             // Try to release the AudioTrack if we got far enough
             BorealisLog.log(
-                if (attempt == ATTEMPTS - 1) LogLevel.WARN else LogLevel.DEBUG,
+                if (attempt == ATTEMPTS - 1) LogLevel.ERROR else LogLevel.DEBUG,
                 LogTag.AUDIO,
                 "Could not start the audio track on attempt $attempt",
                 throwable = e,

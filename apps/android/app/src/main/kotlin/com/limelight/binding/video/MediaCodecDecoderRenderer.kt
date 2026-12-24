@@ -1088,9 +1088,24 @@ class MediaCodecDecoderRenderer(
         return false
     }
 
+    // BOREALIS: a request that won after prepareForStop wrote NONE would stay for ever, and the
+    // threads that meet it would wait for threads that ended. stopping is written before that NONE,
+    // so a request that wins after it sees stopping here, and one that wins before it is cleared by
+    // prepareForStop itself (BORE-157)
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun clearIfStopping() {
+        if (stopping) {
+            synchronized(codecRecoveryMonitor) {
+                codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
+                (codecRecoveryMonitor as Object).notifyAll()
+            }
+        }
+    }
+
     // A recoverable exception asks for a restart, unless a restart or a reset is already pending.
     private fun requestRestart(e: IllegalStateException) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)) {
+            clearIfStopping()
             LimeLog.info("Decoder requires restart for recoverable CodecException")
             e.printStackTrace()
             return
@@ -1110,6 +1125,7 @@ class MediaCodecDecoderRenderer(
     // pending restart is promoted to a reset. [cause] names the exception in the log.
     private fun requestReset(e: IllegalStateException, cause: String) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESET)) {
+            clearIfStopping()
             LimeLog.info("Decoder requires reset for $cause")
             e.printStackTrace()
             return
@@ -1125,6 +1141,7 @@ class MediaCodecDecoderRenderer(
                     CR_RECOVERY_TYPE_RESTART,
                     CR_RECOVERY_TYPE_RESET,
                 ) -> {
+                clearIfStopping()
                 LimeLog.info("Decoder restart promoted to reset for $cause")
                 e.printStackTrace()
             }
@@ -1561,6 +1578,7 @@ class MediaCodecDecoderRenderer(
 
         // Promote None to Restart and leave Restart and Reset alone
         codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)
+        clearIfStopping()
     }
 
     // BOREALIS: the tracker is not thread-safe, and the input and the output run on different

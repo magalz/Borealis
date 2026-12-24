@@ -314,7 +314,7 @@ class AndroidCryptoProviderTest {
     }
 
     @Test
-    fun `a certificate path that cannot be written still gives an identity in memory`() {
+    fun `a certificate path that cannot be read gives an identity in memory and saves nothing`() {
         certFile.mkdirs()
         val log = LimeLogCapture().start()
         val provider = AndroidCryptoProvider(context)
@@ -322,8 +322,9 @@ class AndroidCryptoProviderTest {
         val certificate = provider.clientCertificate
         log.close()
 
-        // Weakness kept as it is: nothing is saved, so the next start makes another identity. The
-        // PEM bytes are of the certificate in memory, which pairing sends to the host.
+        // The read of the certificate fails, so the process keeps an identity in memory and writes
+        // nothing over the files. The PEM bytes are of that certificate, which pairing sends to the
+        // host.
         assertThat(certificate).isNotNull()
         assertThat(provider.clientPrivateKey).isNotNull()
         val pem = provider.pemEncodedClientCertificate

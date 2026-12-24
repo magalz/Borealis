@@ -2,6 +2,8 @@ package com.limelight.computers
 
 import android.content.Context
 import com.limelight.LimeLog
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStreamReader
@@ -23,12 +25,9 @@ class IdentityManager(c: Context) {
         private const val UNIQUE_ID_FILE_NAME = "uniqueid"
         private const val UID_SIZE_IN_BYTES = 8
 
-        // Converted from the inherited Java; the stack trace goes to the standard error stream as
-        // it did, and logging it instead is a behaviour change (Sprint 18c backlog). The saved id
-        // is kept when it is not hex (Sprint 16): generating a new one would unpair the client
-        // from every host. The warning must not hold the id, which is the identity of the client
-        // toward every host.
-        @Suppress("PrintStackTrace")
+        // The saved id is kept when it is not hex (Sprint 16): generating a new one would unpair
+        // the client from every host. The warning must not hold the id, which is the identity of
+        // the client toward every host.
         fun loadUniqueId(c: Context): String? {
             LimeLog.info("Reading UID from disk")
             return try {
@@ -42,8 +41,11 @@ class IdentityManager(c: Context) {
                 LimeLog.info("No UID file found")
                 null
             } catch (e: IOException) {
-                LimeLog.severe("Error while reading UID file")
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.PAIR,
+                    "Error while reading UID file",
+                    "error" to e.javaClass.simpleName,
+                )
                 null
             }
         }
@@ -73,9 +75,6 @@ class IdentityManager(c: Context) {
 
         private fun isHexDigit(ch: Char) = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 
-        // The stack trace goes to the standard error stream, as in the inherited Java. Logging it
-        // instead is a behaviour change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         fun generateNewUniqueId(c: Context): String {
             // Generate a new UID hex string
             LimeLog.info("Generating new UID")
@@ -88,8 +87,11 @@ class IdentityManager(c: Context) {
                 // Only the close flushes the buffered text, so the log comes after it.
                 LimeLog.info("UID written to disk")
             } catch (e: IOException) {
-                LimeLog.severe("Error while writing UID file")
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.PAIR,
+                    "Error while writing UID file",
+                    "error" to e.javaClass.simpleName,
+                )
             }
 
             // We can return a UID even if I/O fails

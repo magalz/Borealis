@@ -24,6 +24,8 @@ import com.limelight.nvstream.mdns.MdnsDiscoveryListener
 import com.limelight.utils.CacheHelper
 import com.limelight.utils.NetHelper
 import com.limelight.utils.ServerHelper
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 import java.io.StringReader
 import java.net.Inet4Address
@@ -40,8 +42,8 @@ import org.xmlpull.v1.XmlPullParserException
 
 // Converted as is from the inherited Java; the rest is for later sprints:
 // - TooManyFunctions: the service waits for its split (Sprint 18d backlog).
-// - PLATFORM_CLASS_MAPPED_TO_KOTLIN: Object.wait and Object.notify are not members of Kotlin's
-//   Any, so the monitors are cast to java.lang.Object, as the Java used them (Sprint 18c backlog).
+// Kept (BORE-178): Object.wait and Object.notify are not members of Kotlin's Any; the casts are
+// the only call path.
 @Suppress("TooManyFunctions", "PLATFORM_CLASS_MAPPED_TO_KOTLIN")
 class ComputerManagerService : Service() {
     private val binder = ComputerManagerBinder()
@@ -312,9 +314,6 @@ class ComputerManagerService : Service() {
             }
         }
 
-        // The stack trace goes to the standard error stream, as in the inherited Java. Logging it
-        // instead is a behaviour change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         fun waitForReady() {
             synchronized(discoveryServiceConnection) {
                 try {
@@ -323,7 +322,11 @@ class ComputerManagerService : Service() {
                         (discoveryServiceConnection as Object).wait(DISCOVERY_WAIT_MS)
                     }
                 } catch (e: InterruptedException) {
-                    e.printStackTrace()
+                    BorealisLog.d(
+                        LogTag.HOST,
+                        "Waiting for the discovery service was interrupted",
+                        "error" to e.javaClass.simpleName,
+                    )
 
                     // InterruptedException clears the thread's interrupt status. Since we can't
                     // handle that here, we will re-interrupt the thread to set the interrupt
@@ -413,8 +416,9 @@ class ComputerManagerService : Service() {
     // The Java called getAllNetworks, which is deprecated since Android 12 and is still the call
     // that finds the network under a VPN. It unlocked the network state without a finally, so a
     // call that threw kept the lock for good, and the process bound to its network.
-    // The deprecated call stays on purpose, and the nesting of the code around it (the loop over
-    // the networks) goes with the change that replaces it (Sprint 18c backlog).
+    // Kept (BORE-178): getAllNetworks finds the network under a VPN; the replacement
+    // (registerDefaultNetworkCallback) reports a different set of networks and needs a device check
+    // under a VPN first (Sprint 19 or later). The nesting of the loop goes with that change.
     @Suppress("DEPRECATION", "NestedBlockDepth")
     private fun populateExternalAddress(details: ComputerDetails) {
         val activeNetworkIsVpn = NetHelper.isActiveNetworkVpn(this)
@@ -478,9 +482,6 @@ class ComputerManagerService : Service() {
         }
     }
 
-    // The stack trace of a failed discovery goes to the standard error stream, as in the inherited
-    // Java. Logging it instead is a behaviour change (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun createDiscoveryListener(): MdnsDiscoveryListener =
         object : MdnsDiscoveryListener {
             // The discovery agent calls this on its own thread (on API 34 and later the one thread
@@ -516,8 +517,11 @@ class ComputerManagerService : Service() {
             }
 
             override fun notifyDiscoveryFailure(e: Exception) {
-                LimeLog.severe("mDNS discovery failed")
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.HOST,
+                    "mDNS discovery failed",
+                    "error" to e.javaClass.simpleName,
+                )
             }
         }
 
@@ -525,6 +529,8 @@ class ComputerManagerService : Service() {
     // a trace, and the interrupt stays for the executor. Any other exception ends the add alone,
     // so that the thread is there for the next host; only its class is logged, because its message
     // can carry what a saved row holds.
+    // Kept (BORE-100): the database wraps unreadable saved addresses in a bare RuntimeException, so
+    // this catch must stay generic; one add must not end the thread.
     @Suppress("TooGenericExceptionCaught")
     private fun addDiscoveredComputer(details: ComputerDetails, findExternalAddress: Boolean) {
         try {
@@ -686,9 +692,6 @@ class ComputerManagerService : Service() {
         }
     }
 
-    // The stack trace goes to the standard error stream, as in the inherited Java. Logging it
-    // instead is a behaviour change (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun tryPollIp(
         details: ComputerDetails,
         address: ComputerDetails.AddressTuple,
@@ -731,7 +734,7 @@ class ComputerManagerService : Service() {
                 else -> newDetails
             }
         } catch (e: XmlPullParserException) {
-            e.printStackTrace()
+            BorealisLog.d(LogTag.HOST, "poll of a PC failed", "error" to e.javaClass.simpleName)
             null
         } catch (ignored: IOException) {
             null
@@ -971,9 +974,6 @@ class ComputerManagerService : Service() {
 
         // Polls the app list once, and returns how many empty lists came in a row after the poll.
         // A poll that fails leaves the count as it was.
-        // The stack traces go to the standard error stream, as in the inherited Java. Logging them
-        // instead is a behaviour change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         private fun pollAppList(emptyAppListResponses: Int): Int {
             if (!canPoll()) {
                 return emptyAppListResponses
@@ -982,10 +982,18 @@ class ComputerManagerService : Service() {
             return try {
                 fetchAppList(emptyAppListResponses)
             } catch (e: IOException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.HOST,
+                    "app list poll failed",
+                    "error" to e.javaClass.simpleName,
+                )
                 emptyAppListResponses
             } catch (e: XmlPullParserException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.HOST,
+                    "app list poll failed",
+                    "error" to e.javaClass.simpleName,
+                )
                 emptyAppListResponses
             }
         }
@@ -1068,9 +1076,6 @@ class ComputerManagerService : Service() {
             }
         }
 
-        // The stack trace goes to the standard error stream, as in the inherited Java. Logging it
-        // instead is a behaviour change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         private fun writeAppListCache(appList: String) {
             // Open the cache file
             try {
@@ -1079,7 +1084,11 @@ class ComputerManagerService : Service() {
                     CacheHelper.writeStringToOutputStream(cacheOut, appList)
                 }
             } catch (e: IOException) {
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.HOST,
+                    "could not write the app list cache",
+                    "error" to e.javaClass.simpleName,
+                )
             }
         }
 

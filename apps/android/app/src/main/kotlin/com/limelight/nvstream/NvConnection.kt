@@ -49,7 +49,6 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
-import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.Semaphore
@@ -69,9 +68,6 @@ import org.xmlpull.v1.XmlPullParserException
 // What is left of the inherited Java's suppressions waits for later sprints:
 // - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split, and until
 //   then the constructor has the seven parameters of the Java (Sprint 18d backlog).
-// - PrintStackTrace and TooGenericExceptionThrown: the stack traces that the Java prints to stderr
-//   and the RuntimeException that wraps the cause of a missing AES provider stay as they were
-//   (Sprint 18c backlog).
 @Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
 open class NvConnection(
     // Context parameters
@@ -368,31 +364,48 @@ open class NvConnection(
             checkNotNull(context.serverAddress).address,
         )
 
-    @Suppress("PrintStackTrace")
     @Throws(IOException::class)
     private fun resolveServerAddress(): InetAddress {
         val serverAddress = checkNotNull(context.serverAddress)
         // Try to find an address that works for this host
         val addrs = InetAddress.getAllByName(serverAddress.address)
+        if (addrs.isEmpty()) {
+            throw IOException("No addresses found for $serverAddress")
+        }
+        return firstAnsweringAddress(addrs, serverAddress.port)
+    }
+
+    /** The first of [addrs] that accepts a connection on [port], or else the first one. */
+    internal fun firstAnsweringAddress(addrs: Array<InetAddress>, port: Int): InetAddress {
+        var failure: IOException? = null
         for (addr in addrs) {
+            // Another address replaces the one that failed before.
+            failure?.let {
+                BorealisLog.d(
+                    LogTag.LAUNCH,
+                    "could not reach this address, trying the next",
+                    "error" to it.javaClass.simpleName,
+                )
+            }
             try {
                 Socket().use { s ->
                     s.setSoLinger(true, 0)
-                    s.connect(InetSocketAddress(addr, serverAddress.port), CONNECT_TIMEOUT_MS)
+                    s.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
                     return addr
                 }
             } catch (e: IOException) {
-                e.printStackTrace()
+                failure = e
             }
         }
 
-        // If we made it here, we didn't manage to find a working address. If DNS returned any
-        // address, we'll use the first available address and hope for the best.
-        if (addrs.isNotEmpty()) {
-            return addrs[0]
-        } else {
-            throw IOException("No addresses found for $serverAddress")
-        }
+        // If we made it here, we didn't manage to find a working address. We'll use the first
+        // available address and hope for the best.
+        BorealisLog.w(
+            LogTag.LAUNCH,
+            "no address of the host answered, using the first",
+            "error" to checkNotNull(failure).javaClass.simpleName,
+        )
+        return addrs[0]
     }
 
     private fun detectServerConnectionType(): Int {
@@ -438,14 +451,15 @@ open class NvConnection(
         }
     }
 
-    // Converted as is from the inherited Java; the stack trace that it prints to stderr stays as it
-    // was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun resolveServerAddressOrNull(): InetAddress? =
         try {
             resolveServerAddress()
         } catch (e: IOException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.LAUNCH,
+                "could not resolve the server address",
+                "error" to e.javaClass.simpleName,
+            )
             null
         }
 
@@ -1344,19 +1358,13 @@ open class NvConnection(
         private const val STATUS_MINIMIZED = 525
         private const val STATUS_NOT_YOUR_SESSION_TO_QUIT = 599
 
-        @Suppress("PrintStackTrace", "TooGenericExceptionThrown")
         private fun generateRiAesKey(): SecretKey {
-            try {
-                val keyGen = KeyGenerator.getInstance("AES")
+            val keyGen = KeyGenerator.getInstance("AES")
 
-                // RI keys are 128 bits
-                keyGen.init(AES_KEY_BITS)
+            // RI keys are 128 bits
+            keyGen.init(AES_KEY_BITS)
 
-                return keyGen.generateKey()
-            } catch (e: NoSuchAlgorithmException) {
-                e.printStackTrace()
-                throw RuntimeException(e)
-            }
+            return keyGen.generateKey()
         }
 
         private fun generateRiKeyId(): Int = SecureRandom().nextInt()

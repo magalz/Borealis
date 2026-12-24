@@ -3,6 +3,8 @@ package com.limelight.nvstream.wol
 import com.limelight.LimeLog
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -42,9 +44,6 @@ object WakeOnLanSender {
 
     internal fun openWolSocket(): DatagramSocket = DatagramSocket(0)
 
-    // The stack traces go to the standard error stream, as in the inherited Java. Logging them
-    // instead is a behaviour change (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun sendPacketsForAddress(
         address: InetAddress,
         httpPort: Int,
@@ -63,7 +62,11 @@ object WakeOnLanSender {
                 sock.send(dp)
                 sentWolPacket = true
             } catch (e: IOException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.HOST,
+                    "could not send a Wake-on-LAN packet",
+                    "error" to e.javaClass.simpleName,
+                )
                 lastException = e
             }
         }
@@ -86,7 +89,11 @@ object WakeOnLanSender {
                 sock.send(dp)
                 sentWolPacket = true
             } catch (e: IOException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.HOST,
+                    "could not send a Wake-on-LAN packet",
+                    "error" to e.javaClass.simpleName,
+                )
                 lastException = e
             }
         }
@@ -102,11 +109,8 @@ object WakeOnLanSender {
         sendWolPacket(computer, ::openWolSocket)
     }
 
-    // Converted as is from the inherited Java; the stack traces go to the standard error stream
-    // as they did, and logging them instead is a behaviour change (Sprint 18c backlog).
     // [openSocket] opens the one socket of the call; the tests give it a socket that sends nothing.
     @Throws(IOException::class)
-    @Suppress("PrintStackTrace")
     internal fun sendWolPacket(computer: ComputerDetails, openSocket: () -> DatagramSocket) {
         val payload = createWolPayload(computer)
         var lastException: IOException? = null
@@ -128,11 +132,7 @@ object WakeOnLanSender {
                     continue
                 }
 
-                val sent =
-                    sendToAddressTuple(address, sock, payload) { e ->
-                        e.printStackTrace()
-                        lastException = e
-                    }
+                val sent = sendToAddressTuple(address, sock, payload) { lastException = it }
                 if (sent) {
                     sentWolPacket = true
                 }
@@ -185,6 +185,11 @@ object WakeOnLanSender {
             // We may have addresses that don't resolve on this subnet,
             // but don't throw and exit the whole function if that happens.
             // We'll throw it at the end if we didn't send a single packet.
+            BorealisLog.d(
+                LogTag.HOST,
+                "could not resolve a Wake-on-LAN address",
+                "error" to e.javaClass.simpleName,
+            )
             onFailure(e)
         }
 

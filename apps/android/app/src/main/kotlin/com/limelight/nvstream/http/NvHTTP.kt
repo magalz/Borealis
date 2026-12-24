@@ -57,15 +57,14 @@ import org.xmlpull.v1.XmlPullParserFactory
 
 // Converted as is from the inherited Java; the rest is for later sprints:
 // - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
-// - PrintStackTrace and TooGenericExceptionThrown: the stack traces that the Java prints to stderr
-//   and the RuntimeException that wraps their cause stay as they were (Sprint 18c backlog).
-@Suppress("TooManyFunctions", "PrintStackTrace", "TooGenericExceptionThrown")
+@Suppress("TooManyFunctions")
 class NvHTTP
 @Throws(IOException::class)
 constructor(
     address: AddressTuple,
     httpsPort: Int,
-    // The id that the caller passes is not used: every client sends the same one.
+    // Kept (BORE-100): requests send a fixed id; the unused one leaves with NvConnection's
+    // constructor (BORE-186).
     @Suppress("UNUSED_PARAMETER", "UnusedPrivateProperty") uniqueId: String?,
     serverCert: X509Certificate?,
     cryptoProvider: LimelightCryptoProvider,
@@ -182,7 +181,11 @@ constructor(
                     return@HostnameVerifier true
                 }
             } catch (e: SSLPeerUnverifiedException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.HOST,
+                    "could not read the certificate of the TLS peer",
+                    "error" to e.javaClass.simpleName,
+                )
             }
 
             // Fall back to default HostnameVerifier for validating CA-issued certs
@@ -378,6 +381,8 @@ constructor(
 
     // This hack is Android-specific but we do it on all platforms
     // because it doesn't really matter
+    // Kept (BORE-178): the RuntimeException wraps a TLS setup failure that can happen.
+    @Suppress("TooGenericExceptionThrown")
     private fun performAndroidTlsHack(client: OkHttpClient): OkHttpClient {
         // Doing this each time we create a socket is required
         // to avoid the SSLv3 fallback that causes connection failures
@@ -475,7 +480,6 @@ constructor(
                 LimeLog.warning(
                     getCompleteUrl(baseUrl, path, query).toString() + " -> " + e.message
                 )
-                e.printStackTrace()
             }
 
             throw e
@@ -572,10 +576,18 @@ constructor(
         try {
             requireXmlString(serverInfo, "HttpsPort").toInt()
         } catch (e: XmlPullParserException) {
-            e.printStackTrace()
+            BorealisLog.d(
+                LogTag.HOST,
+                "could not read the HTTPS port, using the default",
+                "error" to e.javaClass.simpleName,
+            )
             DEFAULT_HTTPS_PORT
         } catch (e: IOException) {
-            e.printStackTrace()
+            BorealisLog.d(
+                LogTag.HOST,
+                "could not read the HTTPS port, using the default",
+                "error" to e.javaClass.simpleName,
+            )
             DEFAULT_HTTPS_PORT
         }
 
@@ -588,7 +600,11 @@ constructor(
             // Expected on non-Sunshine servers
             baseUrlHttp.port
         } catch (e: IOException) {
-            e.printStackTrace()
+            BorealisLog.d(
+                LogTag.HOST,
+                "could not read the external port, using the HTTP port",
+                "error" to e.javaClass.simpleName,
+            )
             baseUrlHttp.port
         }
 
@@ -905,12 +921,14 @@ constructor(
                 "&clientHdrCapMetaDataId=NV_STATIC_METADATA_TYPE_1" +
                 "&clientHdrCapDisplayData=0x0x0x0x0x0x0x0x0x0x0"
 
-        // Print URL and content to logcat on debug builds. Not final, as in the Java: the tests
-        // switch it to reach the release path.
+        // Print URL and content to logcat on debug builds.
+        // Kept (BORE-100): HttpFailureTest switches this field by reflection; it must stay a var.
         @Suppress("VarCouldBeVal") private var verbose = BuildConfig.DEBUG
 
         private val hexArray = "0123456789ABCDEF".toCharArray()
 
+        // Kept (BORE-178): the RuntimeException wraps a trust manager failure that can happen.
+        @Suppress("TooGenericExceptionThrown")
         private fun getDefaultTrustManager(): X509TrustManager {
             try {
                 val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())

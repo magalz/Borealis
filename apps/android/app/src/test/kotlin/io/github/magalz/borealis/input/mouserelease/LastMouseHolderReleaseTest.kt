@@ -109,4 +109,39 @@ class LastMouseHolderReleaseTest {
 
         assertThat(rig.connection.buttonEvents()).containsExactly("down 1")
     }
+
+    @Test
+    fun `an A held over the end of the mouse, let go and pressed again, clicks for a pad in mouse mode`() {
+        val pad = defaultContextAndUsbPadInMouseMode()
+        rig.press(KEYCODE_BUTTON_A)
+        rig.holdStartOnSystemPadAndLetGo()
+
+        rig.release(KEYCODE_BUTTON_A)
+        rig.press(KEYCODE_BUTTON_A)
+        pad.report(0, leftStickX = 0.5f)
+
+        assertThat(rig.connection.buttonEvents())
+            .containsExactly("down 1", "up 1", "down 1")
+            .inOrder()
+    }
+
+    @Test
+    fun `an A still held when the default context turns its mouse on again clicks again`() {
+        defaultContextAndUsbPadInMouseMode()
+        rig.press(KEYCODE_BUTTON_A)
+        rig.holdStartOnSystemPadAndLetGo()
+        assertThat(rig.connection.buttonEvents()).containsExactly("down 1", "up 1").inOrder()
+
+        rig.holdStartOnSystemPadAndLetGo()
+
+        assertThat(rig.connection.buttonEvents())
+            .containsExactly("down 1", "up 1", "down 1")
+            .inOrder()
+
+        rig.release(KEYCODE_BUTTON_A)
+
+        assertThat(rig.connection.buttonEvents())
+            .containsExactly("down 1", "up 1", "down 1", "up 1")
+            .inOrder()
+    }
 }

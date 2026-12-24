@@ -428,8 +428,6 @@ class AndroidCryptoProvider internal constructor(c: Context, private val ops: Id
          * The pair that [certBytes] and [keyBytes] hold, or null when either is missing, corrupt or
          * not the half of the same pair. Nothing is kept in memory here.
          */
-        // Kept (BORE-178): ADR 0062 does not list RSA as always present, so the wrapper stays.
-        @Suppress("TooGenericExceptionThrown")
         private fun parsePair(certBytes: ByteArray?, keyBytes: ByteArray?): IdentityPair? {
             if (certBytes == null || keyBytes == null) {
                 return null
@@ -457,8 +455,6 @@ class AndroidCryptoProvider internal constructor(c: Context, private val ops: Id
                 // May happen if the cert is corrupt
                 LimeLog.warning("Corrupted certificate")
                 null
-            } catch (e: NoSuchAlgorithmException) {
-                throw RuntimeException(e)
             } catch (expected: InvalidKeySpecException) {
                 // May happen if the key is corrupt
                 LimeLog.warning("Corrupted key")

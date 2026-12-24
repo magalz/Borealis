@@ -15,6 +15,7 @@ import io.github.magalz.borealis.logging.LogTag
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileReader
+import java.io.IOException
 import java.util.LinkedList
 import java.util.Locale
 import java.util.regex.Pattern
@@ -1082,8 +1083,8 @@ object MediaCodecHelper {
         return string.lowercase(Locale.ENGLISH).contains(substring.lowercase(Locale.ENGLISH))
     }
 
-    // Kept (BORE-180): the cpuinfo read tolerates any failure, and each probe returns on a hit.
-    @Suppress("TooGenericExceptionCaught", "ReturnCount")
+    // Kept (BORE-180): each probe returns on a hit.
+    @Suppress("ReturnCount")
     private fun isExynos4Device(): Boolean {
         try {
             // Try reading CPU info too look for
@@ -1100,7 +1101,7 @@ object MediaCodecHelper {
                 LimeLog.info("Found Exynos 4 in /proc/cpuinfo")
                 return true
             }
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             BorealisLog.w(LogTag.VIDEO, "Could not read /proc/cpuinfo to detect Exynos 4", e)
         }
 

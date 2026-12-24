@@ -14,6 +14,7 @@ import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Rule
 import org.junit.rules.ExternalResource
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
@@ -47,6 +48,10 @@ data class GlFacts(val version: Int = GL_3_2, val renderer: String = "Adreno (TM
 class BuildFacts : ExternalResource() {
     private var original = DeviceBuild()
 
+    // The field is of Android 12; the level is that of the sandbox, not the one a test sets.
+    private val hasPerformanceClass
+        get() = RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.S
+
     override fun before() {
         original =
             DeviceBuild(
@@ -55,7 +60,8 @@ class BuildFacts : ExternalResource() {
                 device = Build.DEVICE,
                 manufacturer = Build.MANUFACTURER,
                 sdk = Build.VERSION.SDK_INT,
-                performanceClass = Build.VERSION.MEDIA_PERFORMANCE_CLASS,
+                performanceClass =
+                    if (hasPerformanceClass) Build.VERSION.MEDIA_PERFORMANCE_CLASS else 0,
             )
     }
 
@@ -67,11 +73,13 @@ class BuildFacts : ExternalResource() {
         ReflectionHelpers.setStaticField(Build::class.java, "DEVICE", build.device)
         ReflectionHelpers.setStaticField(Build::class.java, "MANUFACTURER", build.manufacturer)
         ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", build.sdk)
-        ReflectionHelpers.setStaticField(
-            Build.VERSION::class.java,
-            "MEDIA_PERFORMANCE_CLASS",
-            build.performanceClass,
-        )
+        if (hasPerformanceClass) {
+            ReflectionHelpers.setStaticField(
+                Build.VERSION::class.java,
+                "MEDIA_PERFORMANCE_CLASS",
+                build.performanceClass,
+            )
+        }
     }
 }
 

@@ -25,9 +25,8 @@ class IdentityManager(c: Context) {
         private const val UNIQUE_ID_FILE_NAME = "uniqueid"
         private const val UID_SIZE_IN_BYTES = 8
 
-        // The saved id is kept when it is not hex (Sprint 16): generating a new one would unpair
-        // the client from every host. The warning must not hold the id, which is the identity of
-        // the client toward every host.
+        // The saved id is kept when it is not hex (Sprint 16).
+        // The id is never written to the log.
         fun loadUniqueId(c: Context): String? {
             LimeLog.info("Reading UID from disk")
             return try {

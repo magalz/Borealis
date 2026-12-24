@@ -865,14 +865,18 @@ constructor(
     private fun gameRunningAfterQuit(): Int? =
         try {
             getCurrentGame(getServerInfo(true))
-        } catch (e: HostHttpResponseException) {
-            throw e
-        } catch (e: CertificateMismatchException) {
-            throw e
         } catch (e: IOException) {
+            if (isHostAnswer(e)) {
+                throw e
+            }
             BorealisLog.w(LogTag.HOST, "quit check failed", "kind" to e.javaClass.simpleName)
             null
         }
+
+    private fun isHostAnswer(e: IOException): Boolean =
+        e is HostHttpResponseException ||
+            e is CertificateMismatchException ||
+            e is FileNotFoundException
 
     private fun elapsedMs(sinceNanos: Long): Long =
         TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - sinceNanos)

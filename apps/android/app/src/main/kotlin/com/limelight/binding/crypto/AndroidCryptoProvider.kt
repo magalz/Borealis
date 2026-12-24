@@ -243,7 +243,9 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
             throw RuntimeException(e)
         }
 
-        // Both halves of the pair come together, so memory never holds one half of another pair
+        // Both halves of the pair come together, so memory never holds one half of another pair;
+        // the PEM bytes of the certificate come with them, as pairing needs them without a save
+        pemCertBytes = pemBytes(certificate)
         cert = certificate
         key = keyPair.private
 
@@ -259,7 +261,7 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
     private fun saveCertKeyPair() {
         try {
             // The private key goes out in PKCS8 format
-            files.save(pemBytes(), checkNotNull(key).encoded)
+            files.save(checkNotNull(pemCertBytes), checkNotNull(key).encoded)
             LimeLog.info("Saved generated key pair to disk")
         } catch (e: IOException) {
             // The generated pair stays in memory for this run, and a pair that is
@@ -269,10 +271,10 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         }
     }
 
-    private fun pemBytes(): ByteArray {
+    private fun pemBytes(certificate: X509Certificate): ByteArray {
         // Write the certificate in OpenSSL PEM format (important for the server)
         val strWriter = StringWriter()
-        JcaPEMWriter(strWriter).use { pemWriter -> pemWriter.writeObject(cert) }
+        JcaPEMWriter(strWriter).use { pemWriter -> pemWriter.writeObject(certificate) }
 
         // Line endings MUST be UNIX for the PC to accept the cert properly
         return strWriter.toString().replace("\r", "").toByteArray(Charsets.US_ASCII)

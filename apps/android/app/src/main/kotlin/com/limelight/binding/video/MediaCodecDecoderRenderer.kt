@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Range
 import android.view.Choreographer
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import com.limelight.BuildConfig
 import com.limelight.LimeLog
 import com.limelight.nvstream.av.video.VideoDecoderRenderer
@@ -1218,16 +1219,14 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // Kept (BORE-180): WindowManager.defaultDisplay is read for appVsyncOffsetNanos, which the
-    // frame path keeps; Activity.getDisplay needs API 30.
-    @Suppress("DEPRECATION")
     override fun doFrame(frameTimeNanos: Long) {
         // Do nothing if we're stopping
         if (stopping) {
             return
         }
 
-        val frameTime = frameTimeNanos - activity.windowManager.defaultDisplay.appVsyncOffsetNanos
+        val vsyncOffset = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
+        val frameTime = frameTimeNanos - vsyncOffset
 
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).

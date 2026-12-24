@@ -3,6 +3,7 @@ package com.limelight.binding.video
 import android.media.MediaCodec
 import android.os.Build
 import android.view.Display
+import androidx.core.content.ContextCompat
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
@@ -160,9 +161,8 @@ class RendererOutputTest : RendererTestBase() {
 
     // Balanced frame pacing
 
-    @Suppress("DEPRECATION") // The renderer reads the default display the same way.
     private val vsyncOffset: Long
-        get() = activity.windowManager.defaultDisplay.appVsyncOffsetNanos
+        get() = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
 
     @Test
     fun `balanced pacing keeps the two newest frames and drops the older ones`() {

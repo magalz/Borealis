@@ -1082,7 +1082,7 @@ object MediaCodecHelper {
         return string.lowercase(Locale.ENGLISH).contains(substring.lowercase(Locale.ENGLISH))
     }
 
-    // Kept (BORE-180): the probes of the fixed paths tolerate any failure and return on a hit.
+    // Kept (BORE-180): the cpuinfo read tolerates any failure, and each probe returns on a hit.
     @Suppress("TooGenericExceptionCaught", "ReturnCount")
     private fun isExynos4Device(): Boolean {
         try {
@@ -1115,7 +1115,7 @@ object MediaCodecHelper {
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: SecurityException) {
             BorealisLog.w(LogTag.VIDEO, "Could not list /sys/devices/system to detect Exynos 4", e)
         }
 

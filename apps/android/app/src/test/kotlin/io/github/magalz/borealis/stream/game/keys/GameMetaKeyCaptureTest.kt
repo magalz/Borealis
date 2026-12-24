@@ -3,8 +3,12 @@ package io.github.magalz.borealis.stream.game.keys
 import android.view.KeyEvent
 import com.google.common.truth.Truth.assertThat
 import com.samsung.android.view.SemWindowManager
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.game.GameTestBase
 import org.junit.After
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -13,6 +17,8 @@ import org.junit.Test
  * by reflection, when it grabs the input and when it lets go.
  */
 internal class GameMetaKeyCaptureTest : GameTestBase() {
+    @get:Rule val log = RecordingLog()
+
     @After
     fun forgetTheWindowManager() {
         SemWindowManager.reset()
@@ -71,5 +77,24 @@ internal class GameMetaKeyCaptureTest : GameTestBase() {
 
         assertThat(SemWindowManager.requests).hasSize(1)
         assertThat(rig.pointerCaptured).isFalse()
+    }
+
+    @Test
+    fun `a window manager that fails leaves one debug record with its exception`() {
+        rig.streaming()
+        SemWindowManager.available = true
+        SemWindowManager.failure = IllegalStateException("the window manager is not ready")
+        log.records.clear()
+
+        rig.chord(KeyEvent.KEYCODE_Z)
+        idle(250)
+
+        val record = log.records.single { it.stackTrace != null }
+        assertThat(record.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(record.tag).isEqualTo(LogTag.APP)
+        assertThat(record.message).isEqualTo("Cannot change the capture of the meta keys.")
+        assertThat(record.stackTrace).startsWith("java.lang.reflect.InvocationTargetException")
+        assertThat(record.stackTrace).contains("the window manager is not ready")
+        assertThat(log.records.filter { it.level >= LogLevel.WARN }).isEmpty()
     }
 }

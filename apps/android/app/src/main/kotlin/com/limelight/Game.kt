@@ -1052,9 +1052,9 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace and TooGenericExceptionCaught stay
-    // because entering PiP eats any exception and prints it, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionCaught")
+    // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
+    // picture-in-picture, so every exception is eaten and recorded.
+    @Suppress("TooGenericExceptionCaught")
     public override fun onUserLeaveHint() {
         super.onUserLeaveHint()
 
@@ -1068,7 +1068,7 @@ class Game :
                     // than crashing.
                     enterPictureInPictureMode(getPictureInPictureParams(false))
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
                 }
             }
         }

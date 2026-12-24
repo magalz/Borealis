@@ -32,6 +32,7 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
@@ -249,7 +250,9 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     private val realHelper = HelperHandle(MediaCodecHelper::class.java)
     private lateinit var helperBefore: HelperHandle.State
     private val limeLog = Logger.getLogger("com.limelight.LimeLog")
-    private val socBefore = Build.SOC_MANUFACTURER to Build.SOC_MODEL
+    // The SoC fields are of Android 12; the level is that of the sandbox, not the one a test sets.
+    private val hasSoc = RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.S
+    private val socBefore = if (hasSoc) Build.SOC_MANUFACTURER to Build.SOC_MODEL else null
     private val texture = SurfaceTexture(0)
     protected val surface = Surface(texture)
     protected val holder = FakeSurfaceHolder(surface)
@@ -309,7 +312,7 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
             surface.release()
             texture.release()
             realHelper.restore(helperBefore)
-            deviceSoc(socBefore.first, socBefore.second)
+            socBefore?.let { deviceSoc(it.first, it.second) }
             ShadowRecordingBridge.reset()
             ShadowRecordingVideoCodec.forgetEverything()
         } finally {

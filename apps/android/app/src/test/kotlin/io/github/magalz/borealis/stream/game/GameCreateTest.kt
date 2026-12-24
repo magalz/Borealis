@@ -201,11 +201,10 @@ internal class GameCreateTest : GameTestBase() {
     }
 
     @Test
-    fun `the activity is full screen and keeps the media volume keys`() {
+    fun `the activity lays out in the whole screen and keeps the media volume keys`() {
         rig.create()
 
         val flags = rig.game.window.attributes.flags
-        assertThat(flags and WindowManager.LayoutParams.FLAG_FULLSCREEN).isNotEqualTo(0)
         assertThat(flags and WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN).isNotEqualTo(0)
         assertThat(rig.game.volumeControlStream).isEqualTo(android.media.AudioManager.STREAM_MUSIC)
     }

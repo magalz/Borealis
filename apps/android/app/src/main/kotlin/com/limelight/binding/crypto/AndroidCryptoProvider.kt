@@ -416,8 +416,9 @@ class AndroidCryptoProvider internal constructor(c: Context, private val ops: Id
 
         /**
          * The pairs made while the saved one could not be read, by the path of the certificate
-         * file. Every provider of the process takes the same one, so a host that pairs through one
-         * of them knows the others. Guarded by [globalCryptoLock].
+         * file. Every provider of the process whose read fails takes the same one, so a host that
+         * pairs through one of them knows the others. A provider made after the files can be read
+         * again takes the saved pair. Guarded by [globalCryptoLock].
          */
         private val unsavedPairs = mutableMapOf<String, IdentityPair>()
 

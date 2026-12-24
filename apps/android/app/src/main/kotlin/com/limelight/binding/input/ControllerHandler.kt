@@ -33,6 +33,7 @@ import android.view.Surface
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.ContextCompat
 import androidx.core.util.size
 import com.limelight.LimeLog
 import com.limelight.R
@@ -2860,9 +2861,6 @@ class ControllerHandler(
         }
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays for WindowManager.defaultDisplay,
-    // which the device rotation is read from (Sprint 18c backlog).
-    @Suppress("DEPRECATION")
     private fun createSensorListener(
         controllerNumber: Short,
         motionType: Byte,
@@ -2887,7 +2885,8 @@ class ControllerHandler(
                 }
 
                 if (needsDeviceOrientationCorrection) {
-                    val deviceRotation = activityContext.windowManager.defaultDisplay.rotation
+                    val deviceRotation =
+                        ContextCompat.getDisplayOrDefault(activityContext).rotation
                     turnWithDisplay(sensorEvent.values, deviceRotation)
                 } else {
                     setReading(sensorEvent.values[0], sensorEvent.values[1], sensorEvent.values[2])

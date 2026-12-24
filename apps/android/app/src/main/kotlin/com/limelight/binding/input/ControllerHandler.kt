@@ -339,7 +339,10 @@ class ControllerHandler(
             // A poll behind the reset would set the flag again: the pad retires before the reset is
             // queued, and destroy() comes only after the zero packet below
             (context as? InputDeviceContext)?.retired = true
-            backgroundThreadHandler.post { numberHasNoBattery[freedNumber] = false }
+            // A pad can go after the stop, when the thread has quit; no new pad reads the flag then
+            if (!stopped) {
+                backgroundThreadHandler.post { numberHasNoBattery[freedNumber] = false }
+            }
 
             // The PC drops the controller with the zeroed packet below, so it has no input to
             // release
@@ -1487,6 +1490,10 @@ class ControllerHandler(
             forEachFusedWith(context) {
                 it.mouseEmulationLastInputMap = it.mouseEmulationLastInputMap and released.inv()
             }
+            // Only the default context is fused whatever its mode, so only it needs this
+            if (context === defaultContext) {
+                context.mouseEndedButtons = context.sentInputMap() and MOUSE_BUTTON_FLAGS
+            }
             endMouse(context, released)
         }
     }
@@ -1574,11 +1581,15 @@ class ControllerHandler(
     override fun setMouseEmulation(enabled: Boolean) {
         mouseEmulationEnabled = enabled
 
-        // The pads, not the default context: that is the on-screen controller, which stays a
-        // gamepad. One notice for the switch, however many pads it reaches
+        // One notice for the switch, however many pads it reaches
         var notify = true
         inputDeviceContexts.forEachValue { notify = applyMouseEmulation(it, enabled, notify) }
         usbDeviceContexts.forEachValue { notify = applyMouseEmulation(it, enabled, notify) }
+        // The default context is also the on-screen controller, so the switch never turns its mouse
+        // on; it ends the one that the Start hold of a device-0 pad turned on
+        if (!enabled) {
+            applyMouseEmulation(defaultContext, false, notify)
+        }
     }
 
     override fun setPointerSpeed(factor: Float) {
@@ -1586,7 +1597,7 @@ class ControllerHandler(
     }
 
     // Whether any pad emulates the mouse, which is what the menu's Gamepad mouse row shows. The
-    // pads are the ones setMouseEmulation reaches; the default context stays a gamepad.
+    // pads are the ones setMouseEmulation turns off, the default context included.
     val isMouseEmulationOnAnyPad: Boolean
         get() {
             inputDeviceContexts.forEachValue {
@@ -1599,7 +1610,7 @@ class ControllerHandler(
                     return true
                 }
             }
-            return false
+            return defaultContext.mouseEmulationActive
         }
 
     // Returns whether the next change should still show the notice
@@ -1656,6 +1667,8 @@ class ControllerHandler(
         }
         controllersWithInput =
             controllersWithInput or (1 shl originalContext.controllerNumber.toInt())
+        originalContext.mouseEndedButtons =
+            originalContext.mouseEndedButtons and originalContext.sentInputMap()
 
         // Take the context's controller number and fuse all inputs with the same number
         val controllerNumber = originalContext.controllerNumber
@@ -1705,9 +1718,13 @@ class ControllerHandler(
         usbDeviceContexts.forEachValue { fuseIfOnNumber(it, controllerNumber, originalContext) }
 
         // The on-screen controller is held to the number alone: it has its number from the start,
-        // and its buttons join the packet of a pad in mouse mode as well
+        // and its buttons join the packet of a pad in mouse mode as well, but for the click it held
+        // when its own mouse mode ended
         if (defaultContext.controllerNumber == controllerNumber) {
-            fuse(defaultContext)
+            fuse(
+                defaultContext,
+                if (originalContext.mouseEmulationActive) defaultContext.mouseEndedButtons else 0,
+            )
         }
         return fused
     }
@@ -1728,9 +1745,9 @@ class ControllerHandler(
         }
     }
 
-    private fun fuse(context: GenericControllerContext) {
+    private fun fuse(context: GenericControllerContext, ignoredButtons: Int = 0) {
         val fused = fusedPacket
-        fused.inputMap = fused.inputMap or context.sentInputMap()
+        fused.inputMap = fused.inputMap or (context.sentInputMap() and ignoredButtons.inv())
         fused.leftTrigger = maxByMagnitude(fused.leftTrigger, context.leftTrigger)
         fused.rightTrigger = maxByMagnitude(fused.rightTrigger, context.rightTrigger)
         fused.leftStickX = maxByMagnitude(fused.leftStickX, context.leftStickX)
@@ -3679,6 +3696,10 @@ class ControllerHandler(
 
         @JvmField var mouseEmulationActive = false
         @Volatile @JvmField var mouseEmulationLastInputMap = 0
+
+        // The mouse buttons the default context held when its mouse mode ended: a gamepad button
+        // from then on, it does not hold the click of the pads in mouse mode until it lets go
+        @JvmField var mouseEndedButtons = 0
         @JvmField val mouseEmulationReportPeriod = 16
         @JvmField var mouseEmulationLastTick = 0L
 
@@ -3763,6 +3784,8 @@ class ControllerHandler(
             // lock section that ends the mode
             if (!enabled) {
                 endLeavingMouse(this)
+            } else {
+                mouseEndedButtons = 0
             }
             mainThreadHandler.removeCallbacks(mouseEmulationRunnable)
             mouseEmulationActive = enabled
@@ -3846,6 +3869,7 @@ class ControllerHandler(
             rightStickX = 0
             rightStickY = 0
             tapButtons = 0
+            mouseEndedButtons = 0
         }
 
         // The buttons the PC gets: not the ones the chord holds back, and the short press of an

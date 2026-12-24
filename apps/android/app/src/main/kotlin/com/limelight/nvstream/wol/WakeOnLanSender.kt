@@ -143,12 +143,6 @@ object WakeOnLanSender {
         // manage to get a single packet out to the host.
         val failure = lastException
         if (!sentWolPacket && failure != null) {
-            BorealisLog.e(
-                LogTag.HOST,
-                "Wake-on-LAN failed",
-                null,
-                "error" to failure.javaClass.simpleName,
-            )
             throw failure
         }
     }

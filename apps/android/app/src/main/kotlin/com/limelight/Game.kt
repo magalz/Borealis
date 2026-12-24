@@ -891,8 +891,7 @@ class Game :
         streamView.holder.addCallback(this)
     }
 
-    // Converted as is from the inherited Java; SourceLockedOrientationActivity stays because
-    // locking the orientation is behaviour (Sprint 18c backlog).
+    // Kept (BORE-182): locking the orientation is behaviour that the user sees.
     @SuppressLint("SourceLockedOrientationActivity")
     private fun setPreferredOrientationForCurrentDisplay() {
         val display = windowManager.defaultDisplay
@@ -3217,9 +3216,8 @@ class Game :
         return handleMotionEvent(view, event)
     }
 
-    // Converted as is from the inherited Java; ClickableViewAccessibility stays because the
-    // background touch view handles its touches itself and has no click action
-    // (Sprint 18c backlog).
+    // Kept (BORE-182): the background touch view handles its touches itself and has no click
+    // action.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) {

@@ -187,6 +187,12 @@ class RendererThreadsTest : RendererTestBase() {
         renderer.doFrame(FRAME_TIME)
 
         input.result()
+        val leaked =
+            videoRecords().single {
+                it.message == "Could not release an output buffer, it is leaked"
+            }
+        assertThat(leaked.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(leaked.stackTrace).contains("java.lang.IllegalStateException: surface gone")
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
         assertThat(recoveriesAsked())
             .contains(LogLevel.WARN to "Decoder requires reset for IllegalStateException")
@@ -237,6 +243,26 @@ class RendererThreadsTest : RendererTestBase() {
         assertThat(outcome.result.getOrThrow()).isEqualTo(MoonBridge.DR_NEED_IDR)
         assertThat(outcome.interrupted).isTrue()
         assertThat(events<CodecEvent.Reset>()).isEmpty()
+    }
+
+    @Test
+    fun `an interrupted wait for the recovery is one debug record and keeps the interrupt`() {
+        val renderer = running(PreferenceConfiguration.FRAME_PACING_BALANCED)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.QUEUE_INPUT, 1) {
+            IllegalStateException("codec state")
+        }
+        val call = onInputThread { renderer.submit(pFrame(1)) }
+        awaitQuiesced(INPUT_THREAD or RENDERER_THREAD)
+        recorded.records.clear()
+
+        call.interrupt()
+
+        val outcome = call.outcome()
+        assertThat(outcome.interrupted).isTrue()
+        val record = videoRecords().single()
+        assertThat(record.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(record.message).isEqualTo("Interrupted while waiting for the codec recovery")
+        assertThat(record.stackTrace).contains("java.lang.InterruptedException")
     }
 
     // An interrupted renderer thread

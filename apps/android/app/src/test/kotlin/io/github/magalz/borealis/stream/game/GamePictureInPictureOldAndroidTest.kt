@@ -70,7 +70,7 @@ internal class GamePictureInPictureOldAndroidTest : GameTestBase() {
     class RefusingPictureInPicture : ShadowActivity() {
         @Implementation
         override fun enterPictureInPictureMode(params: PictureInPictureParams): Boolean =
-            throw IllegalStateException(REFUSAL)
+            error(REFUSAL)
     }
 
     private companion object {

@@ -2629,8 +2629,6 @@ class ControllerHandler(
         return if (unsigned != 0 && strength > 0) max(1, scaled).toShort() else scaled.toShort()
     }
 
-    // Kept (BORE-181): below Android 13 vibrate takes AudioAttributes, not VibrationAttributes.
-    @Suppress("DEPRECATION")
     private fun rumbleSingleVibrator(
         vibrator: Vibrator,
         lowFreqMotor: Short,
@@ -2671,7 +2669,8 @@ class ControllerHandler(
             } else {
                 val audioAttributes =
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
-                vibrator.vibrate(effect, audioAttributes)
+                // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
+                @Suppress("DEPRECATION") vibrator.vibrate(effect, audioAttributes)
             }
             return
         }
@@ -2691,6 +2690,8 @@ class ControllerHandler(
         } else {
             val audioAttributes =
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
+            // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
+            @Suppress("DEPRECATION")
             vibrator.vibrate(longArrayOf(0, onTime, offTime), 0, audioAttributes)
         }
     }
@@ -4036,8 +4037,6 @@ class ControllerHandler(
                 }
             }
 
-        // Kept (BORE-181): close is a binder call that throws what the input service raises.
-        @Suppress("TooGenericExceptionCaught")
         override fun destroy() {
             retired = true
             super.destroy()
@@ -4070,7 +4069,9 @@ class ControllerHandler(
                 if (session != null) {
                     try {
                         session.close()
-                    } catch (e: RuntimeException) {
+                        // Kept (BORE-181): close is a binder call that throws what the input
+                        // service raises.
+                    } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                         LimeLog.warning("Error closing LightsSession: ${e.message}")
                     }
                 }

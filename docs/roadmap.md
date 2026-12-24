@@ -2410,13 +2410,14 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
     done when the check after it fails at the network level.
   - All 66 `printStackTrace` calls are gone, each replaced by a `BorealisLog` record or removed (ADR
     0062, decision 1).
-  - 80 `(Sprint 18c backlog)` labels were in the code at `8a937035d`, and 79 of them are gone. Each
-    place is changed, or kept with a `// Kept (BORE-N): <reason>` line (ADR 0062, decision 7). The
-    65 `Kept` lines in 30 files carry the cards BORE-92, BORE-100, BORE-177, BORE-178, BORE-180,
-    BORE-181 and BORE-182. One label is left, in the class comment of `Game` (`Game.kt`), in code
-    that BORE-183 changes (TODO(verify)).
-  - The lane reviews settled the key table of `KeyboardTranslator`: a key code above F24 gives 0
-    (`getOrElse`) and does not throw.
+  - - 81 `(Sprint 18c backlog)` labels were in the code at `8a937035d`, and 80 of them are gone.
+    Each place is changed, or kept with a `// Kept (BORE-N): <reason>` line (ADR 0062, decision 7).
+    At `c847f9394`, 65 `Kept` lines in 30 files carry the cards BORE-92, BORE-100, BORE-177,
+    BORE-178, BORE-180, BORE-181 and BORE-182. One label is left, in the class comment of `Game`
+    (`Game.kt`), in code that BORE-183 changes (TODO(verify)).
+  - Open from the lane reviews: the `VIRTUAL_KEYS` table of `KeyboardTranslator` is sized to F24 and
+    filled by index, so an entry for a key code above F24 would throw when the class initializes. The
+    lookup at translate already uses `getOrElse`.
   - Full screen through the window insets API on Android 11 and later (BORE-183).
     <!-- BORE-183 result -->
   - Left open, as cards: BORE-171 (a flaky test), BORE-174 (the TV stall with a USB pad), BORE-175
@@ -2565,11 +2566,13 @@ release. Sprint 19 is hardening and security testing.
     and its stack trace. The message can hold the address of the PC, and the log masks it only when
     "Mask addresses" is on. ADR 0062, decision 4, asks for the class only in LAUNCH records, so this
     does not follow the rule yet.
-  - The debug-only URL log of `NvHTTP` (`verbose`, which is `BuildConfig.DEBUG`) goes through
+  - - The debug-only URL log of `NvHTTP` (`verbose`, which is `BuildConfig.DEBUG`) goes through
     `BorealisLog`, and the `Redactor` redacts before any sink. It replaces the query values of every
     key that is not on its allow list, among them `rikey`, `salt`, `clientcert`, `uniqueid` and the
     other pairing parameters, so the stream key and the pairing secrets are not written. The host of
-    the URL stays unless "Mask addresses" is on.
+    the URL stays unless "Mask addresses" is on. The PR 152 notes say that the client id can still
+    show in the URL log of debug builds; the allow list redacts `uniqueid`, so this is to be checked
+    (TODO(verify)).
   - ADR 0062, decision 4, keeps the HOST, PAIR and LAUNCH records to the class of the exception,
     because the message of a network exception can hold an address. When the `Redactor` masks public
     and Tailscale addresses (see "Addresses in the logs" below), decision 4 can be lifted.

@@ -884,7 +884,7 @@ constructor(
             if (isHostAnswer(e)) {
                 throw e
             }
-            BorealisLog.w(LogTag.HOST, "quit check failed", "kind" to e.javaClass.simpleName)
+            BorealisLog.w(LogTag.HOST, "quit check failed", "error" to e.javaClass.simpleName)
             null
         }
 

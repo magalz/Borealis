@@ -95,7 +95,7 @@ class QuitCheckFailureTest {
         val warning = warnings().single()
         assertThat(warning.tag).isEqualTo(LogTag.HOST)
         assertThat(warning.message).isEqualTo("quit check failed")
-        assertThat(warning.fields).containsExactly("kind" to kind)
+        assertThat(warning.fields).containsExactly("error" to kind)
         assertThat(warning.stackTrace).isNull()
         val text = "${warning.message} ${warning.fields}"
         for (secret in
@@ -146,7 +146,7 @@ class QuitCheckFailureTest {
 
         assertThat(quit).isTrue()
         assertThat(warnings()).hasSize(1)
-        assertThat(warnings().single().fields.single().first).isEqualTo("kind")
+        assertThat(warnings().single().fields.single().first).isEqualTo("error")
     }
 
     @Test

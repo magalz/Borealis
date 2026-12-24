@@ -451,10 +451,6 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; the SecurityException that some Samsung devices
-    // throw from WifiLock.acquire() is printed to the standard error stream, as the Java did
-    // (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun acquireWifiLocks() {
         // Make sure Wi-Fi is fully powered up
         val wifiMgr = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -481,7 +477,7 @@ class Game :
         } catch (e: SecurityException) {
             // Some Samsung Galaxy S10+/S10e devices throw a SecurityException from
             // WifiLock.acquire() even though we have android.permission.WAKE_LOCK in our manifest.
-            e.printStackTrace()
+            BorealisLog.w(LogTag.APP, "Cannot acquire the Wi-Fi locks.", e)
         }
     }
 

@@ -129,7 +129,14 @@ jobs:
             echo "No $dir: nothing to save."
             exit 0
           fi
-          jars=$(cd "$dir" && find . -type f -name '*.jar' | LC_ALL=C sort)
+          cd "$dir"
+          find . -type f -name '*.jar' | while read -r jar; do
+            if [ ! -f "$jar.sha512" ] || [ "$(sha512sum "$jar" | cut -d' ' -f1)" != "$(tr -d '[:space:]' < "$jar.sha512")" ]; then
+              echo "::warning::Deleting $jar: its checksum file is missing or does not match."
+              rm -f "${jar%.jar}".*
+            fi
+          done
+          jars=$(find . -type f -name '*.jar' | LC_ALL=C sort)
           if [ -z "$jars" ]; then
             echo "No Robolectric jars in $dir: nothing to save."
             exit 0
@@ -234,7 +241,14 @@ jobs:
             echo "No $dir: nothing to save."
             exit 0
           fi
-          jars=$(cd "$dir" && find . -type f -name '*.jar' | LC_ALL=C sort)
+          cd "$dir"
+          find . -type f -name '*.jar' | while read -r jar; do
+            if [ ! -f "$jar.sha512" ] || [ "$(sha512sum "$jar" | cut -d' ' -f1)" != "$(tr -d '[:space:]' < "$jar.sha512")" ]; then
+              echo "::warning::Deleting $jar: its checksum file is missing or does not match."
+              rm -f "${jar%.jar}".*
+            fi
+          done
+          jars=$(find . -type f -name '*.jar' | LC_ALL=C sort)
           if [ -z "$jars" ]; then
             echo "No Robolectric jars in $dir: nothing to save."
             exit 0

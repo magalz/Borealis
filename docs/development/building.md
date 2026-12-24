@@ -363,32 +363,14 @@ run and deletes it after the run. A failed or killed run leaves the folder until
 the next run of that task.
 
 Robolectric downloads the `android-all` jar of each SDK level its tests ask for
-from Maven Central into `~/.m2/repository/org/robolectric` (the `maven.repo.local`
-property, then `localRepository` of `~/.m2/settings.xml`, take precedence; the build
-sets neither, and `BorealisTestTempDir` changes only `java.io.tmpdir`, the staging
-folder). Gradle does not manage that folder, so `setup-gradle` does not cache it.
-Robolectric moves a jar into the folder only after its checksum passes, and moves
-the jar last, so a jar in the folder is complete. Across drives (the Windows runner
-stages on the checkout's drive) the move is a copy, which a killed process could cut
-short; a cancelled run therefore saves nothing.
-
-The CI jobs Android and Android screenshots cache the folder with
-`actions/cache/restore` before the tests and `actions/cache/save` after them. The
-key is `robolectric-<OS>-<job>-<Robolectric version>-<hash>`, where the hash is that
-of the sorted list of the jar paths in the folder: it names what the cache holds, so
-a new SDK level in a test makes a new key and a set that lacks a jar never sits
-under the key of a complete one. The restore step takes the newest entry of the
-prefix up to the version, so a Robolectric bump starts with no jars, and the save is
-skipped when the entry restored already has the key of the final set. The save also
-runs after a failed test step: a run that dies on a Maven Central limit keeps the
-jars it got, and its rerun downloads fewer. The newest entry is not always the
-largest: two runs that start from the same entry and add different jars each save a
-set the other lacks, and the later one wins until a run adds the rest; the cost is a
-repeated download, not a failure. A pull request restores the entries of `main` and
-of its own earlier runs but saves only for itself, and `main` saves on every push,
-so the first run after a Robolectric bump downloads everything. The release workflow
-runs no tests and uses no such cache (it runs `assembleRelease` with the Gradle cache
-disabled).
+into `~/.m2/repository/org/robolectric`, outside Gradle, so `setup-gradle` does not
+cache it. The CI jobs Android and Android screenshots cache that folder under the
+key `robolectric-<OS>-<job>-<Robolectric version>-<hash of the jar list>`, so a
+version bump starts clean. The newest entry with the prefix is restored, and a new
+one is saved only when the set of jars changed, after a failed run too but not after
+a cancelled one. Each jar is checked against its checksum before the save, and one
+that fails is deleted. A pull request reads the entries of `main` and saves only for
+itself. The release workflow uses no cache.
 
 ### Test heap and Robolectric sandboxes
 

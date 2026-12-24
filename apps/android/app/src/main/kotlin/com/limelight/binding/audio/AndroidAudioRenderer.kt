@@ -11,6 +11,9 @@ import android.media.audiofx.AudioEffect
 import com.limelight.LimeLog
 import com.limelight.nvstream.av.audio.AudioRenderer
 import com.limelight.nvstream.jni.MoonBridge
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
@@ -153,8 +156,8 @@ class AndroidAudioRenderer(private val context: Context, private val enableAudio
     }
 
     // True when a track plays, which ends the attempts.
-    // The printed stack trace and the generic catch stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionCaught")
+    // Kept (BORE-180): AudioTrack throws undocumented exceptions from vendor audio paths.
+    @Suppress("TooGenericExceptionCaught")
     private fun attemptTrack(
         attempt: Int,
         channelConfig: Int,
@@ -190,7 +193,12 @@ class AndroidAudioRenderer(private val context: Context, private val enableAudio
             true
         } catch (e: Exception) {
             // Try to release the AudioTrack if we got far enough
-            e.printStackTrace()
+            BorealisLog.log(
+                if (attempt == ATTEMPTS - 1) LogLevel.WARN else LogLevel.DEBUG,
+                LogTag.AUDIO,
+                "Could not start the audio track on attempt $attempt",
+                throwable = e,
+            )
             // BOREALIS: the track is dropped whatever the release does, so a track that never
             // played is not kept
             val kept = track

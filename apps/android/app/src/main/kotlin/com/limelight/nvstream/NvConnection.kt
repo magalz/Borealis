@@ -383,7 +383,7 @@ open class NvConnection(
             failure?.let {
                 BorealisLog.d(
                     LogTag.LAUNCH,
-                    "could not resolve this address, trying the next",
+                    "could not reach this address, trying the next",
                     "error" to it.javaClass.simpleName,
                 )
             }

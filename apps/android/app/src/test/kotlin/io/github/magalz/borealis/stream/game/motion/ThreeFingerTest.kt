@@ -148,17 +148,104 @@ internal class ThreeFingerTest : MotionTestBase() {
         assertThat(sent()).contains(press(MouseButtonPacket.BUTTON_LEFT))
     }
 
-    // The timers that the tap leaves behind are a known defect that this test does not cover.
+    // ----- A quick tap after a third finger is a click -----
+
+    private fun tapAt(downTime: Long, upTime: Long) {
+        touch(fingerEvent(MotionEvent.ACTION_DOWN, listOf(30f to 200f)) { eventTime = downTime })
+        touch(fingerEvent(MotionEvent.ACTION_UP, listOf(30f to 200f)) { eventTime = upTime })
+    }
+
+    private fun assertClickedOnce(mode: TouchMode) {
+        idle(300)
+        val buttons = sent().filter { it.name == "sendMouseButton" }
+        assertThat(buttons)
+            .containsExactly(
+                press(MouseButtonPacket.BUTTON_LEFT),
+                release(MouseButtonPacket.BUTTON_LEFT),
+            )
+            .inOrder()
+        assertThat(panel()).isEqualTo(Panel.NONE)
+        if (mode == TouchMode.DIRECT) {
+            assertThat(sent()).contains(position(30, 55))
+        }
+    }
+
+    private fun aFingerThatTapsSoonAfterTheThirdIsAClick(mode: TouchMode) {
+        streaming()
+        rig.session.setTouchMode(mode)
+        touch(thirdFingerDown(TIME))
+
+        tapAt(downTime = TIME + 50, upTime = TIME + 100)
+
+        assertClickedOnce(mode)
+    }
+
     @Test
-    fun `a finger that taps soon after the third went down opens the keyboard and sends nothing at that moment`() {
+    fun `a finger that taps soon after the third went down is a click in direct mode`() =
+        aFingerThatTapsSoonAfterTheThirdIsAClick(TouchMode.DIRECT)
+
+    @Test
+    fun `a finger that taps soon after the third went down is a click in trackpad mode`() =
+        aFingerThatTapsSoonAfterTheThirdIsAClick(TouchMode.TRACKPAD)
+
+    private fun aTapSoonAfterATapOfThreeFingersIsAClick(mode: TouchMode) {
+        streaming()
+        rig.session.setTouchMode(mode)
+        touch(thirdFingerDown(TIME))
+        touch(lastFingerUp(TIME + 100))
+        assertThat(panel()).isEqualTo(Panel.KEYBOARD)
+        rig.game.toggleKeyboard()
+        assertThat(panel()).isEqualTo(Panel.NONE)
+        forgetSent()
+
+        tapAt(downTime = TIME + 150, upTime = TIME + 200)
+
+        assertClickedOnce(mode)
+    }
+
+    @Test
+    fun `a tap soon after a tap of three fingers is a click in direct mode`() =
+        aTapSoonAfterATapOfThreeFingersIsAClick(TouchMode.DIRECT)
+
+    @Test
+    fun `a tap soon after a tap of three fingers is a click in trackpad mode`() =
+        aTapSoonAfterATapOfThreeFingersIsAClick(TouchMode.TRACKPAD)
+
+    private fun aTapOfThreeFingersOpensTheKeyboardAndSendsNothing(mode: TouchMode) {
+        streaming()
+        rig.session.setTouchMode(mode)
+
+        touch(thirdFingerDown(TIME))
+        touch(lastFingerUp(TIME + 100))
+        idle(1000)
+
+        assertThat(panel()).isEqualTo(Panel.KEYBOARD)
+        assertThat(sent()).isEmpty()
+    }
+
+    @Test
+    fun `a tap of three fingers opens the keyboard and sends nothing in direct mode`() =
+        aTapOfThreeFingersOpensTheKeyboardAndSendsNothing(TouchMode.DIRECT)
+
+    @Test
+    fun `a tap of three fingers opens the keyboard and sends nothing in trackpad mode`() =
+        aTapOfThreeFingersOpensTheKeyboardAndSendsNothing(TouchMode.TRACKPAD)
+
+    @Test
+    fun `the end of a tap of three fingers cancels the timers of a touch that began in it`() {
         streaming()
         rig.session.setTouchMode(TouchMode.DIRECT)
         touch(thirdFingerDown(TIME))
-        touch(fingerEvent(MotionEvent.ACTION_DOWN, listOf(30f to 30f)) { eventTime = TIME + 50 })
+        // A finger lands again as the first of two: its touch starts timers of its own.
+        val two = listOf(10f to 200f, 20f to 200f)
+        touch(
+            fingerEvent(MotionEvent.ACTION_POINTER_DOWN, two, index = 0) { eventTime = TIME + 50 }
+        )
 
-        assertThat(touch(lastFingerUp(TIME + 100))).isTrue()
-
+        touch(lastFingerUp(TIME + 100))
         assertThat(panel()).isEqualTo(Panel.KEYBOARD)
+        idle(2000)
+
         assertThat(sent()).isEmpty()
     }
 

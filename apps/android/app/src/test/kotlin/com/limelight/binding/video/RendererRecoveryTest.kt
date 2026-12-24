@@ -9,8 +9,6 @@ import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogRecord
 import io.github.magalz.borealis.logging.LogSink
 import io.github.magalz.borealis.stream.DecodeTimeTracker
-import java.io.OutputStream
-import java.io.PrintStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -1680,9 +1678,6 @@ class RendererRecoveryTest : RendererTestBase() {
                     },
             )
         val burners = Burners()
-        val stderr = System.err
-        // The renderer prints the stack of every failure that it recovers.
-        System.setErr(PrintStream(OutputStream.nullOutputStream()))
         try {
             for (pass in 1..passes) {
                 // The watchdog bounds one pass, not the run.
@@ -1692,7 +1687,6 @@ class RendererRecoveryTest : RendererTestBase() {
                         case()
                         failOnLostArrival()
                     } catch (e: Throwable) {
-                        System.setErr(stderr)
                         dumpFailure(pass, name, e)
                         throw e
                     } finally {
@@ -1701,7 +1695,6 @@ class RendererRecoveryTest : RendererTestBase() {
                 }
             }
         } finally {
-            System.setErr(stderr)
             burners.stop()
         }
     }

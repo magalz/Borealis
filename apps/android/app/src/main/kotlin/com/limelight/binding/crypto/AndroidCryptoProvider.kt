@@ -24,6 +24,8 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.security.interfaces.RSAPrivateKey
+import java.security.interfaces.RSAPublicKey
 import java.security.spec.InvalidKeySpecException
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Calendar
@@ -68,12 +70,46 @@ internal class IdentityFiles(
     val certTmp = File(certFile.path + ".tmp")
     val keyTmp = File(keyFile.path + ".tmp")
 
+    /**
+     * Writes both files to temporary files, then renames the certificate and then the key onto
+     * their names. A failure up to the first rename removes the temporary files and leaves the
+     * previous pair as it was. The temporary key file is kept when only the second rename fails: it
+     * holds the key of the certificate that was renamed, and [finishKeyMove] takes it from there.
+     */
     @Throws(IOException::class)
     fun save(certPem: ByteArray, keyBytes: ByteArray) {
-        ops.write(certFile, certPem)
-        ops.write(keyFile, keyBytes)
+        try {
+            ops.write(certTmp, certPem)
+            ops.write(keyTmp, keyBytes)
+            ops.move(certTmp, certFile)
+        } catch (e: IOException) {
+            certTmp.delete()
+            keyTmp.delete()
+            throw e
+        }
+        ops.move(keyTmp, keyFile)
+    }
+
+    /** Renames the temporary key onto the key file; false when that fails and it stays. */
+    fun finishKeyMove(): Boolean =
+        try {
+            ops.move(keyTmp, keyFile)
+            true
+        } catch (ignored: IOException) {
+            false
+        }
+
+    fun deleteCertTmp() {
+        certTmp.delete()
+    }
+
+    fun deleteKeyTmp() {
+        keyTmp.delete()
     }
 }
+
+/** A certificate, the key of its pair and the PEM bytes of the certificate, read from disk. */
+private class LoadedPair(val cert: X509Certificate, val key: PrivateKey, val pem: ByteArray)
 
 class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOps) :
     LimelightCryptoProvider {
@@ -111,38 +147,44 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         }
     }
 
-    // Converted as is from the inherited Java; the RuntimeException that wraps the cause of a
-    // missing algorithm stays as it was (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionThrown")
+    /**
+     * Takes the first pair that parses and matches: the two files, then the certificate with the
+     * temporary key of a save that did not finish its second rename. Memory holds a pair only when
+     * both halves are of it.
+     */
     private fun loadCertKeyPair(): Boolean {
         val certBytes = loadFileToBytes(certFile)
         val keyBytes = loadFileToBytes(keyFile)
 
+        val pair = parsePair(certBytes, keyBytes)
+        if (pair != null) {
+            keep(pair)
+            files.deleteCertTmp()
+            files.deleteKeyTmp()
+            return true
+        }
+
+        val recovered = parsePair(certBytes, loadFileToBytes(files.keyTmp))
+        if (recovered != null) {
+            keep(recovered)
+            if (!files.finishKeyMove()) {
+                LimeLog.warning("Could not rename the saved key, it stays in a temporary file")
+            }
+            files.deleteCertTmp()
+            return true
+        }
+
         // If either file was missing, we definitely can't succeed
         if (certBytes == null || keyBytes == null) {
             LimeLog.info("Missing cert or key; need to generate a new one")
-            return false
         }
+        return false
+    }
 
-        return try {
-            val certFactory = CertificateFactory.getInstance("X.509", bcProvider)
-            cert =
-                certFactory.generateCertificate(ByteArrayInputStream(certBytes)) as X509Certificate?
-            pemCertBytes = certBytes
-            val keyFactory = KeyFactory.getInstance("RSA", bcProvider)
-            key = keyFactory.generatePrivate(PKCS8EncodedKeySpec(keyBytes))
-            true
-        } catch (expected: CertificateException) {
-            // May happen if the cert is corrupt
-            LimeLog.warning("Corrupted certificate")
-            false
-        } catch (e: NoSuchAlgorithmException) {
-            throw RuntimeException(e)
-        } catch (expected: InvalidKeySpecException) {
-            // May happen if the key is corrupt
-            LimeLog.warning("Corrupted key")
-            false
-        }
+    private fun keep(pair: LoadedPair) {
+        cert = pair.cert
+        key = pair.key
+        pemCertBytes = pair.pem
     }
 
     // Converted as is from the inherited Java; the TrulyRandom lint suppression and the generic
@@ -218,8 +260,9 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
             files.save(pemBytes(), checkNotNull(key).encoded)
             LimeLog.info("Saved generated key pair to disk")
         } catch (e: IOException) {
-            // This isn't good because it means we'll have
-            // to re-pair next time
+            // The generated pair stays in memory for this run, and a pair that is
+            // complete on disk is recovered by the next load
+            LimeLog.severe("Error while saving the generated key pair")
             e.printStackTrace()
         }
     }
@@ -300,5 +343,54 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         private val globalCryptoLock = Any()
 
         private val bcProvider: Provider = BouncyCastleProvider()
+
+        /**
+         * The pair that [certBytes] and [keyBytes] hold, or null when either is missing, corrupt or
+         * not the half of the same pair. Nothing is kept in memory here.
+         */
+        // Converted as is from the inherited Java; the RuntimeException that wraps the cause of a
+        // missing algorithm stays as it was (Sprint 18c backlog).
+        @Suppress("TooGenericExceptionThrown")
+        private fun parsePair(certBytes: ByteArray?, keyBytes: ByteArray?): LoadedPair? {
+            if (certBytes == null || keyBytes == null) {
+                return null
+            }
+
+            return try {
+                val certFactory = CertificateFactory.getInstance("X.509", bcProvider)
+                val certificate =
+                    certFactory.generateCertificate(ByteArrayInputStream(certBytes))
+                        as? X509Certificate
+                val keyFactory = KeyFactory.getInstance("RSA", bcProvider)
+                val privateKey = keyFactory.generatePrivate(PKCS8EncodedKeySpec(keyBytes))
+                when {
+                    certificate == null -> {
+                        LimeLog.warning("Corrupted certificate")
+                        null
+                    }
+                    !isPair(certificate, privateKey) -> {
+                        LimeLog.warning("Certificate and key are not a pair")
+                        null
+                    }
+                    else -> LoadedPair(certificate, privateKey, certBytes)
+                }
+            } catch (expected: CertificateException) {
+                // May happen if the cert is corrupt
+                LimeLog.warning("Corrupted certificate")
+                null
+            } catch (e: NoSuchAlgorithmException) {
+                throw RuntimeException(e)
+            } catch (expected: InvalidKeySpecException) {
+                // May happen if the key is corrupt
+                LimeLog.warning("Corrupted key")
+                null
+            }
+        }
+
+        private fun isPair(certificate: X509Certificate, privateKey: PrivateKey): Boolean {
+            val publicKey = certificate.publicKey as? RSAPublicKey
+            val rsaKey = privateKey as? RSAPrivateKey
+            return publicKey != null && rsaKey != null && publicKey.modulus == rsaKey.modulus
+        }
     }
 }

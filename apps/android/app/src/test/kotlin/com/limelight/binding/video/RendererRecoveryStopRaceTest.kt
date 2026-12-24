@@ -81,6 +81,17 @@ class RendererRecoveryStopRaceTest : RendererTestBase() {
         assertWithMessage("the recovery after the stop")
             .that(renderer.recoveryType().get())
             .isEqualTo(NONE)
+        // A request made again after the stop would be asked for, and the threads that are left
+        // would either do the recovery or wait for ever for the ones that ended.
+        assertWithMessage("the recoveries asked for or done after the stop")
+            .that(
+                log.lines().filter {
+                    it.startsWith("INFO: Decoder requires") ||
+                        it.startsWith("INFO: Decoder restart promoted") ||
+                        it.startsWith("INFO: Codec recovery attempt")
+                }
+            )
+            .isEmpty()
         await("the renderer thread to end") { threadNamed(RENDERER_THREAD_NAME) == null }
         assertThat(crashes).isEmpty()
     }

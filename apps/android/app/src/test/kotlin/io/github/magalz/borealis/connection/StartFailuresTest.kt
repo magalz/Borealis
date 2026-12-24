@@ -134,8 +134,6 @@ class StartFailuresTest {
         assertThat(listener.events.last()).isEqualTo("stageFailed serverinfo ports=3 error=0")
     }
 
-    // Without a pinned certificate the serverinfo comes over HTTP, so the version is first read
-    // when the connection accepts the server.
     @Test
     fun `a host without an app version fails the start with the missing field, and nothing is shown`() {
         rig.script.serverInfoReplies +=

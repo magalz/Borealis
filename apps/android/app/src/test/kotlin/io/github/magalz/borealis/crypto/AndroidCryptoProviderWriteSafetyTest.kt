@@ -16,16 +16,27 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * File operations of the disk that fail at one step: a write to the file named [failWrite], which
- * leaves half of the bytes behind as a full disk does, or a move onto the file named [failMoveTo].
+ * File operations of the disk that fail at one step: a read of the file named [failRead], or one of
+ * the file named [shortRead] that returns a byte less than it holds, a write to the file named
+ * [failWrite], which leaves half of the bytes behind as a full disk does, or a move onto the file
+ * named [failMoveTo]. [changes] holds the name of every file that a write or a move asked to change.
  */
 internal class FaultyOps(
     private val failWrite: String? = null,
     private val failMoveTo: String? = null,
+    private val failRead: String? = null,
+    private val shortRead: String? = null,
 ) : IdentityFileOps {
-    override fun read(file: File): ByteArray = DiskIdentityFileOps.read(file)
+    val changes = mutableListOf<String>()
+
+    override fun read(file: File): ByteArray {
+        if (file.name == failRead) throw IOException("read failed")
+        val bytes = DiskIdentityFileOps.read(file)
+        return if (file.name == shortRead) bytes.copyOf(bytes.size - 1) else bytes
+    }
 
     override fun write(file: File, bytes: ByteArray) {
+        changes += file.name
         if (file.name == failWrite) {
             file.writeBytes(bytes.copyOf(bytes.size / 2))
             throw IOException("write failed")
@@ -34,6 +45,7 @@ internal class FaultyOps(
     }
 
     override fun move(source: File, target: File) {
+        changes += target.name
         if (target.name == failMoveTo) throw IOException("move failed")
         DiskIdentityFileOps.move(source, target)
     }

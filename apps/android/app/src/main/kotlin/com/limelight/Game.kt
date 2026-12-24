@@ -153,7 +153,7 @@ class Game :
 
     // Only 2 touches are supported
     private val touchContextMap = arrayOfNulls<TouchContext>(2)
-    private var threeFingerDownTime = 0L
+    private var threeFingerDownTime: Long? = null
 
     // BOREALIS: true once the host refused a touch event; its answer holds for the whole stream
     // (stream)
@@ -2930,13 +2930,15 @@ class Game :
         context.touchDownEvent(eventX, eventY, event.eventTime, true)
     }
 
-    // The last finger lifts soon after the third went down: a tap of three fingers. Android 13
-    // marks a lift that it cancelled; before that a lift is a lift.
-    private fun endsThreeFingerTap(event: MotionEvent): Boolean =
-        event.pointerCount == 1 &&
+    // The last finger lifts soon after the third went down, and the gesture is still on: a tap of
+    // three fingers. Android 13 marks a lift that it cancelled; before that a lift is a lift.
+    private fun endsThreeFingerTap(event: MotionEvent): Boolean {
+        val downTime = threeFingerDownTime ?: return false
+        return event.pointerCount == 1 &&
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 (event.flags and MotionEvent.FLAG_CANCELED) == 0) &&
-            event.eventTime - threeFingerDownTime < THREE_FINGER_TAP_THRESHOLD
+            event.eventTime - downTime < THREE_FINGER_TAP_THRESHOLD
+    }
 
     // A finger lifted: its touch ends (cancelled when Android cancelled it), then every touch
     // context learns how many fingers are left.
@@ -3001,8 +3003,10 @@ class Game :
         }
     }
 
-    // The gesture was cancelled: every touch ends, and no finger is down.
+    // The gesture was cancelled or a tap of three fingers ended: every touch ends, no finger is
+    // down and no gesture of three fingers is on.
     private fun cancelFingers() {
+        threeFingerDownTime = null
         for (aTouchContext in touchContextMap) {
             touchContextEntry(aTouchContext).cancelTouch()
             touchContextEntry(aTouchContext).setPointerCount(0)
@@ -3070,13 +3074,19 @@ class Game :
         val context = getTouchContext(actionIndex) ?: return false
 
         when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN,
-            MotionEvent.ACTION_DOWN -> fingerDown(context, event, eventX, eventY)
+            MotionEvent.ACTION_POINTER_DOWN -> fingerDown(context, event, eventX, eventY)
+
+            MotionEvent.ACTION_DOWN -> {
+                // A new touch is no part of an earlier gesture of three fingers
+                threeFingerDownTime = null
+                fingerDown(context, event, eventX, eventY)
+            }
 
             MotionEvent.ACTION_POINTER_UP,
             MotionEvent.ACTION_UP -> {
                 if (endsThreeFingerTap(event)) {
                     // This is a 3 finger tap to bring up the keyboard
+                    cancelFingers()
                     toggleKeyboard()
                 } else {
                     liftFinger(context, event, eventX, eventY)

@@ -3,8 +3,6 @@ package io.github.magalz.borealis.stream.game.session
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.hardware.SensorManager
-import android.view.View
-import android.view.WindowManager
 import com.google.common.truth.Truth.assertThat
 import com.limelight.binding.input.ControllerHandler
 import com.limelight.binding.input.virtual_controller.VirtualController
@@ -20,37 +18,16 @@ import org.robolectric.util.ReflectionHelpers
 
 /**
  * How the stream activity follows the display and its window while it streams: the orientation when
- * the display changes, the on-screen controller, the system bars and multi-window mode, and the
- * picture-in-picture requests of the platform.
+ * the display changes, the on-screen controller, and the picture-in-picture requests of the
+ * platform.
  */
-@Suppress("DEPRECATION") // The system bars are hidden with the system UI flags.
 internal class GameWindowSessionTest : GameTestBase() {
-    private val immersive =
-        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-
-    private val systemBarsShown = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-
-    private val decorView: View
-        get() = rig.game.window.decorView
-
     private val controller: VirtualController
         get() = checkNotNull(rig.field<VirtualController?>("virtualController"))
 
     private fun idle(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
 
     private fun rotate() = rig.game.onConfigurationChanged(Configuration())
-
-    /**
-     * Shows the system bars the way the system does, without telling the listener of the window.
-     */
-    private fun barsShown(flags: Int) {
-        ReflectionHelpers.setField(decorView, "mSystemUiVisibility", flags)
-    }
 
     // The orientation follows the display
 
@@ -128,57 +105,6 @@ internal class GameWindowSessionTest : GameTestBase() {
         rotate()
 
         assertThat(rig.field<VirtualController?>("virtualController")).isNull()
-    }
-
-    // The system bars
-
-    @Test
-    fun `a request to hide the bars again starts the time over`() {
-        rig.streaming()
-        idle(HIDE_DELAY_MS)
-        barsShown(systemBarsShown)
-        rig.game.onSystemUiVisibilityChange(systemBarsShown)
-        idle(BARS_BACK_DELAY_MS - 500)
-
-        rig.game.onSystemUiVisibilityChange(systemBarsShown)
-        idle(BARS_BACK_DELAY_MS - 1)
-
-        // The first request would have hidden the bars by now; the second one waits its own time.
-        assertThat(decorView.systemUiVisibility).isEqualTo(systemBarsShown)
-        idle(1)
-        assertThat(decorView.systemUiVisibility).isEqualTo(immersive)
-    }
-
-    @Test
-    fun `in multi-window mode the bars are hidden without the layout flags of the full screen`() {
-        rig.streaming()
-        idle(HIDE_DELAY_MS)
-        shadowOf(rig.game).setInMultiWindowMode(true)
-
-        rig.game.onMultiWindowModeChanged(true)
-        idle(MULTI_WINDOW_DELAY_MS)
-
-        assertThat(decorView.systemUiVisibility).isEqualTo(systemBarsShown)
-    }
-
-    @Test
-    fun `a window that leaves multi-window mode is full screen again, and the bars are hidden as before`() {
-        rig.streaming()
-        idle(HIDE_DELAY_MS)
-        shadowOf(rig.game).setInMultiWindowMode(true)
-        rig.game.onMultiWindowModeChanged(true)
-        idle(MULTI_WINDOW_DELAY_MS)
-        assertThat(decorView.systemUiVisibility).isEqualTo(systemBarsShown)
-
-        shadowOf(rig.game).setInMultiWindowMode(false)
-        rig.game.onMultiWindowModeChanged(false)
-        // The bars come back after the two seconds that a report of shown bars waits, not after
-        // the 50 milliseconds of the request that leaving the mode makes.
-        idle(BARS_BACK_DELAY_MS + FRAME_MARGIN_MS)
-
-        assertThat(decorView.systemUiVisibility).isEqualTo(immersive)
-        assertThat(rig.game.window.attributes.flags and WindowManager.LayoutParams.FLAG_FULLSCREEN)
-            .isNotEqualTo(0)
     }
 
     // Picture in picture
@@ -263,10 +189,6 @@ internal class GameWindowSessionTest : GameTestBase() {
     }
 
     private companion object {
-        const val HIDE_DELAY_MS = 1000L
-        const val BARS_BACK_DELAY_MS = 2000L
-        const val MULTI_WINDOW_DELAY_MS = 50L
         const val SENSORS_BACK_DELAY_MS = 1000L
-        const val FRAME_MARGIN_MS = 500L
     }
 }

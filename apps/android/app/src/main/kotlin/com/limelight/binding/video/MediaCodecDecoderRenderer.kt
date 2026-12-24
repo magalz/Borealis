@@ -20,6 +20,9 @@ import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.host.video.FirstFrameSignal
 import io.github.magalz.borealis.host.video.HdrRestartReuse
 import io.github.magalz.borealis.host.video.HevcSpsMonitor
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.DecodeTimeCounts
 import io.github.magalz.borealis.stream.DecodeTimeLog
 import io.github.magalz.borealis.stream.DecodeTimeTracker
@@ -678,8 +681,9 @@ class MediaCodecDecoderRenderer(
         requireDecoder().start()
     }
 
-    // The printed stack trace and the generic throw stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionThrown")
+    // Kept (BORE-180): an IOException of the last try leaves wrapped in a RuntimeException, as it
+    // did, and a caller may expect that type.
+    @Suppress("TooGenericExceptionThrown")
     private fun tryConfigureDecoder(
         selectedDecoderInfo: MediaCodecInfo,
         format: MediaFormat,
@@ -697,16 +701,16 @@ class MediaCodecDecoderRenderer(
             )
             configured = true
         } catch (e: IllegalArgumentException) {
-            e.printStackTrace()
             rethrowIf(throwOnCodecError, e)
+            recordFailedTry(selectedDecoderInfo.name, e)
         } catch (e: IllegalStateException) {
-            e.printStackTrace()
             rethrowIf(throwOnCodecError, e)
+            recordFailedTry(selectedDecoderInfo.name, e)
         } catch (e: IOException) {
-            e.printStackTrace()
             if (throwOnCodecError) {
                 throw RuntimeException(e)
             }
+            recordFailedTry(selectedDecoderInfo.name, e)
         } finally {
             val decoder = videoDecoder
             if (!configured && decoder != null) {
@@ -721,6 +725,17 @@ class MediaCodecDecoderRenderer(
         if (wanted) {
             throw e
         }
+    }
+
+    // A try that is not thrown is replaced by the next one. One that is thrown is logged where it
+    // is handled.
+    private fun recordFailedTry(decoderName: String, e: Exception) {
+        BorealisLog.log(
+            LogLevel.DEBUG,
+            LogTag.VIDEO,
+            "Could not set up the decoder $decoderName",
+            throwable = e,
+        )
     }
 
     fun initializeDecoder(throwOnCodecError: Boolean): Int {

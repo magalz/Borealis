@@ -11,6 +11,8 @@ import com.limelight.computers.ComputerManagerService
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import io.github.magalz.borealis.library.shortcuts.ShortcutExtras
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 import java.security.cert.CertificateEncodingException
 
@@ -43,8 +45,6 @@ object ServerHelper {
         return i
     }
 
-    // Kept as the Java had it: a certificate that cannot be encoded is printed and left out.
-    @Suppress("PrintStackTrace")
     @JvmStatic
     @JvmOverloads
     fun createStartIntent(
@@ -69,7 +69,11 @@ object ServerHelper {
         try {
             computer.serverCert?.let { intent.putExtra(Game.EXTRA_SERVER_CERT, it.encoded) }
         } catch (e: CertificateEncodingException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.APP,
+                "Cannot encode the server certificate for the stream.",
+                "error" to e.javaClass.simpleName,
+            )
         }
         return intent
     }

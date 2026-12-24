@@ -722,10 +722,6 @@ class ComputerManagerService : Service() {
 
             // Check if this is the PC we expected
             when {
-                newDetails.uuid == null -> {
-                    LimeLog.severe("Polling returned no UUID!")
-                    null
-                }
                 details.uuid != null && details.uuid != newDetails.uuid -> {
                     // details.uuid can be null on initial PC add
                     // We got the wrong PC!

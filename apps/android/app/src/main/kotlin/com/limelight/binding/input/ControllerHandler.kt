@@ -4637,10 +4637,6 @@ class ControllerHandler(
                 // Gamepad on Logitech G Cloud
                 deviceName.equals("GR0006", true)
 
-        // Converted as is from the inherited Java; the stack traces of the reflected call go to
-        // the standard error stream, as in the inherited Java. Logging them instead is a behaviour
-        // change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         private fun isExternal(dev: InputDevice): Boolean {
             // The ASUS Tinker Board inaccurately reports Bluetooth gamepads as internal,
             // causing shouldIgnoreBack() to believe it should pass through back as a
@@ -4655,27 +4651,32 @@ class ControllerHandler(
                 return false
             }
 
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Landroid/view/InputDevice;->isExternal()Z is officially public on Android Q
+                dev.isExternal
+            } else {
+                externalByReflection(dev)
+            }
+        }
+
+        // Android 9 has isExternal only as a hidden method, on the light graylist. A test hands
+        // this classes of its own, for the failures that InputDevice cannot be made to have.
+        @Suppress("PrintStackTrace")
+        @VisibleForTesting
+        internal fun externalByReflection(device: Any): Boolean {
             // Answer true if we don't know
             var external = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // Landroid/view/InputDevice;->isExternal()Z is officially public on Android Q
-                external = dev.isExternal
-            } else {
-                try {
-                    // Landroid/view/InputDevice;->isExternal()Z is on the light graylist in Android
-                    // P
-                    external = dev.javaClass.getMethod("isExternal").invoke(dev) as Boolean
-                } catch (e: NoSuchMethodException) {
-                    e.printStackTrace()
-                } catch (e: IllegalAccessException) {
-                    e.printStackTrace()
-                } catch (e: InvocationTargetException) {
-                    e.printStackTrace()
-                } catch (e: ClassCastException) {
-                    e.printStackTrace()
-                }
+            try {
+                external = device.javaClass.getMethod("isExternal").invoke(device) as Boolean
+            } catch (e: NoSuchMethodException) {
+                e.printStackTrace()
+            } catch (e: IllegalAccessException) {
+                e.printStackTrace()
+            } catch (e: InvocationTargetException) {
+                e.printStackTrace()
+            } catch (e: ClassCastException) {
+                e.printStackTrace()
             }
-
             return external
         }
 

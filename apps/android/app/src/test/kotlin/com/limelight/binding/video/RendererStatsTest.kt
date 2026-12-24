@@ -202,7 +202,10 @@ class RendererStatsTest : RendererTestBase() {
         assertThat(snapshot.rttVarianceMs).isEqualTo(3)
         assertThat(snapshot.hostLatency).isEqualTo(LatencyRange(min = 1f, avg = 2f, max = 3f))
         assertThat(snapshot.decodeMs).isNull()
-        assertThat(snapshot.bitrateMbps).isWithin(EPSILON).of(5 * 9 * 8 / 1_000_000f)
+        // Six units of 9 bytes over one second: the frames 1 to 4 and 7, and the frame 8 that
+        // closed the window and is counted in it (the test of the closing unit pins that on its
+        // own). One byte is 8e-6 Mbps, so the tolerance is below it.
+        assertThat(snapshot.bitrateMbps).isWithin(BITRATE_EPSILON).of(6 * 9 * 8 / 1_000_000f)
     }
 
     @Test
@@ -557,5 +560,6 @@ class RendererStatsTest : RendererTestBase() {
 
     private companion object {
         const val EPSILON = 1e-4f
+        const val BITRATE_EPSILON = 1e-7f
     }
 }

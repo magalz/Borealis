@@ -369,6 +369,14 @@ open class NvConnection(
         val serverAddress = checkNotNull(context.serverAddress)
         // Try to find an address that works for this host
         val addrs = InetAddress.getAllByName(serverAddress.address)
+        if (addrs.isEmpty()) {
+            throw IOException("No addresses found for $serverAddress")
+        }
+        return firstAnsweringAddress(addrs, serverAddress.port)
+    }
+
+    /** The first of [addrs] that accepts a connection on [port], or else the first one. */
+    internal fun firstAnsweringAddress(addrs: Array<InetAddress>, port: Int): InetAddress {
         var failure: IOException? = null
         for (addr in addrs) {
             // Another address replaces the one that failed before.
@@ -382,7 +390,7 @@ open class NvConnection(
             try {
                 Socket().use { s ->
                     s.setSoLinger(true, 0)
-                    s.connect(InetSocketAddress(addr, serverAddress.port), CONNECT_TIMEOUT_MS)
+                    s.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
                     return addr
                 }
             } catch (e: IOException) {
@@ -390,18 +398,14 @@ open class NvConnection(
             }
         }
 
-        // If we made it here, we didn't manage to find a working address. If DNS returned any
-        // address, we'll use the first available address and hope for the best.
-        if (addrs.isNotEmpty()) {
-            BorealisLog.w(
-                LogTag.LAUNCH,
-                "no address of the host answered, using the first",
-                "error" to checkNotNull(failure).javaClass.simpleName,
-            )
-            return addrs[0]
-        } else {
-            throw IOException("No addresses found for $serverAddress")
-        }
+        // If we made it here, we didn't manage to find a working address. We'll use the first
+        // available address and hope for the best.
+        BorealisLog.w(
+            LogTag.LAUNCH,
+            "no address of the host answered, using the first",
+            "error" to checkNotNull(failure).javaClass.simpleName,
+        )
+        return addrs[0]
     }
 
     private fun detectServerConnectionType(): Int {

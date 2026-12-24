@@ -1937,17 +1937,14 @@ class MediaCodecDecoderRenderer(
         return queueNextInputBuffer(timestampUs, codecFlags)
     }
 
-    // MediaCodec.BUFFER_FLAG_SYNC_FRAME is deprecated since API 21 in favour of
-    // BUFFER_FLAG_KEY_FRAME, which has the same value; the Java used the old name.
-    // The flag keeps its inherited name until Sprint 18c changes it (Sprint 18c backlog).
-    @Suppress("DEPRECATION")
+    // BUFFER_FLAG_KEY_FRAME has the value of the deprecated BUFFER_FLAG_SYNC_FRAME of the Java.
     private fun idrCodecFlags(csdAlone: Boolean): Int {
         // If we are using fused IDR frames, submit the CSD with each IDR frame
         if (fusedIdrFrame && !csdAlone) {
             putCsd()
         }
 
-        return MediaCodec.BUFFER_FLAG_SYNC_FRAME
+        return MediaCodec.BUFFER_FLAG_KEY_FRAME
     }
 
     /** The timestamp of a unit: its enqueue time in uptime microseconds, above the last one. */

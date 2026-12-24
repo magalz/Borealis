@@ -19,7 +19,8 @@ import org.robolectric.RobolectricTestRunner
  * File operations of the disk that fail at one step: a read of the file named [failRead], or one of
  * the file named [shortRead] that returns a byte less than it holds, a write to the file named
  * [failWrite], which leaves half of the bytes behind as a full disk does, or a move onto the file
- * named [failMoveTo]. [changes] holds the name of every file that a write or a move asked to change.
+ * named [failMoveTo]. [changes] holds the name of every file that a write or a move asked to
+ * change.
  */
 internal class FaultyOps(
     private val failWrite: String? = null,

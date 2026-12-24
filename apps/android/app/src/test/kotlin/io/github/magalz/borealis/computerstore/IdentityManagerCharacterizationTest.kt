@@ -5,7 +5,10 @@ import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.limelight.computers.IdentityManager
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
+import io.github.magalz.borealis.testing.lines
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -27,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class IdentityManagerCharacterizationTest {
     @get:Rule val log = LimeLogCapture()
+    @get:Rule val records = RecordingLog()
 
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val idFile = File(context.filesDir, UNIQUE_ID_FILE)
@@ -334,12 +338,13 @@ class IdentityManagerCharacterizationTest {
         assertThat(lines())
             .containsExactly(
                 "INFO: Reading UID from disk",
-                "SEVERE: Error while reading UID file",
                 "INFO: Generating new UID",
                 "INFO: UID written to disk",
                 "INFO: UID is ready",
             )
             .inOrder()
+        assertThat(records.lines(LogTag.PAIR))
+            .containsExactly("WARN PAIR Error while reading UID file [(error, IOException)] null")
     }
 
     @Test
@@ -355,10 +360,13 @@ class IdentityManagerCharacterizationTest {
                 "INFO: Reading UID from disk",
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
-                "SEVERE: Error while writing UID file",
                 "INFO: UID is ready",
             )
             .inOrder()
+        assertThat(records.lines(LogTag.PAIR))
+            .containsExactly(
+                "WARN PAIR Error while writing UID file [(error, FileNotFoundException)] null"
+            )
     }
 
     @Test
@@ -376,10 +384,11 @@ class IdentityManagerCharacterizationTest {
                 "INFO: Reading UID from disk",
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
-                "SEVERE: Error while writing UID file",
                 "INFO: UID is ready",
             )
             .inOrder()
+        assertThat(records.lines(LogTag.PAIR))
+            .containsExactly("WARN PAIR Error while writing UID file [(error, IOException)] null")
     }
 
     @Test
@@ -398,10 +407,11 @@ class IdentityManagerCharacterizationTest {
                 "INFO: Reading UID from disk",
                 "INFO: No UID file found",
                 "INFO: Generating new UID",
-                "SEVERE: Error while writing UID file",
                 "INFO: UID is ready",
             )
             .inOrder()
+        assertThat(records.lines(LogTag.PAIR))
+            .containsExactly("WARN PAIR Error while writing UID file [(error, IOException)] null")
     }
 
     private companion object {

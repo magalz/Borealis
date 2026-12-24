@@ -156,8 +156,9 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
     }
 
     @Test
-    fun `a key path that cannot be written keeps the new certificate and the new key in a temporary file`() {
+    fun `a key path that cannot be read gives a key in memory and saves nothing`() {
         keyFile.mkdirs()
+        val before = context.filesDir.list()?.toSet()
         val log = LimeLogCapture().start()
         val provider = AndroidCryptoProvider(context)
 
@@ -165,17 +166,14 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
         val certificate = provider.clientCertificate
         log.close()
 
-        // The certificate file is not emptied: it holds the new certificate, and the new key waits
-        // in its temporary file, which the next load takes as the key.
+        // The path holds something that cannot be read, so nothing is written beside it or over it.
         assertThat(key).isNotNull()
         assertThat(certificate).isNotNull()
-        assertThat(certFile.length()).isGreaterThan(0L)
-        assertThat(parseCertificate(certFile.readBytes()).encoded).isEqualTo(certificate?.encoded)
+        assertThat(context.filesDir.list()?.toSet()).isEqualTo(before)
         assertThat(keyFile.isDirectory).isTrue()
-        val keyTmp = File(context.filesDir, "client.key.tmp")
-        assertThat(keyTmp.exists()).isTrue()
-        assertThat(keyTmp.readBytes()).isEqualTo(key?.encoded)
-        assertThat(provider.pemEncodedClientCertificate).isEqualTo(certFile.readBytes())
+        val pem = provider.pemEncodedClientCertificate
+        assertThat(pem).isNotNull()
+        assertThat(parseCertificate(checkNotNull(pem)).encoded).isEqualTo(certificate?.encoded)
         assertThat(log.messages).doesNotContain("Saved generated key pair to disk")
         assertThat(provider.clientPrivateKey).isSameInstanceAs(key)
         assertThat(provider.clientCertificate).isSameInstanceAs(certificate)

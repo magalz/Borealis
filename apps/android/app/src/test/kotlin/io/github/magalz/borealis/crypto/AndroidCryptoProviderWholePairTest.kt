@@ -49,7 +49,9 @@ class AndroidCryptoProviderWholePairTest {
         assertThat(key.encoded).isNotEqualTo(saved.keyPair.private.encoded)
         assertSamePair(certificate, key)
         assertThat(certFile.readBytes()).isEqualTo(saved.pem)
-        assertThat(provider.pemEncodedClientCertificate).isNull()
+        val pem = provider.pemEncodedClientCertificate
+        assertThat(pem).isNotNull()
+        assertThat(parseCertificate(checkNotNull(pem)).encoded).isEqualTo(certificate.encoded)
     }
 
     @Test

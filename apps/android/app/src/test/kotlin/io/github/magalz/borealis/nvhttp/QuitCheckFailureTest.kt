@@ -29,8 +29,9 @@ import org.xmlpull.v1.XmlPullParserException
 
 /**
  * A quit that the host accepted is done, even when the check after it fails at the network level.
- * The answers of the host (a status, a changed certificate, an XML that cannot be read) are not
- * network failures and still end the quit with their own error.
+ * The answers of the host (a status, an XML that cannot be read) are not network failures and still
+ * end the quit with their own error. A changed certificate sends the check to HTTP, whose answer
+ * decides; the mismatch reaches the caller only when that answer redirects to HTTPS.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [ShadowRecordingBridge::class])
@@ -51,6 +52,24 @@ class QuitCheckFailureTest {
 
     private fun client(host: NvFakeHost): NvHTTP =
         clientOf(host, serverCert = TestIdentities.hostRsa.certificate)
+
+    /**
+     * A host that accepts the cancel and shows another certificate than the pinned one after it.
+     */
+    private fun hostWithAnotherCertificateAfterTheCancel(): NvFakeHost =
+        host().also { host ->
+            val answers = host.handler
+            host.handler = { request ->
+                if (request.path == "/cancel") host.identity = TestIdentities.otherHostRsa
+                answers(request)
+            }
+        }
+
+    /** The HTTPS check ends in the handshake, so the host reads only the HTTP one. */
+    private fun assertCheckAskedOverHttp(host: NvFakeHost) =
+        assertThat(host.requests.map { "${it.scheme} ${it.path}" })
+            .containsExactly("https /cancel", "http /serverinfo")
+            .inOrder()
 
     /** The client of the check, which is the one of `getServerInfo(true)`, changed by [edit]. */
     private fun NvHTTP.editCheckClient(edit: OkHttpClient.Builder.() -> Unit): NvHTTP = apply {
@@ -220,12 +239,49 @@ class QuitCheckFailureTest {
     }
 
     @Test
-    fun `a check that finds another certificate than the pinned one is a mismatch, not a network failure`() {
-        val host = host()
-        val http = client(host).failCheckWith { CertificateMismatchException() }
+    fun `a check that finds another certificate and is redirected to HTTPS is a mismatch, not a network failure`() {
+        val host = hostWithAnotherCertificateAfterTheCancel()
+        val redirect =
+            "HTTP/1.1 302 Found\r\n" +
+                "Location: https://127.0.0.1:${host.httpsPort}/serverinfo\r\n" +
+                "Content-Length: 0\r\n\r\n"
+        host.answer("/serverinfo", HostReply.raw(redirect.toByteArray()), "http")
 
-        assertThrows(CertificateMismatchException::class.java) { http.quitApp() }
+        assertThrows(CertificateMismatchException::class.java) { client(host).quitApp() }
 
+        assertCheckAskedOverHttp(host)
+        assertNoWarning()
+    }
+
+    @Test
+    fun `a check that finds another certificate takes the HTTP answer, so no game leaves the quit done`() {
+        val host = hostWithAnotherCertificateAfterTheCancel()
+        host.answer("/serverinfo", HostReply.xml(serverInfoBody()), "http")
+        val http = client(host)
+
+        val quit = http.quitApp()
+
+        assertThat(quit).isTrue()
+        assertThat(http.sawCertificateMismatch()).isTrue()
+        assertCheckAskedOverHttp(host)
+        assertNoWarning()
+    }
+
+    @Test
+    fun `a check that finds another certificate takes the HTTP answer, so another game is a host error`() {
+        val host = hostWithAnotherCertificateAfterTheCancel()
+        host.answer(
+            "/serverinfo",
+            HostReply.xml(serverInfoBody("SUNSHINE_SERVER_BUSY", currentGame = 9)),
+            "http",
+        )
+        val http = client(host)
+
+        val error = assertThrows(HostHttpResponseException::class.java) { http.quitApp() }
+
+        assertThat(error.errorCode).isEqualTo(599)
+        assertThat(http.sawCertificateMismatch()).isTrue()
+        assertCheckAskedOverHttp(host)
         assertNoWarning()
     }
 

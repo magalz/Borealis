@@ -322,11 +322,13 @@ class AndroidCryptoProviderTest {
         val certificate = provider.clientCertificate
         log.close()
 
-        // Weakness kept as it is: nothing is saved, so the next start makes another identity, and
-        // the PEM bytes are missing.
+        // Weakness kept as it is: nothing is saved, so the next start makes another identity. The
+        // PEM bytes are of the certificate in memory, which pairing sends to the host.
         assertThat(certificate).isNotNull()
         assertThat(provider.clientPrivateKey).isNotNull()
-        assertThat(provider.pemEncodedClientCertificate).isNull()
+        val pem = provider.pemEncodedClientCertificate
+        assertThat(pem).isNotNull()
+        assertThat(parseCertificate(checkNotNull(pem)).encoded).isEqualTo(certificate?.encoded)
         assertThat(log.messages).doesNotContain("Saved generated key pair to disk")
         assertThat(keyFile.exists()).isFalse()
         assertThat(provider.clientCertificate).isSameInstanceAs(certificate)

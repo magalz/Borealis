@@ -1487,6 +1487,10 @@ class ControllerHandler(
             forEachFusedWith(context) {
                 it.mouseEmulationLastInputMap = it.mouseEmulationLastInputMap and released.inv()
             }
+            // Only the default context is fused whatever its mode, so only it needs this
+            if (context === defaultContext) {
+                context.mouseEndedButtons = context.sentInputMap() and MOUSE_BUTTON_FLAGS
+            }
             endMouse(context, released)
         }
     }
@@ -1656,6 +1660,8 @@ class ControllerHandler(
         }
         controllersWithInput =
             controllersWithInput or (1 shl originalContext.controllerNumber.toInt())
+        originalContext.mouseEndedButtons =
+            originalContext.mouseEndedButtons and originalContext.sentInputMap()
 
         // Take the context's controller number and fuse all inputs with the same number
         val controllerNumber = originalContext.controllerNumber
@@ -1705,9 +1711,13 @@ class ControllerHandler(
         usbDeviceContexts.forEachValue { fuseIfOnNumber(it, controllerNumber, originalContext) }
 
         // The on-screen controller is held to the number alone: it has its number from the start,
-        // and its buttons join the packet of a pad in mouse mode as well
+        // and its buttons join the packet of a pad in mouse mode as well, but for the click it held
+        // when its own mouse mode ended
         if (defaultContext.controllerNumber == controllerNumber) {
-            fuse(defaultContext)
+            fuse(
+                defaultContext,
+                if (originalContext.mouseEmulationActive) defaultContext.mouseEndedButtons else 0,
+            )
         }
         return fused
     }
@@ -1728,9 +1738,9 @@ class ControllerHandler(
         }
     }
 
-    private fun fuse(context: GenericControllerContext) {
+    private fun fuse(context: GenericControllerContext, ignoredButtons: Int = 0) {
         val fused = fusedPacket
-        fused.inputMap = fused.inputMap or context.sentInputMap()
+        fused.inputMap = fused.inputMap or (context.sentInputMap() and ignoredButtons.inv())
         fused.leftTrigger = maxByMagnitude(fused.leftTrigger, context.leftTrigger)
         fused.rightTrigger = maxByMagnitude(fused.rightTrigger, context.rightTrigger)
         fused.leftStickX = maxByMagnitude(fused.leftStickX, context.leftStickX)
@@ -3679,6 +3689,10 @@ class ControllerHandler(
 
         @JvmField var mouseEmulationActive = false
         @Volatile @JvmField var mouseEmulationLastInputMap = 0
+
+        // The mouse buttons the default context held when its mouse mode ended: a gamepad button
+        // from then on, it does not hold the click of the pads in mouse mode until it lets go
+        @JvmField var mouseEndedButtons = 0
         @JvmField val mouseEmulationReportPeriod = 16
         @JvmField var mouseEmulationLastTick = 0L
 
@@ -3763,6 +3777,8 @@ class ControllerHandler(
             // lock section that ends the mode
             if (!enabled) {
                 endLeavingMouse(this)
+            } else {
+                mouseEndedButtons = 0
             }
             mainThreadHandler.removeCallbacks(mouseEmulationRunnable)
             mouseEmulationActive = enabled
@@ -3846,6 +3862,7 @@ class ControllerHandler(
             rightStickX = 0
             rightStickY = 0
             tapButtons = 0
+            mouseEndedButtons = 0
         }
 
         // The buttons the PC gets: not the ones the chord holds back, and the short press of an

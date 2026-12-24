@@ -216,7 +216,7 @@ object MoonBridge {
         videoRenderer?.cleanup()
     }
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     fun bridgeDrSubmitDecodeUnit(
@@ -351,7 +351,7 @@ object MoonBridge {
         MoonBridge.connectionListener = null
     }
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun startConnection(
@@ -400,7 +400,7 @@ object MoonBridge {
 
     @JvmStatic external fun sendMouseButton(buttonEvent: Byte, mouseButton: Byte)
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun sendMultiControllerInput(
@@ -415,7 +415,7 @@ object MoonBridge {
         rightStickY: Short,
     )
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun sendTouchEvent(
@@ -429,7 +429,7 @@ object MoonBridge {
         rotation: Short,
     ): Int
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun sendPenEvent(
@@ -454,7 +454,7 @@ object MoonBridge {
         capabilities: Short,
     ): Int
 
-    // LongParameterList stays: the native code binds this name and descriptor (Sprint 18c backlog).
+    // Kept (BORE-180): the native code binds this name and descriptor.
     @Suppress("LongParameterList")
     @JvmStatic
     external fun sendControllerTouchEvent(

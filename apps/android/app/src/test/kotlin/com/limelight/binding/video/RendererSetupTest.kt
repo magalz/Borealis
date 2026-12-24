@@ -4,9 +4,8 @@ import android.media.MediaCodec
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration.FormatOption
-import java.io.ByteArrayOutputStream
+import io.github.magalz.borealis.logging.LogLevel
 import java.io.IOException
-import java.io.PrintStream
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.robolectric.util.ReflectionHelpers
@@ -363,8 +362,14 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(ReflectionHelpers.getField<Any?>(renderer, "videoDecoder")).isNull()
     }
 
+    /** The records of the tries that failed to set up the decoder. */
+    private fun failedTries() =
+        videoRecords().filter {
+            it.message == "Could not set up the decoder vendor.test.avc.decoder"
+        }
+
     @Test
-    fun `the stack of each failed try is printed, of the kinds the codec fails with`() {
+    fun `each failed try is a debug record with its failure, of the kinds the codec fails with`() {
         install(avc())
         val renderer = renderer()
         ShadowRecordingVideoCodec.failNext(
@@ -379,42 +384,74 @@ class RendererSetupTest : RendererTestBase() {
             IllegalStateException("bad state")
         }
 
-        val printed = printedToStderr {
-            assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
-        }
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
 
-        assertThat(printed).contains("java.io.IOException: no such codec")
-        assertThat(printed).contains("java.lang.IllegalArgumentException: bad argument")
-        assertThat(printed).contains("java.lang.IllegalStateException: bad state")
+        val failed = failedTries()
+        assertThat(failed.map { it.level })
+            .containsExactly(LogLevel.DEBUG, LogLevel.DEBUG, LogLevel.DEBUG)
+        assertThat(failed[0].stackTrace).contains("java.io.IOException: no such codec")
+        assertThat(failed[1].stackTrace)
+            .contains("java.lang.IllegalArgumentException: bad argument")
+        assertThat(failed[2].stackTrace).contains("java.lang.IllegalStateException: bad state")
     }
 
     @Test
-    fun `the stack of a failed try is printed before it is thrown`() {
+    fun `the try that is thrown is not recorded where it is thrown`() {
         install(avc())
         val renderer = renderer()
         renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
+        recorded.records.clear()
         ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 4) {
             IllegalStateException("rejected at the end")
         }
 
-        val printed = printedToStderr {
+        val thrown =
             assertThrows(IllegalStateException::class.java) { renderer.initializeDecoder(true) }
-        }
 
-        assertThat(printed).contains("java.lang.IllegalStateException: rejected at the end")
+        assertThat(thrown).hasMessageThat().isEqualTo("rejected at the end")
+        // The three tries before the last are recorded; the last leaves the renderer.
+        assertThat(failedTries()).hasSize(3)
     }
 
-    /** What [action] prints to the standard error stream. */
-    private fun printedToStderr(action: () -> Unit): String {
-        val stderr = System.err
-        val printed = ByteArrayOutputStream()
-        System.setErr(PrintStream(printed, true))
-        try {
-            action()
-        } finally {
-            System.setErr(stderr)
+    @Test
+    fun `a codec that cannot be created on the last try is thrown and not recorded`() {
+        install(avc())
+        val renderer = renderer()
+        renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
+        recorded.records.clear()
+        ShadowRecordingVideoCodec.failNext(
+            CodecPoint.CREATE,
+            4,
+            ShadowRecordingVideoCodec.ioFailure(),
+        )
+
+        val thrown = assertThrows(RuntimeException::class.java) { renderer.initializeDecoder(true) }
+
+        assertThat(thrown.cause).isInstanceOf(IOException::class.java)
+        assertThat(failedTries()).hasSize(3)
+    }
+
+    @Test
+    fun `the last try of a setup that fails is an error, after a debug record for each one before`() {
+        install(avc())
+        val renderer = renderer()
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 3) {
+            IllegalArgumentException("rejected")
         }
-        return printed.toString()
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalStateException("rejected at the end")
+        }
+
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(-5)
+
+        val failed = failedTries()
+        assertThat(failed.map { it.level })
+            .containsExactly(LogLevel.DEBUG, LogLevel.DEBUG, LogLevel.DEBUG, LogLevel.ERROR)
+            .inOrder()
+        assertThat(failed.last().stackTrace)
+            .contains("java.lang.IllegalStateException: rejected at the end")
+        assertThat(videoRecords().filter { it.level == LogLevel.ERROR })
+            .containsExactly(failed.last())
     }
 
     // The ladder of low latency options
@@ -501,6 +538,7 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(events<CodecEvent.Created>()).hasSize(4)
         assertThat(events<CodecEvent.Released>()).hasSize(4)
         assertThat(events<CodecEvent.Started>()).isEmpty()
+        assertThat(failedTries().last().level).isEqualTo(LogLevel.ERROR)
     }
 
     @Test
@@ -516,6 +554,7 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(-5)
 
         assertThat(events<CodecEvent.Created>()).isEmpty()
+        assertThat(failedTries().last().level).isEqualTo(LogLevel.ERROR)
     }
 
     @Test

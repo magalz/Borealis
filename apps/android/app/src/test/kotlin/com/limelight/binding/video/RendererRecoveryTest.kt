@@ -4,13 +4,18 @@ import com.google.common.truth.Truth.assertThat
 import com.limelight.LimeLog
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogSink
 import io.github.magalz.borealis.stream.DecodeTimeTracker
-import java.io.OutputStream
-import java.io.PrintStream
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Handler
+import java.util.logging.Logger
 import kotlin.concurrent.thread
 import org.junit.Assert.assertThrows
 import org.junit.Assume.assumeTrue
@@ -184,9 +189,12 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(log.lines())
             .containsAtLeast(
                 "SEVERE: ${failure.diagnosticInfo}",
-                "INFO: Decoder requires restart for recoverable CodecException",
                 "INFO: Codec recovery attempt: 1",
                 "WARNING: Trying to restart decoder after CodecException",
+            )
+        assertThat(recoveriesAsked())
+            .containsExactly(
+                LogLevel.WARN to "Decoder requires restart for recoverable CodecException"
             )
     }
 
@@ -205,9 +213,12 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(events<CodecEvent.Stopped>()).isEmpty()
         assertThat(log.lines())
             .containsAtLeast(
-                "INFO: Decoder requires reset for non-recoverable CodecException",
                 "INFO: Codec recovery attempt: 1",
                 "WARNING: Trying to reset decoder after CodecException",
+            )
+        assertThat(recoveriesAsked())
+            .containsExactly(
+                LogLevel.WARN to "Decoder requires reset for non-recoverable CodecException"
             )
     }
 
@@ -223,7 +234,8 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(names().takeLast(4))
             .containsExactly("Reset", "Configured", "Scaling", "Started")
             .inOrder()
-        assertThat(log.lines()).contains("INFO: Decoder requires reset for IllegalStateException")
+        assertThat(recoveriesAsked())
+            .contains(LogLevel.WARN to "Decoder requires reset for IllegalStateException")
     }
 
     @Test
@@ -504,6 +516,151 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(events<CodecEvent.Queued>()).isEmpty()
     }
 
+    // The records of the recoveries
+
+    private fun assertRecord(level: LogLevel, message: String, thrown: String) {
+        val record = videoRecords().single { it.message == message }
+        assertThat(record.level).isEqualTo(level)
+        assertThat(record.stackTrace).contains(thrown)
+    }
+
+    private fun errors() = videoRecords().filter { it.level == LogLevel.ERROR }.map { it.message }
+
+    @Test
+    fun `a recoverable codec error that wins the request is one warning with its exception`() {
+        val renderer = prepared()
+
+        renderer.askedFor(0, recoverable())
+
+        assertRecord(
+            LogLevel.WARN,
+            "Decoder requires restart for recoverable CodecException",
+            "android.media.MediaCodec\$CodecException",
+        )
+        assertThat(recoveriesAsked()).hasSize(1)
+        assertThat(log.lines().filter { it.contains("Decoder requires") }).isEmpty()
+    }
+
+    @Test
+    fun `an illegal state that wins the request is one warning with its exception`() {
+        val renderer = prepared()
+
+        renderer.askedFor(0, stateFailure())
+
+        assertRecord(
+            LogLevel.WARN,
+            "Decoder requires reset for IllegalStateException",
+            "java.lang.IllegalStateException: codec state",
+        )
+        assertThat(recoveriesAsked()).hasSize(1)
+        assertThat(log.lines().filter { it.contains("Decoder requires") }).isEmpty()
+    }
+
+    @Test
+    fun `a promotion of a pending restart is one warning with its exception`() {
+        val renderer = prepared()
+        renderer.recoveryType().set(RECOVERY_RESTART)
+
+        renderer.decide(stateFailure())
+
+        assertRecord(
+            LogLevel.WARN,
+            "Decoder restart promoted to reset for IllegalStateException",
+            "java.lang.IllegalStateException: codec state",
+        )
+        assertThat(recoveriesAsked()).hasSize(1)
+        assertThat(log.lines().filter { it.contains("promoted") }).isEmpty()
+    }
+
+    @Test
+    fun `a restart that fails on an illegal argument is one error with its exception`() {
+        val renderer = running()
+        renderer.metByRendererThread(recoverable)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalArgumentException("surface")
+        }
+
+        renderer.submit(pFrame(1))
+
+        val message = "Could not restart the decoder, the Surface is invalid"
+        assertRecord(LogLevel.ERROR, message, "java.lang.IllegalArgumentException: surface")
+        assertThat(errors()).containsExactly(message)
+        assertThat(events<CodecEvent.Reset>()).isEmpty()
+        assertThat(renderer.submit(pFrame(2))).isEqualTo(MoonBridge.DR_OK)
+        assertThat(events<CodecEvent.Queued>()).isEmpty()
+    }
+
+    @Test
+    fun `a restart that fails on an illegal state is a debug record and the codec is reset`() {
+        val renderer = running()
+        renderer.metByRendererThread(recoverable)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalStateException("refused")
+        }
+
+        renderer.submit(pFrame(1))
+
+        assertRecord(
+            LogLevel.DEBUG,
+            "Could not restart the decoder, falling back to a reset",
+            "java.lang.IllegalStateException: refused",
+        )
+        assertThat(errors()).isEmpty()
+        assertThat(events<CodecEvent.Reset>()).hasSize(1)
+    }
+
+    @Test
+    fun `a reset that fails on an illegal argument is one error with its exception`() {
+        val renderer = running()
+        renderer.metByRendererThread(unrecoverable)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalArgumentException("surface")
+        }
+
+        renderer.submit(pFrame(1))
+
+        val message = "Could not reset the decoder, the Surface is invalid"
+        assertRecord(LogLevel.ERROR, message, "java.lang.IllegalArgumentException: surface")
+        assertThat(errors()).containsExactly(message)
+    }
+
+    @Test
+    fun `a reset that fails on an illegal state is a debug record and a new codec is made`() {
+        val renderer = running()
+        renderer.metByRendererThread(stateFailure)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalStateException("reset refused")
+        }
+
+        renderer.submit(pFrame(1))
+
+        assertRecord(
+            LogLevel.DEBUG,
+            "Could not reset the decoder, falling back to a new codec",
+            "java.lang.IllegalStateException: reset refused",
+        )
+        assertThat(errors()).isEmpty()
+        assertThat(events<CodecEvent.Created>()).hasSize(2)
+    }
+
+    @Test
+    fun `a new codec that fails on an illegal argument is one error with its exception`() {
+        val renderer = running()
+        renderer.metByRendererThread(stateFailure)
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 4) {
+            IllegalStateException("refused")
+        }
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalArgumentException("surface")
+        }
+
+        renderer.submit(pFrame(1))
+
+        val message = "Could not recreate the decoder, the Surface is invalid"
+        assertRecord(LogLevel.ERROR, message, "java.lang.IllegalArgumentException: surface")
+        assertThat(errors()).containsExactly(message)
+    }
+
     // What a failure does to a recovery that is waiting
 
     @Test
@@ -517,8 +674,11 @@ class RendererRecoveryTest : RendererTestBase() {
 
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
         assertThat(events<CodecEvent.Stopped>()).isEmpty()
-        assertThat(log.lines())
-            .contains("INFO: Decoder restart promoted to reset for non-recoverable CodecException")
+        assertThat(recoveriesAsked())
+            .contains(
+                LogLevel.WARN to
+                    "Decoder restart promoted to reset for non-recoverable CodecException"
+            )
     }
 
     @Test
@@ -531,8 +691,10 @@ class RendererRecoveryTest : RendererTestBase() {
         renderer.submit(pFrame(2))
 
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
-        assertThat(log.lines())
-            .contains("INFO: Decoder restart promoted to reset for IllegalStateException")
+        assertThat(recoveriesAsked())
+            .contains(
+                LogLevel.WARN to "Decoder restart promoted to reset for IllegalStateException"
+            )
     }
 
     @Test
@@ -546,7 +708,7 @@ class RendererRecoveryTest : RendererTestBase() {
 
         assertThat(events<CodecEvent.Stopped>()).hasSize(1)
         assertThat(events<CodecEvent.Reset>()).isEmpty()
-        assertThat(log.lines().filter { it.contains("promoted") }).isEmpty()
+        assertThat(recoveriesAsked().filter { it.second.contains("promoted") }).isEmpty()
     }
 
     @Test
@@ -573,7 +735,7 @@ class RendererRecoveryTest : RendererTestBase() {
 
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
         assertThat(events<CodecEvent.Stopped>()).isEmpty()
-        assertThat(log.lines().filter { it.contains("promoted") }).isEmpty()
+        assertThat(recoveriesAsked().filter { it.second.contains("promoted") }).isEmpty()
         assertThat(crashes).isEmpty()
     }
 
@@ -587,7 +749,7 @@ class RendererRecoveryTest : RendererTestBase() {
         renderer.submit(pFrame(2))
 
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
-        assertThat(log.lines().filter { it.contains("promoted") }).isEmpty()
+        assertThat(recoveriesAsked().filter { it.second.contains("promoted") }).isEmpty()
     }
 
     // A recovery that fails
@@ -1152,12 +1314,14 @@ class RendererRecoveryTest : RendererTestBase() {
         val renderer = prepared()
         ReflectionHelpers.setField(renderer, "stopping", true)
         val before = log.lines()
+        val recordsBefore = recorded.records.toList()
 
         for (failure in listOf(transient(), recoverable(), unrecoverable(), stateFailure())) {
             assertThat(renderer.decide(failure)).isFalse()
         }
 
         assertThat(log.lines()).isEqualTo(before)
+        assertThat(recorded.records).isEqualTo(recordsBefore)
         assertThat(renderer.recoveryType().get()).isEqualTo(RECOVERY_NONE)
         assertThat(renderer.initialException()).isNull()
     }
@@ -1181,16 +1345,39 @@ class RendererRecoveryTest : RendererTestBase() {
         val renderer = prepared()
         val restarted = recoverable()
         val reset = unrecoverable()
+        // One timeline of the lines and the records, to see which comes first.
+        val timeline = CopyOnWriteArrayList<String>()
+        val lines =
+            object : Handler() {
+                override fun publish(record: java.util.logging.LogRecord) {
+                    timeline += "${record.level}: ${record.message}"
+                }
 
-        renderer.askedFor(0, restarted)
-        renderer.askedFor(0, reset)
+                override fun flush() = Unit
 
-        assertThat(log.lines())
+                override fun close() = Unit
+            }
+        val records =
+            object : LogSink {
+                override fun write(record: LogRecord) {
+                    timeline += "${record.level}: ${record.message}"
+                }
+            }
+        BorealisLog.initialize(listOf(records), LogLevel.VERBOSE)
+        Logger.getLogger("com.limelight.LimeLog").addHandler(lines)
+        try {
+            renderer.askedFor(0, restarted)
+            renderer.askedFor(0, reset)
+        } finally {
+            Logger.getLogger("com.limelight.LimeLog").removeHandler(lines)
+        }
+
+        assertThat(timeline)
             .containsAtLeast(
                 "SEVERE: ${restarted.diagnosticInfo}",
-                "INFO: Decoder requires restart for recoverable CodecException",
+                "WARN: Decoder requires restart for recoverable CodecException",
                 "SEVERE: ${reset.diagnosticInfo}",
-                "INFO: Decoder requires reset for non-recoverable CodecException",
+                "WARN: Decoder requires reset for non-recoverable CodecException",
             )
             .inOrder()
     }
@@ -1203,13 +1390,13 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(renderer.askedFor(9, unrecoverable())).isEqualTo(RECOVERY_RESET)
         assertThat(renderer.askedFor(9, stateFailure())).isEqualTo(RECOVERY_RESET)
         assertThat(renderer.initialException()).isNull()
-        val seen = log.lines().size
+        val seen = recoveriesAsked().size
 
         assertThat(renderer.askedFor(10, recoverable())).isEqualTo(RECOVERY_NONE)
         assertThat(renderer.initialException()).isNotNull()
         assertThat(renderer.askedFor(10, unrecoverable())).isEqualTo(RECOVERY_NONE)
         assertThat(renderer.askedFor(10, stateFailure())).isEqualTo(RECOVERY_NONE)
-        assertThat(log.lines().drop(seen).filter { it.startsWith("INFO: Decoder") }).isEmpty()
+        assertThat(recoveriesAsked().drop(seen)).isEmpty()
     }
 
     @Test
@@ -1491,9 +1678,6 @@ class RendererRecoveryTest : RendererTestBase() {
                     },
             )
         val burners = Burners()
-        val stderr = System.err
-        // The renderer prints the stack of every failure that it recovers.
-        System.setErr(PrintStream(OutputStream.nullOutputStream()))
         try {
             for (pass in 1..passes) {
                 // The watchdog bounds one pass, not the run.
@@ -1503,7 +1687,6 @@ class RendererRecoveryTest : RendererTestBase() {
                         case()
                         failOnLostArrival()
                     } catch (e: Throwable) {
-                        System.setErr(stderr)
                         dumpFailure(pass, name, e)
                         throw e
                     } finally {
@@ -1512,7 +1695,6 @@ class RendererRecoveryTest : RendererTestBase() {
                 }
             }
         } finally {
-            System.setErr(stderr)
             burners.stop()
         }
     }

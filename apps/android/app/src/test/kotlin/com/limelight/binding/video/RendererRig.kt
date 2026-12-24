@@ -10,6 +10,8 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -223,6 +225,21 @@ class InputCall<T>(block: () -> T) {
 abstract class RendererTestBase : MediaCodecHelperTestBase() {
     @get:Rule val log = LimeLogCapture()
 
+    /** The records of the log facade, which keep the level, the tag and the stack trace. */
+    @get:Rule val recorded = RecordingLog()
+
+    /** The records with the video tag, oldest first. */
+    protected fun videoRecords() = recorded.records.filter { it.tag == LogTag.VIDEO }
+
+    /** The recoveries that were asked for, as the level and the message of their records. */
+    protected fun recoveriesAsked() =
+        videoRecords()
+            .filter {
+                it.message.startsWith("Decoder requires") ||
+                    it.message.startsWith("Decoder restart")
+            }
+            .map { it.level to it.message }
+
     /** The same lines with the thread that wrote each, and the waits of the recoveries. */
     protected val threadLog = ThreadedLog()
 
@@ -345,6 +362,7 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
         ShadowRecordingBridge.reset()
         crashes.clear()
         threadLog.clear()
+        recorded.records.clear()
     }
 
     /** What to add to a failure when a thread waited for a recovery without its own bit. */

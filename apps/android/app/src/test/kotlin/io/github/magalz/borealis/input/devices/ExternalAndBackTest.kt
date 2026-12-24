@@ -3,8 +3,13 @@ package io.github.magalz.borealis.input.devices
 import android.view.InputDevice
 import android.view.KeyEvent
 import com.google.common.truth.Truth.assertThat
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.ANDROID_10
 import io.github.magalz.borealis.testing.ANDROID_9
+import org.junit.Rule
 import org.junit.Test
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
@@ -16,6 +21,10 @@ import org.robolectric.shadows.ShadowBuild
  * unless the device looks like a phone's or a remote's own key.
  */
 class ExternalAndBackTest : DevicesTestBase() {
+    @get:Rule val log = RecordingLog()
+
+    private fun inputRecords(): List<LogRecord> = log.records.filter { it.tag == LogTag.INPUT }
+
     private fun external(device: Pad): Boolean =
         rig(devices = listOf(device)).touch(device).bool("external")
 
@@ -156,11 +165,25 @@ class ExternalAndBackTest : DevicesTestBase() {
     @Test
     @Config(sdk = [ANDROID_9])
     fun `on Android 9 a device the framework cannot answer for counts as external`() {
-        // The reflected call throws, the Java prints the stack trace and answers true
+        // The reflected call throws, the handler logs it and answers true
         DeviceHardware.externalFails = true
 
         assertThat(external(pad(1) { external = false })).isTrue()
         assertThat(external(pad(2) { external = true })).isTrue()
+    }
+
+    @Test
+    @Config(sdk = [ANDROID_9])
+    fun `on Android 9 each question the framework cannot answer is a warning with the exception`() {
+        DeviceHardware.externalFails = true
+
+        external(pad(1) { external = false })
+
+        // The context asks twice: to identify the device and to decide about Back.
+        assertThat(inputRecords().map { it.level }).containsExactly(LogLevel.WARN, LogLevel.WARN)
+        for (record in inputRecords()) {
+            assertThat(record.stackTrace).contains("InvocationTargetException")
+        }
     }
 
     @Test
@@ -182,6 +205,7 @@ class ExternalAndBackTest : DevicesTestBase() {
     fun `on Android 10 the framework answers directly`() {
         assertThat(external(pad(1) { external = true })).isTrue()
         assertThat(external(pad(2) { external = false })).isFalse()
+        assertThat(inputRecords()).isEmpty()
     }
 
     @Test

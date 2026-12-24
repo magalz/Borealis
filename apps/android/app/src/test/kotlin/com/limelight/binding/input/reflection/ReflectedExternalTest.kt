@@ -19,22 +19,22 @@ import org.robolectric.RobolectricTestRunner
 class ReflectedExternalTest {
     @get:Rule val log = RecordingLog()
 
-    class Answering {
-        fun isExternal(): Boolean = false
+    class Answering(private val answer: Boolean) {
+        fun isExternal(): Boolean = answer
     }
 
     class Without
 
-    private class Hidden {
-        @Suppress("unused") fun isExternal(): Boolean = false
+    private class Hidden(private val answer: Boolean) {
+        @Suppress("unused") fun isExternal(): Boolean = answer
     }
 
     class Failing {
         fun isExternal(): Boolean = error("cannot say")
     }
 
-    class Wordy {
-        fun isExternal(): String = "no"
+    class Wordy(private val answer: String) {
+        fun isExternal(): String = answer
     }
 
     private fun assertCountsAsExternal(device: Any, exception: String) {
@@ -48,7 +48,7 @@ class ReflectedExternalTest {
 
     @Test
     fun `an answer is taken as it is, and nothing is logged`() {
-        assertThat(ControllerHandler.externalByReflection(Answering())).isFalse()
+        assertThat(ControllerHandler.externalByReflection(Answering(false))).isFalse()
         assertThat(log.records).isEmpty()
     }
 
@@ -59,7 +59,7 @@ class ReflectedExternalTest {
 
     @Test
     fun `a method out of reach counts as external, with a warning`() {
-        assertCountsAsExternal(Hidden(), "IllegalAccessException")
+        assertCountsAsExternal(Hidden(false), "IllegalAccessException")
     }
 
     @Test
@@ -69,6 +69,6 @@ class ReflectedExternalTest {
 
     @Test
     fun `an answer that is not a boolean counts as external, with a warning`() {
-        assertCountsAsExternal(Wordy(), "ClassCastException")
+        assertCountsAsExternal(Wordy("no"), "ClassCastException")
     }
 }

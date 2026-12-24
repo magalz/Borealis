@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.core.content.edit
 import com.limelight.nvstream.input.ControllerPacket
 import com.limelight.preferences.PreferenceConfiguration
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -389,8 +391,6 @@ object VirtualControllerConfigurationLoader {
         controller.setOpacity(config.oscOpacity)
     }
 
-    // PrintStackTrace: a JSONException goes to stderr as in the Java (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     @JvmStatic
     fun saveProfile(controller: VirtualController, context: Context) {
         context.getSharedPreferences(OSC_PREFERENCE, Context.MODE_PRIVATE).edit {
@@ -399,14 +399,16 @@ object VirtualControllerConfigurationLoader {
                 try {
                     putString(prefKey, element.getConfiguration().toString())
                 } catch (e: JSONException) {
-                    e.printStackTrace()
+                    BorealisLog.w(
+                        LogTag.INPUT,
+                        "Could not save an element of the on-screen controller",
+                        e,
+                    )
                 }
             }
         }
     }
 
-    // PrintStackTrace: a corrupt element goes to stderr as in the Java (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     @JvmStatic
     fun loadFromPreferences(controller: VirtualController, context: Context) {
         val pref = context.getSharedPreferences(OSC_PREFERENCE, Context.MODE_PRIVATE)
@@ -419,7 +421,11 @@ object VirtualControllerConfigurationLoader {
                 try {
                     element.loadConfiguration(JSONObject(jsonConfig))
                 } catch (e: JSONException) {
-                    e.printStackTrace()
+                    BorealisLog.w(
+                        LogTag.INPUT,
+                        "Removing a saved element of the on-screen controller that cannot be read",
+                        e,
+                    )
 
                     // Remove the corrupt element from the preferences
                     pref.edit { remove(prefKey) }

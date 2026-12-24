@@ -5,8 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import com.limelight.nvstream.input.ControllerPacket
 
-// ViewConstructor lint: the elements have no (Context) constructor on purpose, they need their
-// controller and their id (Sprint 18c backlog).
+// Kept (BORE-181): built only in code, with its controller; no layout inflates it.
 @SuppressLint("ViewConstructor")
 class LeftAnalogStick(controller: VirtualController, context: Context) :
     AnalogStick(controller, context, EID_LS) {

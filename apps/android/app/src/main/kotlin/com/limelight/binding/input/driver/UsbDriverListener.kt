@@ -1,7 +1,6 @@
 package com.limelight.binding.input.driver
 
-// Converted as is from the inherited Java; LongParameterList stays because the interface is frozen:
-// ControllerHandler and UsbDriverService implement it (Sprint 18c backlog).
+// Kept (BORE-181): the interface is frozen: ControllerHandler and UsbDriverService implement it.
 @Suppress("LongParameterList")
 interface UsbDriverListener {
     fun reportControllerState(

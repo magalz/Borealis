@@ -8,8 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.MotionEvent
 
-// ViewConstructor lint: the elements have no (Context) constructor on purpose, they need their
-// controller and their id (Sprint 18c backlog).
+// Kept (BORE-181): built only in code, with its controller; no layout inflates it.
 @SuppressLint("ViewConstructor")
 class DigitalPad(controller: VirtualController, context: Context) :
     VirtualControllerElement(controller, context, EID_DPAD) {

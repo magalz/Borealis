@@ -2387,43 +2387,45 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
 
 ### Sprint 18c: the behaviour-bound places of the converted code
 
-Planned, not started. Phase card BORE-87. Owner decision of 2026-11-05: the places that a refactor
-cannot clear without changing behaviour or the ABI get their own sprint, after 18a and 18b and
-before the class splits of 18d.
+**Status: in review; the device round comes before the merge.** Owner decision of 2026-11-05: the
+places that a refactor cannot clear without changing behaviour or the ABI get their own sprint,
+after 18a and 18b and before the class splits of 18d.
 
-- **Scope:** every place relabeled `(Sprint 18c backlog)` by the marker rule of 18a and 18b, among
-  them `MoonBridge.kt` and `VideoDecoderRenderer.kt` (the Sprint 14 block, bound to the JNI), and any
-  behaviour-changing leftover that 18a and 18b report.
-- **Count at `d44b4292e`:** 81 `(Sprint 18c backlog)` labels in 29 files, counted as label occurrences. The files
-  with most are `ControllerHandler` (11), `MediaCodecDecoderRenderer` (9), `Game` (7), `ComputerManagerService` (7),
-  `MoonBridge` (6) and `MediaCodecHelper` (5).
-- **New candidates from 18b-2:** BORE-157, BORE-158 and BORE-160 (bugs in the inherited code) and BORE-165 (a
-  feature that needs an owner decision). Each changes behaviour. See
-  [Sprint 18b](#sprint-18b-refactor-of-the-converted-code-video-audio-and-the-stream-activity-and-test-tooling).
-- **BORE-153** (Bug): a decoder crash loses its crash text when the H.264 decoder throws for its capabilities.
-- **BORE-102:** a quit that the host accepted can end on the error screen. It was found in the Sprint 18a device
-  round, see [section 24 of the device validation](development/device-validation.md#24-results-sprint-18a).
-- `PrintStackTrace` becomes `BorealisLog`, under the address rule for logs (owner, 2026-10-24; see
-  the [Sprint 19 section](#sprint-19-secops)). Generic catches are narrowed. Deprecated APIs are
-  swapped behind API checks. The `@SuppressLint` places are reviewed.
-- The JNI and the fixed signatures cannot change. Each one gets a final "kept" comment with the
-  reason.
-- **From Sprint 18a**, the behaviour leftovers (decisions D5, D6 and D8):
-  - **BORE-91, unreachable checks in the network code.** The "Server version malformed" check of
-    `NvConnection.acceptServer` can never run, because `NvHTTP.getServerVersion` throws and never
-    returns null. `tryPollIp` ("Polling returned no UUID!") and `ApplistPoller` ("Null app list
-    received") have the same kind of check. Remove them, or make the callee return null: the choice
-    is the sprint's.
-  - **BORE-93, bug: the identity can be lost.** A `close()` failure after a full read drops the
-    unique id, and `saveCertKeyPair` truncates `client.crt` before it writes the key, so a failed key
-    write leaves an empty certificate. A host would then pair again.
-  - **BORE-94, the crypto load oddities.** `generateCertKeyPair` never answers false, so its null
-    branch cannot run, and `loadCertKeyPair` keeps a valid certificate beside a corrupt key.
-  - The tests that pin the behaviour of BORE-93 and BORE-94 flip in this sprint.
-  - Notes from the lane reviews: a USB pad whose start fails still takes a controller id (a test pins
-    it), and `VIRTUAL_KEYS` in `KeyboardTranslator` is sized for key codes up to F24, so a code above
-    it would throw when the class initializes.
-- **Ends with a device round.**
+Owner decisions of 2026-12-23: all known bugs go into this sprint; two pull requests and one device
+round at the end of 18c-2; the pen outside the picture stays a mouse (BORE-165); the checks that
+never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the network under a VPN.
+
+- **18c-1, the known bugs and the CI:** phase card BORE-173, pull request
+  [#152](https://github.com/magalz/Borealis/pull/152), merged on 2026-12-24 as merge
+  commit `8a937035d`. Its body lists the cards.
+- **18c-2, the places and the records:** phase card BORE-87, branch `phase/s18c2-markers`, in
+  review.
+  - [ADR 0062](adr/0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md) (BORE-177):
+    a handled exception is one `BorealisLog` record, the class only for HOST, PAIR and LAUNCH, and
+    the `Kept` form for a place that stays.
+  - [ADR 0063](adr/0063-save-the-client-identity-through-temporary-files.md) (BORE-93, BORE-94,
+    BORE-179): how the client identity is saved and recovered. A failed read of the identity keeps
+    the saved pair (BORE-179).
+  - [ADR 0064](adr/0064-count-a-quit-as-done-when-the-check-fails.md) (BORE-102): a quit counts as
+    done when the check after it fails at the network level.
+  - All 66 `printStackTrace` calls are gone, each replaced by a `BorealisLog` record or removed (ADR
+    0062, decision 1).
+  - The 81 `(Sprint 18c backlog)` labels are gone. Each place is changed, or kept with a
+    `// Kept (BORE-N): <reason>` line (ADR 0062, decision 7).
+  - Open from the lane reviews: the `VIRTUAL_KEYS` table of `KeyboardTranslator` is sized to F24 and
+    filled by index, so an entry for a key code above F24 would throw when the class initializes. The
+    lookup at translate already uses `getOrElse`.
+  - Full screen through the window insets API on Android 11 and later (BORE-183).
+    <!-- BORE-183 result -->
+  - Left open, as cards: BORE-171 (a flaky test), BORE-174 (the TV stall with a USB pad), BORE-175
+    and BORE-176 (a test that fails and tests that are slow on one machine), BORE-185 (pairing with
+    an unreadable certificate closes the app), BORE-186 (the unused client id), and BORE-187 (a poll
+    answer with a number that cannot be read closes the app).
+  - No change: a USB pad whose start fails uses up an internal id of `UsbDriverService`. It is not
+    the player number, so nothing depends on it being gapless.
+- **The round:**
+  [section 3.34 of the device validation](development/device-validation.md#334-sprint-18c-checks),
+  on the Samsung Galaxy S22 and the Google TV Streamer, at the end of 18c-2. It has not run.
 
 ### Sprint 18d: splitting the large converted classes
 
@@ -2452,6 +2454,12 @@ Planned, not started. Phase card BORE-88. Owner decision of 2026-11-05.
     these reach.
   - `handleAxisSet` (`LongParameterList`) is relabeled 18d by BORE-84 (decision D13): its caller
     passes the axis values as eight separate floats.
+  - **Note for BORE-186, the unused client id** (left open by 18c-2). `ComputerManagerService`
+    passes `IdentityManager.uniqueId` to the `NvHTTP` constructor, and `NvConnection` takes its own
+    `uniqueId` and passes it to `NvHTTP` too. `NvHTTP` never reads it: requests send the fixed id
+    `0123456789ABCDEF`, and the parameter is `Kept (BORE-100)`. BORE-186 removes it. The unique id
+    file of `IdentityManager` is not part of
+    [ADR 0063](adr/0063-save-the-client-identity-through-temporary-files.md).
 - **Ends with a device round.**
 
 ### Sprint 19: SecOps
@@ -2508,6 +2516,8 @@ release. Sprint 19 is hardening and security testing.
   the log. It predates Sprint 18a (the line is inherited), and the review found it at `91ad89148`.
   Acceptance: no log line holds the unique id, and a test covers it. It is the "UID is now"
   observation listed below.
+  Settled in 18c-1 (`dc503f2a2`): the line reads `UID is ready` and holds no id, and
+  `IdentityManagerCharacterizationTest` checks that no log line holds the generated or the loaded id.
 - **Security observations from the Sprint 12 conversion.** Paths are under
   `apps/android/app/src/main/kotlin/`. Each one is a finding to audit, not a fix.
   - Pinning accepts any certificate the platform trusts; the pin only limits the
@@ -2515,6 +2525,10 @@ release. Sprint 19 is hardening and security testing.
   - A failed identity save is only printed, and a corrupt or missing identity is
     regenerated silently, so every host pairs again with no signal
     (`com/limelight/binding/crypto/AndroidCryptoProvider.kt`).
+    Settled in 18c-2 (ADR 0063): a failed save is one WARN record (tag PAIR), and a failed read
+    keeps the saved pair, with one WARN per process and path. A corrupt or missing pair is still
+    replaced, so every host pairs again; the replacement is logged with `LimeLog` lines (tag
+    UPSTREAM), but nothing reaches the user.
   - The PIN hash is compared with `Arrays.equals`, which is not constant time
     (`com/limelight/nvstream/http/PairingManager.kt`).
   - `hexToBytes` is lenient (non-hex characters and Unicode digits), and a short host
@@ -2527,8 +2541,11 @@ release. Sprint 19 is hardening and security testing.
     BORE-97).
     Sprint 16 did not change that line, which still holds the whole id; the warning that P14 added
     does not hold it.
+    Settled in 18c-1 (BORE-97): the line reads `UID is ready` and holds no id.
   - `printStackTrace` writes to stderr, and can carry host names or addresses; the
     Wake-on-LAN sender is one case (`com/limelight/nvstream/wol/WakeOnLanSender.kt`).
+    Settled in 18c-2 (ADR 0062): no `printStackTrace` call is left under `apps/`, and the
+    Wake-on-LAN sender logs the class of its error.
   - The `FileNotFoundException` message carries the full URL; a debug log can show it
     (`com/limelight/nvstream/http/NvHTTP.kt`).
   - `defaultNetworkLock` has no `try`/`finally`, so an exception under a VPN wedges
@@ -2536,9 +2553,24 @@ release. Sprint 19 is hardening and security testing.
     #112).
   - `waitForPollingStopped` spins and prints stack traces while it is interrupted during
     a poll (`com/limelight/computers/ComputerManagerService.kt`). Not reachable today. Fixed in
-    Sprint 16 (S12-12, #112).
+    Sprint 16 (S12-12, #112). Its `printStackTrace` call is gone in 18c-2 (ADR 0062).
   - Not listed: the debug URL logging of the HTTP client. The `JulBridge` and the
     `Redactor` mask `rikey`, the salt and the client certificate.
+- **The log rule of ADR 0062, from Sprint 18c.**
+  - `StartFailureLog`
+    (`apps/android/app/src/main/kotlin/io/github/magalz/borealis/stream/StartFailureLog.kt`) writes
+    a failed start as a WARN with the tag LAUNCH, with the class and the message of the exception
+    and its stack trace. The message can hold the address of the PC, and the log masks it only when
+    "Mask addresses" is on. ADR 0062, decision 4, asks for the class only in LAUNCH records, so this
+    does not follow the rule yet.
+  - The debug-only URL log of `NvHTTP` (`verbose`, which is `BuildConfig.DEBUG`) goes through
+    `BorealisLog`, and the `Redactor` replaces the query values of every key that is not on its allow
+    list, among them `rikey`, `salt`, `clientcert` and `uniqueid`. The host of the URL stays unless
+    "Mask addresses" is on.
+  - ADR 0062, decision 4, keeps the HOST, PAIR and LAUNCH records to the class of the exception,
+    because the message of a network exception can hold an address. When the `Redactor` masks public
+    and Tailscale addresses (see "Addresses in the logs" below), decision 4 can be lifted.
+  - BORE-185 and BORE-187, left open by 18c-2, are candidates for this sprint.
 - **Addresses in the logs (owner, 2026-10-24).** Local addresses may stay in the logs;
   public addresses, and those of internet overlays such as Tailscale, may not. In every
   line and export, mask the addresses outside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,

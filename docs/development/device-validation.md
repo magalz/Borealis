@@ -1,6 +1,6 @@
 # Device validation runbook
 
-This runbook checks Borealis Phase 1 and Sprints 2 to 18b on two devices against
+This runbook checks Borealis Phase 1 and Sprints 2 to 18c on two devices against
 LuminalShine 26.09.1, 26.10.0-beta.1 and 26.10.1 running on the owner's Windows PC. It is
 for the owner and for the orchestrator who runs the checks. Run the steps in
 order and record the results as a new section with a table, like sections 7 to
@@ -2856,6 +2856,160 @@ Set-up, and put back at the end:
 42. End: put back the settings the steps changed (the Touch row, the hint setting, the S22 system font and Borealis
     text size, split screen, 3-button navigation, `svc power stayon false`, the host's `native_pen_touch` of step 36).
     Quit the stream, and end with `adb -s <serial-tv> shell input keyevent KEYCODE_SLEEP` on the Streamer.
+
+### 3.34 Sprint 18c checks
+
+Run these on the Samsung Galaxy S22 (Android 16) and on the Google TV Streamer (Android 14), with
+the owner's OK for the TV, against LuminalShine on the owner's PC. Sprint 18c changed the client
+identity, the quit of a game, the logs of the converted code, the window and the pads
+([roadmap, Sprint 18c](../roadmap.md#sprint-18c-the-behaviour-bound-places-of-the-converted-code)).
+The steps run in blocks: the steps of a block need the same set-up, and block A needs two builds.
+
+Record each item as `pass`, `fail`, `known` or `not applicable`, with a short note for each `fail`.
+An item marked `known` is recorded and is not a `fail`: its card is in the backlog. Do not record a
+host name, an address, a MAC address or a PIN, and take no screenshot of the stream (section 5).
+
+Builds, and set-up:
+
+- Two release builds, each made in `apps/android` with `./gradlew assembleRelease`. The release
+  variant is minified (`minifyEnabled true` in `apps/android/app/build.gradle`), so the round tests
+  the release code. Its application id is `io.github.magalz.borealis`. The debug build adds `.debug`
+  to it, so a release build does not update a debug install, and no debug build is used here.
+- Sign both builds with the same key: set the four `BOREALIS_*` values (`BOREALIS_KEYSTORE_FILE`,
+  `BOREALIS_KEYSTORE_PASSWORD`, `BOREALIS_KEY_ALIAS` and `BOREALIS_KEY_PASSWORD`, see the
+  [Borealis module README](../../apps/android/borealis/README.md)) to the same keystore for both.
+  Android refuses an update that is signed with another key. An unsigned build cannot be installed,
+  and a dry-run APK is signed with a discarded key, so neither is used.
+- A release build needs an `android-vMAJOR.MINOR.PATCH` git tag in its history, or it stops. Tag
+  `0b9b96e54` locally, once, for both builds, as [building.md](building.md) describes
+  (`git tag android-v0.0.1 0b9b96e54`, never pushed, deleted after the round). The builds then share the version code, and Android refuses only an
+  install with a lower one.
+- The old build is `0b9b96e54` (main before 18c-1). Build it in its own checkout, not in the phase
+  worktree.
+- The new build is the phase head at the time of the round, with BORE-183 merged in; block B needs
+  it.
+- The PC's network profile is Private, and ports 47984 and 47989 are reachable from the S22, as in
+  3.33.
+- On the S22, keep the screen awake with `adb shell svc power stayon <source>`, with the source the
+  phone is on (`ac`, `usb` or `true`), as in 3.33. Set it back to `false` at the end.
+- Turn Verbose logging on (Settings, Privacy and diagnostics) after the first install of the new
+  build, so the DEBUG records of the round are kept. Leave "Mask addresses" off for the whole round,
+  or step 32 passes trivially.
+
+Block A, update (S22): the old build first, then the new build over it.
+
+1. S22, old build: install it with `adb -s <serial-s22> install <old APK>`, pair the PC, start a
+   stream of Desktop, and put the stream in split screen with another app. Expected: the stream
+   starts. Note whether the picture or the in-game menu is under a system bar: step 10 compares with
+   that note. End the stream.
+2. S22, new build over the old one: `adb -s <serial-s22> install -r <new APK>`, without
+   uninstalling. Expected: the install succeeds, and the app keeps its data.
+3. S22, start a stream of Desktop. Expected: it starts with no pairing prompt, and the PC still
+   lists the phone as paired.
+4. S22, close the app and open it again. Expected: the PC is still paired, and the Library shows its
+   apps.
+
+Block B, full screen (S22, then the TV), with the new build:
+
+5. S22, start a stream. Expected: no status bar and no navigation bar are shown.
+6. S22, swipe in from an edge during the stream. Expected: the bars show for a moment, then go away.
+7. S22, open and close the stream keyboard and the in-game menu. Expected: the picture stays full
+   screen with no bar, and each opens and closes.
+8. S22, rotate the phone 180 degrees, then lock and unlock it. Expected: the picture fills the
+   screen after each change, with no bar over it.
+9. S22, picture-in-picture in and out. Expected: the stream comes back full screen.
+10. S22, split screen in and out. Note whether the picture or the in-game menu is under a bar, and
+   compare with the note of step 1 in the same split screen. Expected: no bar over the picture or
+   the menu, or the same as the old build (record which).
+11. S22, with 3-button navigation, repeat steps 5 and 6. Expected: as in steps 5 and 6.
+12. S22, a stream resolution that fills the display cutout. Expected: the picture reaches the
+   cutout, with no bar over it.
+13. TV, start a stream and open and close the in-game menu. Expected: the picture fills the TV
+   screen, and the menu opens and closes.
+
+Block C, touch and pen (S22). Steps 14 and 15 need a stylus; if none is at hand, record them as
+`not applicable`.
+
+14. S22, bring the stylus to the edge of the picture, with the picture offset in the window.
+   Expected: the pointer on the PC is where the stylus is within the picture, at the edge too.
+15. S22, the stylus outside the picture. Expected: it moves the PC's pointer as a mouse.
+   Known: BORE-165 (owner decision of 2026-12-23: the pen outside the picture stays a mouse).
+16. S22, a three-finger gesture, then a quick tap right after it. Expected: the tap is a click, and
+   the right button is not held on the PC.
+
+Block D, pads and motion (S22):
+
+17. S22, with a device-0 pad in mouse mode (the Gamepad mouse row of step 18) and a second pad on
+   the same controller number. Hold the click button on both pads, release one, then release the
+   other. Expected: the click stays while one pad holds the button, and ends when the last pad lets
+   go.
+18. S22, open the in-game menu and check the Gamepad mouse row. Expected: the row reads and ends the
+   mouse of the device-0 pad.
+   Known: with a device-0 pad in mouse mode, opening the stream menu turns the mouse on for the
+   other pads too, as already happens with the other kinds of pad. Record that; it is not a `fail`.
+19. S22, Settings, Gamepad, turn on Motion sensors and Motion fallback, and use a pad without motion
+   sensors as the first gamepad: the phone's own sensors then stand in for it. Stream, open a host
+   test that shows the gyro (for example Steam's controller test), and turn the phone in landscape
+   and in reverse landscape. Expected: the gyro follows the phone, in the same direction in both.
+20. S22, plug in a USB pad. Expected: the permission prompt appears, and the pad rumbles. Then
+   unplug the pad while it rumbles. Expected: the rumble stops, and the stream goes on.
+21. S22, after the mouse was used, close the in-game menu and move the mouse. Expected: the mouse
+   moves the PC's pointer again, so the pointer capture is taken again.
+
+Block E, stream and picture:
+
+22. S22, stop a stream during its start, then end a stream and start it again. Expected: the stop
+   ends the start with no crash, and the second start works. `adb -s <serial-s22> logcat -b crash`
+   stays empty.
+23. TV, a stream with HDR on and the refresh rate set in the stream settings. Expected: the TV shows
+   HDR at the refresh rate set in the stream settings.
+24. TV, a stream with 5.1 sound, then with stereo sound. Expected: the sound follows each setting.
+25. S22, send the app to the background during a stream, then bring it back. Expected: the stream
+   picks up again, or ends with its message; no crash.
+
+Block F, network (S22):
+
+26. S22, quit from the in-game menu (Quit, then Quit again to confirm). Expected: the stream ends,
+   and the app shows the Library with no error screen.
+   Known: BORE-102 (ADR 0064): a quit whose check fails at the network level counts as done, so
+   another client's game may show as ended while it still runs.
+27. S22, start a game from the Library while another game of the PC runs. Expected: the running game
+   ends, the new one starts, and no "Try again" screen shows.
+   Known: as step 26.
+28. S22, with LuminalShine stopped on the PC (the PC awake), open Hosts, then the Apps screen of the
+   PC. Expected: Hosts says "This host is offline. Wake it or check that LuminalShine is running.",
+   and Apps says "This PC is offline."
+29. S22, with the PC asleep, wake it from Hosts. Expected: "Wake-up sent. The PC can take a minute
+   to appear.", then the PC appears when it is awake.
+30. S22, turn Wi-Fi off and on again, then look at Hosts. Expected: the PC is online again. A PC
+   that is not paired shows "Found on this network" in its detail line; a paired PC shows its
+   address.
+
+Block G, TV:
+
+31. TV, after a game was started, go to the home screen. Expected: the app's TV channel shows, with
+   its artwork.
+
+Block H, the log (S22):
+
+32. S22, with Verbose logging on (Settings, Privacy and diagnostics), export the diagnostic bundle
+   after the round (Export diagnostic bundle). Expected: no address (local or public), no unique id,
+   PIN, key or certificate in the records that ADR 0062 changed, and failures as WARN or ERROR
+   lines, except the DEBUG cases that its decision 2 names. A local address may stay in the other
+   lines (owner rule of 2026-10-24).
+   Known: `StartFailureLog` writes the message and the stack trace of a failed start. The message
+   can hold an address, which the log masks only when "Mask addresses" is on (Sprint 19).
+
+Block I, optional (TV):
+
+33. TV, optional: with a USB pad, reproduce the TV stall of BORE-174, then export the diagnostic
+   bundle right after it. Expected: the bundle holds the log lines of the stall, which is the trace
+   that BORE-174 needs. Record the stall as `known`.
+   Known: BORE-174, the TV stall with a USB pad attached.
+
+34. End: put back the settings that the steps changed (Verbose logging, the stream's HDR and sound
+   settings, and `adb shell svc power stayon false`), quit any stream, and end with
+   `adb -s <serial-tv> shell input keyevent KEYCODE_SLEEP` on the Streamer.
 
 ## 4. Results templates
 

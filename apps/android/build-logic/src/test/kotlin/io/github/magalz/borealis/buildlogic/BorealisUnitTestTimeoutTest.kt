@@ -2,6 +2,8 @@ package io.github.magalz.borealis.buildlogic
 
 import com.google.common.truth.Truth.assertThat
 import java.time.Duration
+import org.gradle.api.Describable
+import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestFailure
@@ -81,10 +83,10 @@ class BorealisUnitTestTimeoutTest {
 
     private val minute = Duration.ofMinutes(1).toMillis()
 
-    /** A task whose root suite started at 0 ms and whose tests report to [lines]. */
+    /** A task that started at 0 ms and whose tests report to [lines]. */
     private fun listener(lines: MutableList<String>): TimedOutTests {
         val listener = TimedOutTests(bound, lines::add) { 0L }
-        listener.beforeSuite(FakeTest("Gradle Test Run :app:testDebugUnitTest", null))
+        listener.start()
         return listener
     }
 
@@ -129,5 +131,49 @@ class BorealisUnitTestTimeoutTest {
         )
 
         assertThat(lines).isEmpty()
+    }
+
+    @org.junit.Test
+    fun `a test is named although the root suite started minutes after the task`() {
+        val lines = mutableListOf<String>()
+        var now = 0L
+        val listener = TimedOutTests(bound, lines::add) { now }
+        listener.start()
+        now = 2 * minute
+        listener.beforeSuite(FakeTest("Gradle Test Run :app:testDebugUnitTest", null))
+
+        listener.afterTest(
+            FakeTest("a test that sleeps", "com.example.SleepTest"),
+            result(ResultType.SKIPPED, endTime = 40 * minute),
+        )
+
+        assertThat(lines).hasSize(1)
+    }
+
+    private fun actionNames(task: Test): List<String?> =
+        task.actions.map { (it as? Describable)?.displayName }
+
+    private fun unitTestTask(configure: Project.() -> Unit): Test {
+        val project = ProjectBuilder.builder().withProjectDir(folder.newFolder("module")).build()
+        val test = project.tasks.register("testDebugUnitTest", Test::class.java)
+        project.configure()
+        return test.get()
+    }
+
+    @org.junit.Test
+    fun `the clock of the listener starts in an action of the task`() {
+        val task = unitTestTask { configureUnitTestTimeout() }
+
+        assertThat(actionNames(task)).contains("Execute $START_UNIT_TEST_CLOCK")
+    }
+
+    @org.junit.Test
+    fun `the clock starts before the temporary folder of the test jvm is emptied`() {
+        val task = unitTestTask { configureUnitTests() }
+
+        val names = actionNames(task)
+        assertThat(names).contains("Execute $CLEAR_TEST_TEMP_DIR_BEFORE")
+        assertThat(names.indexOf("Execute $START_UNIT_TEST_CLOCK"))
+            .isLessThan(names.indexOf("Execute $CLEAR_TEST_TEMP_DIR_BEFORE"))
     }
 }

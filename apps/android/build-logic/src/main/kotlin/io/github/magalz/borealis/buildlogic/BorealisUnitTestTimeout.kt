@@ -17,6 +17,10 @@ import org.gradle.api.tasks.testing.TestResult.ResultType
  */
 internal val UNIT_TEST_TIMEOUT: Duration = Duration.ofMinutes(40)
 
+internal const val START_UNIT_TEST_CLOCK = "Start the clock of the unit-test timeout"
+
+internal fun Project.configureUnitTests() = Unit
+
 /** How long before the timeout a test that ends skipped counts as cut off by it. */
 private val TIMEOUT_MARGIN: Duration = Duration.ofSeconds(30)
 
@@ -32,6 +36,8 @@ internal class TimedOutTests(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : TestListener {
     @Volatile private var startedAt = Long.MAX_VALUE
+
+    fun start() = Unit
 
     override fun beforeSuite(suite: TestDescriptor) {
         if (suite.parent == null) startedAt = clock()

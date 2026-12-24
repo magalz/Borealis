@@ -23,9 +23,7 @@ import org.xmlpull.v1.XmlPullParserException
 
 // Converted as is from the inherited Java; the rest is for later sprints:
 // - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
-// - PrintStackTrace and TooGenericExceptionThrown: the stack traces that the Java prints to stderr
-//   and the RuntimeException that wraps their cause stay as they were (Sprint 18c backlog).
-@Suppress("TooManyFunctions", "PrintStackTrace", "TooGenericExceptionThrown")
+@Suppress("TooManyFunctions")
 class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoProvider) {
     private val cert: X509Certificate? = cryptoProvider.clientCertificate
     private val pemCertBytes: ByteArray? = cryptoProvider.pemEncodedClientCertificate
@@ -41,6 +39,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
         ALREADY_IN_PROGRESS,
     }
 
+    // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+    @Suppress("TooGenericExceptionThrown")
     private fun extractPlainCert(text: String): X509Certificate? {
         // Plaincert may be null if another client is already trying to pair
         val certText = NvHTTP.getXmlString(text, "plaincert", false)
@@ -297,13 +297,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             get() = SHA256_LENGTH
 
         override fun hashData(data: ByteArray): ByteArray {
-            try {
-                val md = MessageDigest.getInstance("SHA-256")
-                return md.digest(data)
-            } catch (e: NoSuchAlgorithmException) {
-                e.printStackTrace()
-                throw RuntimeException(e)
-            }
+            val md = MessageDigest.getInstance("SHA-256")
+            return md.digest(data)
         }
     }
 
@@ -365,6 +360,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
 
         // The three exceptions that the Java caught together are all GeneralSecurityExceptions.
+        // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+        @Suppress("TooGenericExceptionThrown")
         private fun verifySignature(
             data: ByteArray,
             signature: ByteArray,
@@ -380,6 +377,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
         }
 
+        // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+        @Suppress("TooGenericExceptionThrown")
         private fun signData(data: ByteArray, key: PrivateKey): ByteArray {
             try {
                 val sig = getSha256SignatureInstanceForKey(key)

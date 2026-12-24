@@ -369,7 +369,16 @@ open class NvConnection(
         val serverAddress = checkNotNull(context.serverAddress)
         // Try to find an address that works for this host
         val addrs = InetAddress.getAllByName(serverAddress.address)
+        var failure: IOException? = null
         for (addr in addrs) {
+            // Another address replaces the one that failed before.
+            failure?.let {
+                BorealisLog.d(
+                    LogTag.LAUNCH,
+                    "could not resolve this address, trying the next",
+                    "error" to it.javaClass.simpleName,
+                )
+            }
             try {
                 Socket().use { s ->
                     s.setSoLinger(true, 0)
@@ -377,17 +386,18 @@ open class NvConnection(
                     return addr
                 }
             } catch (e: IOException) {
-                BorealisLog.d(
-                    LogTag.LAUNCH,
-                    "could not resolve this address, trying the next",
-                    "error" to e.javaClass.simpleName,
-                )
+                failure = e
             }
         }
 
         // If we made it here, we didn't manage to find a working address. If DNS returned any
         // address, we'll use the first available address and hope for the best.
         if (addrs.isNotEmpty()) {
+            BorealisLog.w(
+                LogTag.LAUNCH,
+                "no address of the host answered, using the first",
+                "error" to checkNotNull(failure).javaClass.simpleName,
+            )
             return addrs[0]
         } else {
             throw IOException("No addresses found for $serverAddress")

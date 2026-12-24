@@ -140,7 +140,7 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
     }
 
     @Test
-    fun `a certificate path that cannot be written still gives a key in memory`() {
+    fun `a certificate path that cannot be read gives a key in memory and saves nothing`() {
         certFile.mkdirs()
         val provider = AndroidCryptoProvider(context)
 

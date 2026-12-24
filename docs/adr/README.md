@@ -91,3 +91,4 @@ Never rewrite an accepted ADR to change its decision. If a decision changes, wri
 | 0061 | [Show the glass and the animated background in the stream](0061-glass-and-the-animated-background-in-the-stream.md) | accepted | 2026-10-28 |
 | 0062 | [Log handled exceptions, and settle the behaviour-bound places of the converted code](0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md) | accepted | 2026-12-24 |
 | 0063 | [Save the client identity through temporary files and recover it on load](0063-save-the-client-identity-through-temporary-files.md) | accepted | 2026-12-24 |
+| 0064 | [Count a quit as done when the check fails at the network level](0064-count-a-quit-as-done-when-the-check-fails.md) | accepted | 2026-12-24 |

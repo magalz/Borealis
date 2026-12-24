@@ -80,6 +80,22 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Work out which Robolectric jars the tests need
+        id: robolectric
+        # Robolectric downloads its android-all jars into ~/.m2 itself, so setup-gradle does not
+        # cache them. The hash covers what decides the jars: the Robolectric version and every SDK
+        # level the tests ask for, from robolectric.properties and from @Config(sdk = [...]).
+        run: |
+          {
+            grep -E '^robolectric = "' gradle/libs.versions.toml
+            find . -path '*/src/test/*' -name robolectric.properties -print0 | xargs -0 grep -hE '^sdk='
+            find . -path '*/src/test/*' -name '*.kt' -print0 | xargs -0 cat | tr -d '\n' | grep -oE 'sdk = \[[^]]*\]'
+          } | sort -u | sha256sum | cut -c1-16 | sed 's/^/hash=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-android-${{ steps.robolectric.outputs.hash }}
+          restore-keys: robolectric-${{ runner.os }}-android-
       - name: Install pinned clang-format (Spotless formats Borealis C/C++ sources)
         run: pipx install "clang-format==${CLANG_FORMAT_VERSION}"
       - name: Install Android SDK packages (same versions as local builds)
@@ -146,6 +162,22 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Work out which Robolectric jars the tests need
+        id: robolectric
+        # Robolectric downloads its android-all jars into ~/.m2 itself, so setup-gradle does not
+        # cache them. The hash covers what decides the jars: the Robolectric version and every SDK
+        # level the tests ask for, from robolectric.properties and from @Config(sdk = [...]).
+        run: |
+          {
+            grep -E '^robolectric = "' gradle/libs.versions.toml
+            find . -path '*/src/test/*' -name robolectric.properties -print0 | xargs -0 grep -hE '^sdk='
+            find . -path '*/src/test/*' -name '*.kt' -print0 | xargs -0 cat | tr -d '\n' | grep -oE 'sdk = \[[^]]*\]'
+          } | sort -u | sha256sum | cut -c1-16 | sed 's/^/hash=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-screenshots-${{ steps.robolectric.outputs.hash }}
+          restore-keys: robolectric-${{ runner.os }}-screenshots-
       - name: Install Android SDK packages (same versions as local builds)
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat"

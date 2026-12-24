@@ -362,6 +362,18 @@ Elsewhere it is `build/tmp/<task>/jvm-tmp`. The task empties the folder before a
 run and deletes it after the run. A failed or killed run leaves the folder until
 the next run of that task.
 
+Robolectric downloads the `android-all` jar of each SDK level its tests ask for
+from Maven Central into `~/.m2/repository/org/robolectric` (the `maven.repo.local`
+property, then `localRepository` of `~/.m2/settings.xml`, take precedence; the build
+sets neither, and `BorealisTestTempDir` changes only `java.io.tmpdir`). Gradle does
+not manage that folder, so `setup-gradle` does not cache it. The CI jobs Android and
+Android screenshots restore and save it with `actions/cache`, under a key made of
+the runner OS, the job and a hash of the Robolectric version and of every SDK
+level in `robolectric.properties` and in `@Config(sdk = [...])`. A new level in a
+test changes the hash, so that run starts from the last jars (the restore key
+without the hash), downloads only the new one and saves the result. The release
+workflow runs no tests and uses no such cache (it runs `assembleRelease` with the Gradle cache disabled).
+
 ### Test heap and Robolectric sandboxes
 
 Gradle gives a unit-test JVM 512 MB. `BorealisUnitTestHeap.kt` lists the modules

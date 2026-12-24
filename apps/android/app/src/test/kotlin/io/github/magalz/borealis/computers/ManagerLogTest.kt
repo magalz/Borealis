@@ -83,7 +83,7 @@ class ManagerLogTest {
 
         awaitUntil("the app list") { computer.rawAppList != null }
         assertThat(records.lines(LogTag.HOST))
-            .contains(
+            .containsExactly(
                 "WARN HOST could not write the app list cache " +
                     "[(error, FileNotFoundException)] null"
             )

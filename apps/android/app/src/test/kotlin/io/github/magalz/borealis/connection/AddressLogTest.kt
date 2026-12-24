@@ -78,9 +78,7 @@ class AddressLogTest {
         val address = resolve(connectionTo("localhost", refusedPort()))
 
         assertThat(address).isEqualTo(addresses[0])
-        assertThat(records.lines(LogTag.LAUNCH))
-            .containsExactly(tryingTheNext, noAnswer)
-            .inOrder()
+        assertThat(records.lines(LogTag.LAUNCH)).containsExactly(tryingTheNext, noAnswer).inOrder()
     }
 
     @Test

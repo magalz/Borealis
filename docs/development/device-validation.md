@@ -2896,22 +2896,19 @@ Builds, and set-up:
   build, so the DEBUG records of the round are kept. Leave "Mask addresses" off for the whole round,
   or step 32 passes trivially.
 
-Block A, update (S22): the old build first, then the new build over it.
-
-1. S22, old build: install it with `adb -s <serial-s22> install <old APK>`, pair the PC, start a
-   stream of Desktop, and put the stream in split screen with another app. Expected: the stream
-   starts. Note whether the picture or the in-game menu is under a system bar: step 10 compares with
-   that note. End the stream.
+1. **Block A, update (S22): the old build first, then the new build over it.** S22, old build:
+   install it with `adb -s <serial-s22> install <old APK>`, pair the PC, start a stream of Desktop,
+   and put the stream in split screen with another app. Expected: the stream starts. Note whether
+   the picture or the in-game menu is under a system bar: step 10 compares with that note. End the
+   stream.
 2. S22, new build over the old one: `adb -s <serial-s22> install -r <new APK>`, without
    uninstalling. Expected: the install succeeds, and the app keeps its data.
 3. S22, start a stream of Desktop. Expected: it starts with no pairing prompt, and the PC still
    lists the phone as paired.
 4. S22, close the app and open it again. Expected: the PC is still paired, and the Library shows its
    apps.
-
-Block B, full screen (S22, then the TV), with the new build:
-
-5. S22, start a stream. Expected: no status bar and no navigation bar are shown.
+5. **Block B, full screen (S22, then the TV), with the new build.** S22, start a stream. Expected:
+   no status bar and no navigation bar are shown.
 6. S22, swipe in from an edge during the stream. Expected: the bars show for a moment, then go away.
 7. S22, open and close the stream keyboard, the Android keyboard and the in-game menu. Expected:
    each opens and closes, the picture does not move or change size, and no bar is left on the
@@ -2928,25 +2925,21 @@ Block B, full screen (S22, then the TV), with the new build:
    cutout, with no bar over it.
 13. TV, start a stream and open and close the in-game menu. Expected: the picture fills the TV
    screen, and the menu opens and closes.
-
-Block C, touch and pen (S22). Steps 14 and 15 need a stylus; if none is at hand, record them as
-`not applicable`.
-
-14. S22, bring the stylus to the edge of the picture, with the picture offset in the window.
-   Expected: the pointer on the PC is where the stylus is within the picture, at the edge too.
+14. **Block C, touch and pen (S22). Steps 14 and 15 need a stylus; if none is at hand, record them
+   as `not applicable`.** S22, bring the stylus to the edge of the picture, with the picture offset
+   in the window. Expected: the pointer on the PC is where the stylus is within the picture, at the
+   edge too.
 15. S22, the stylus outside the picture. Expected: it moves the PC's pointer as a mouse.
    Known: BORE-165 (owner decision of 2026-12-23: the pen outside the picture stays a mouse).
 16. S22, a three-finger gesture, then a quick tap right after it. Expected: the tap is a click, and
    the right button is not held on the PC.
-
-Block D, pads and motion (S22; step 18 on the TV):
-
-17. S22, with two pads. In Settings, turn off Multiple controllers, so that both pads share one
-   number, and turn on Gamepad mouse. Start a stream of Desktop, and hold Start on each pad for a
-   second, so that both move the pointer. Hold A on both pads over a window's title bar, move the
-   pointer, release A on one pad, then on the other. Expected: the window follows the pointer while
-   one pad holds A, and is dropped when the last pad lets go. With one pad only, record the step as
-   `not applicable`. Turn Multiple controllers on again after it.
+17. **Block D, pads and motion (S22; step 18 on the TV).** S22, with two pads. In Settings, turn off
+   Multiple controllers, so that both pads share one number, and turn on Gamepad mouse. Start a
+   stream of Desktop, and hold Start on each pad for a second, so that both move the pointer. Hold A
+   on both pads over a window's title bar, move the pointer, release A on one pad, then on the
+   other. Expected: the window follows the pointer while one pad holds A, and is dropped when the
+   last pad lets go. With one pad only, record the step as `not applicable`. Turn Multiple
+   controllers on again after it.
 18. TV, with a pad and Gamepad mouse on in Settings. Hold Start for a second in a stream, then open
    the in-game menu (a phone has no Gamepad mouse row, so this step is on the TV). Expected: the row
    shows On. Choose Off and close the menu: the pad no longer moves the pointer. BORE-99 is about a
@@ -2959,12 +2952,9 @@ Block D, pads and motion (S22; step 18 on the TV):
    unplug the pad while it rumbles. Expected: the rumble stops, and the stream goes on.
 21. S22, after the mouse was used, close the in-game menu and move the mouse. Expected: the mouse
    moves the PC's pointer again, so the pointer capture is taken again.
-
-Block E, stream and picture:
-
-22. S22, stop a stream during its start, then end a stream and start it again. Expected: the stop
-   ends the start with no crash, and the second start works. `adb -s <serial-s22> logcat -b crash`
-   stays empty.
+22. **Block E, stream and picture.** S22, stop a stream during its start, then end a stream and
+   start it again. Expected: the stop ends the start with no crash, and the second start works.
+   `adb -s <serial-s22> logcat -b crash` stays empty.
 23. TV, a stream with HDR on and the refresh rate set in the stream settings. Expected: the TV shows
    HDR at the refresh rate set in the stream settings.
 24. TV, a stream with 5.1 sound, then with stereo sound. Expected: the sound follows each setting.
@@ -2972,11 +2962,8 @@ Block E, stream and picture:
    picks up again, or ends with its message; no crash.
    Then, on the S22 and on the TV, a stream with Settings, Frame pacing set to Balanced. Expected:
    the picture is smooth, and `adb -s <serial> logcat -d -s ContextCompat` shows no warning.
-
-Block F, network (S22):
-
-26. S22, quit from the in-game menu (Quit, then Quit again to confirm). Expected: the stream ends,
-   and the app shows the Library with no error screen.
+26. **Block F, network (S22).** S22, quit from the in-game menu (Quit, then Quit again to confirm).
+   Expected: the stream ends, and the app shows the Library with no error screen.
    Note (ADR 0064): a quit whose check fails at the network level counts as done, so another
    client's game may show as ended while it still runs. That is the accepted rule, not a `fail`.
 27. S22, start a game from the Library while another game of the PC runs. Expected: the running game
@@ -2989,31 +2976,21 @@ Block F, network (S22):
 30. S22, turn Wi-Fi off and on again, then look at Hosts. Expected: the PC is online again. A PC
    that is not paired shows "Found on this network" in its detail line; a paired PC shows its
    address.
-
-Block G, TV:
-
-31. TV, after a game was started, go to the home screen. Expected: the app's TV channel shows, with
-   its artwork.
-
-Block H, the log (S22):
-
-32. S22, with Verbose logging on (Settings, Privacy and diagnostics), export the diagnostic bundle
-   after the round (Export diagnostic bundle). Look at the failure records of the HOST, PAIR and
-   LAUNCH tags, for example `quit check failed`, `poll of a PC failed`, `app list poll failed`,
-   `could not reach this address, trying the next` and `could not send a Wake-on-LAN packet`.
-   Expected: each has the class of the error and nothing else: no address, host name, unique id,
-   PIN, key or certificate, and no stack trace. A local address may stay in the other lines (owner
-   rule of 2026-10-24).
+31. **Block G, TV.** TV, after a game was started, go to the home screen. Expected: the app's TV
+   channel shows, with its artwork.
+32. **Block H, the log (S22).** S22, with Verbose logging on (Settings, Privacy and diagnostics),
+   export the diagnostic bundle after the round (Export diagnostic bundle). Look at the failure
+   records of the HOST, PAIR and LAUNCH tags, for example `quit check failed`, `poll of a PC
+   failed`, `app list poll failed`, `could not reach this address, trying the next` and `could not
+   send a Wake-on-LAN packet`. Expected: each has the class of the error and nothing else: no
+   address, host name, unique id, PIN, key or certificate, and no stack trace. A local address may
+   stay in the other lines (owner rule of 2026-10-24).
    Known: `StartFailureLog` writes the message and the stack trace of a failed start. The message
    can hold an address, which the log masks only when "Mask addresses" is on (Sprint 19).
-
-Block I, optional (TV):
-
-33. TV, optional: with a USB pad, reproduce the TV stall of BORE-174, then export the diagnostic
-   bundle right after it. Expected: the bundle holds the log lines of the stall, which is the trace
-   that BORE-174 needs. Record the stall as `known`.
+33. **Block I, optional (TV).** TV, optional: with a USB pad, reproduce the TV stall of BORE-174,
+   then export the diagnostic bundle right after it. Expected: the bundle holds the log lines of the
+   stall, which is the trace that BORE-174 needs. Record the stall as `known`.
    Known: BORE-174, the TV stall with a USB pad attached.
-
 34. End: put back the settings that the steps changed (Verbose logging, the stream's HDR and sound
    settings, and `adb shell svc power stayon false`), quit any stream, and end with
    `adb -s <serial-tv> shell input keyevent KEYCODE_SLEEP` on the Streamer.

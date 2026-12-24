@@ -191,7 +191,7 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
     // RuntimeException that wraps every failure stay as they were (Sprint 18c backlog).
     @SuppressLint("TrulyRandom")
     @Suppress("TooGenericExceptionCaught", "TooGenericExceptionThrown")
-    private fun generateCertKeyPair(): Boolean {
+    private fun generateCertKeyPair() {
         val snBytes = ByteArray(SERIAL_BYTES)
         SecureRandom().nextBytes(snBytes)
 
@@ -229,26 +229,28 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
                 SubjectPublicKeyInfo.getInstance(keyPair.public.encoded),
             )
 
+        val certificate: X509Certificate
         try {
             val sigGen =
                 JcaContentSignerBuilder("SHA256withRSA")
                     .setProvider(bcProvider)
                     .build(keyPair.private)
-            cert =
+            certificate =
                 JcaX509CertificateConverter()
                     .setProvider(bcProvider)
                     .getCertificate(certBuilder.build(sigGen))
-            key = keyPair.private
         } catch (e: Exception) {
             throw RuntimeException(e)
         }
+
+        // Both halves of the pair come together, so memory never holds one half of another pair
+        cert = certificate
+        key = keyPair.private
 
         LimeLog.info("Generated a new key pair")
 
         // Save the resulting pair
         saveCertKeyPair()
-
-        return true
     }
 
     // Converted as is from the inherited Java; the stack trace that it prints to the standard error
@@ -293,25 +295,21 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
             }
 
     /**
-     * Loads the pair from disk or, when that fails, generates one and loads what was generated.
-     * False when there is no pair to use. The caller holds [globalCryptoLock].
+     * Loads the pair from disk or, when that fails, generates one and loads what was generated. The
+     * caller holds [globalCryptoLock].
      */
-    private fun loadOrGenerateCertKeyPair(): Boolean {
+    private fun loadOrGenerateCertKeyPair() {
         // No loaded pair yet, let's see if we have one on disk
         if (loadCertKeyPair()) {
             // Got one
-            return true
+            return
         }
 
-        // Try to generate a new key pair
-        if (!generateCertKeyPair()) {
-            // Failed
-            return false
-        }
+        // Generate a new key pair, which stays in memory even when it cannot be saved
+        generateCertKeyPair()
 
         // Load the generated pair
         loadCertKeyPair()
-        return true
     }
 
     private fun loadOrGenerateCertificate(): X509Certificate? {
@@ -319,7 +317,11 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         // the certificate and key at a time
         return synchronized(globalCryptoLock) {
             // Return a loaded cert if we have one, or the one that the pair gives
-            cert ?: if (loadOrGenerateCertKeyPair()) cert else null
+            cert
+                ?: run {
+                    loadOrGenerateCertKeyPair()
+                    cert
+                }
         }
     }
 
@@ -328,7 +330,11 @@ class AndroidCryptoProvider internal constructor(c: Context, ops: IdentityFileOp
         // the certificate and key at a time
         return synchronized(globalCryptoLock) {
             // Return a loaded key if we have one, or the one that the pair gives
-            key ?: if (loadOrGenerateCertKeyPair()) key else null
+            key
+                ?: run {
+                    loadOrGenerateCertKeyPair()
+                    key
+                }
         }
     }
 

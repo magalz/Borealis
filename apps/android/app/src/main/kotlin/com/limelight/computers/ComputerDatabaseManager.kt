@@ -8,6 +8,8 @@ import android.database.sqlite.SQLiteException
 import com.limelight.LimeLog
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvHTTP
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.ByteArrayInputStream
 import java.security.cert.CertificateEncodingException
 import java.security.cert.CertificateException
@@ -78,10 +80,8 @@ class ComputerDatabaseManager(c: Context) {
     // A host without a name or without an id is refused, with a log: the name column is NOT NULL,
     // so the insert would throw, and a row without an id could not be deleted by its id.
     //
-    // Converted from the inherited Java; kept as it was: the JSON failure is still rethrown as a
-    // RuntimeException, and the stack trace of a certificate that cannot be encoded still goes to
-    // the standard error stream. Logging it instead is a behaviour change (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionThrown", "PrintStackTrace")
+    // Kept (BORE-178): the JSON failure is still rethrown as a RuntimeException, as callers expect.
+    @Suppress("TooGenericExceptionThrown")
     fun updateComputer(details: ComputerDetails): Boolean {
         val uuid = details.uuid
         val name = details.name
@@ -119,7 +119,11 @@ class ComputerDatabaseManager(c: Context) {
             }
         } catch (e: CertificateEncodingException) {
             values.put(SERVER_CERT_COLUMN_NAME, null as ByteArray?)
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.HOST,
+                "could not encode a host certificate, saving the host without it",
+                "error" to e.javaClass.simpleName,
+            )
         }
         return -1L !=
             computerDb.insertWithOnConflict(
@@ -133,7 +137,8 @@ class ComputerDatabaseManager(c: Context) {
     // The lookups by id and by name still throw a RuntimeException caused by the JSON one for a row
     // whose addresses are bad, and the IllegalArgumentException of the address tuple itself, not
     // wrapped, for a port that is not positive; the list leaves such a row out (see
-    // getAllComputers). Throwing something else instead is a behaviour change (Sprint 18c backlog).
+    // getAllComputers).
+    // Kept (BORE-178): the lookups throw a RuntimeException caused by the JSON one, as before.
     @Suppress("TooGenericExceptionThrown")
     private fun getComputerFromCursor(c: Cursor): ComputerDetails =
         try {
@@ -144,11 +149,6 @@ class ComputerDatabaseManager(c: Context) {
 
     // Throws the JSONException of addresses that are not what updateComputer writes, and the
     // IllegalArgumentException of an address tuple that is not valid.
-    //
-    // Converted as is from the inherited Java; kept as it was: the stack trace of a bad certificate
-    // still goes to the standard error stream (the host is returned without it). Logging it
-    // instead is a behaviour change (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun readComputer(c: Cursor): ComputerDetails {
         val details = ComputerDetails()
 
@@ -179,7 +179,11 @@ class ComputerDatabaseManager(c: Context) {
                         .generateCertificate(ByteArrayInputStream(derCertData)) as X509Certificate
             }
         } catch (e: CertificateException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.HOST,
+                "could not read a host certificate, reading the host without it",
+                "error" to e.javaClass.simpleName,
+            )
         }
 
         // This signifies we don't have dynamic state (like pair state)

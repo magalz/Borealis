@@ -31,12 +31,15 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import com.limelight.binding.PlatformBinding
@@ -73,6 +76,7 @@ import io.github.magalz.borealis.host.launch.ConflictChoice
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.AudioOutput
 import io.github.magalz.borealis.stream.AudioOutputs
@@ -96,7 +100,6 @@ import io.github.magalz.borealis.stream.host.HeldKeys
 import io.github.magalz.borealis.stream.host.InputRoute
 import io.github.magalz.borealis.stream.host.StreamChromeHost
 import java.io.ByteArrayInputStream
-import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -112,17 +115,14 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog);
-// DEPRECATION and OVERRIDE_DEPRECATION stay because the deprecated platform APIs it calls and
-// overrides carry behaviour (Sprint 18c backlog).
-@Suppress("DEPRECATION", "LargeClass", "OVERRIDE_DEPRECATION", "TooManyFunctions")
+// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
+@Suppress("LargeClass", "TooManyFunctions")
 class Game :
     ComponentActivity(),
     SurfaceHolder.Callback,
     View.OnGenericMotionListener,
     View.OnTouchListener,
     NvConnectionListener,
-    View.OnSystemUiVisibilityChangeListener,
     StreamView.InputCallbacks,
     UsbDriverService.UsbDriverStateListener,
     View.OnKeyListener {
@@ -186,6 +186,9 @@ class Game :
     private val imeKeys = ImeKeyGate { ImeKeyGate.isImeVisible(window.decorView) }
     private var displayedFailureDialog = false
     private var connected = false
+    // BOREALIS: which of the status and navigation bars the last insets of the window showed
+    // (Android 11 and later)
+    private var shownSystemBars = 0
     // BOREALIS: the stop ran: a start callback that the connection thread posted before it must not
     // open a stream that nobody ends, and a stage that fails after it is the failure that the stop
     // caused. Written on the main thread only; volatile because stageFailed reads it on the native
@@ -353,6 +356,47 @@ class Game :
         requestWindowFeature(Window.FEATURE_NO_TITLE)
 
         // Full-screen
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startFullScreenWithInsets()
+        } else {
+            startFullScreenWithFlags()
+        }
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+
+        // Change volume button behavior
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
+        // Inflate the content
+        setContentView(R.layout.activity_game)
+    }
+
+    // The status bar is hidden from the start; the navigation bar waits for the connection.
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun startFullScreenWithInsets() {
+        // The picture takes the whole window, under where the bars are
+        fitWindowToSystemBars(false)
+
+        val decorView = window.decorView
+        val controller = checkNotNull(decorView.windowInsetsController)
+        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsets.Type.statusBars())
+
+        decorView.setOnApplyWindowInsetsListener(::onSystemBarsInsets)
+    }
+
+    // Kept (BORE-183): Android 11 to 14 fit the window to the system bars only as this says; later
+    // versions ignore it.
+    @RequiresApi(Build.VERSION_CODES.R)
+    @Suppress("DEPRECATION")
+    private fun fitWindowToSystemBars(fit: Boolean) {
+        window.setDecorFitsSystemWindows(fit)
+    }
+
+    // Kept (BORE-183): before Android 11 only these flags hide the bars and tell when they are
+    // back.
+    @Suppress("DEPRECATION")
+    private fun startFullScreenWithFlags() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
 
         // If we're going to use immersive mode, we want to have
@@ -362,16 +406,35 @@ class Game :
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
-
         // Listen for UI visibility events
-        window.decorView.setOnSystemUiVisibilityChangeListener(this)
+        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
+            // Don't do anything if we're not connected. The first flag is set for all devices.
+            if (
+                connected &&
+                    (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN == 0 ||
+                        visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0)
+            ) {
+                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
+            }
+        }
+    }
 
-        // Change volume button behavior
-        volumeControlStream = AudioManager.STREAM_MUSIC
-
-        // Inflate the content
-        setContentView(R.layout.activity_game)
+    // Bars that come back during the stream are hidden again. The system also sends insets that
+    // change no bar, which must not put off a hide that waits.
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun onSystemBarsInsets(view: View, insets: WindowInsets): WindowInsets {
+        val shown =
+            intArrayOf(WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars())
+                .filter(insets::isVisible)
+                .sum()
+        if (shown != shownSystemBars) {
+            shownSystemBars = shown
+            if (shown != 0 && connected && !isInMultiWindowMode) {
+                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
+            }
+        }
+        // Nothing is consumed: the stream chrome reads these insets
+        return view.onApplyWindowInsets(insets)
     }
 
     private fun readSettingsAndFitWindow() {
@@ -451,14 +514,13 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; the SecurityException that some Samsung devices
-    // throw from WifiLock.acquire() is printed to the standard error stream, as the Java did
-    // (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun acquireWifiLocks() {
         // Make sure Wi-Fi is fully powered up
         val wifiMgr = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         try {
+            // Kept (BORE-183): Android 9 has no other mode to hold; from Android 10 this lock is
+            // held beside the low-latency one.
+            @Suppress("DEPRECATION")
             val highPerf =
                 wifiMgr.createWifiLock(
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF,
@@ -481,20 +543,21 @@ class Game :
         } catch (e: SecurityException) {
             // Some Samsung Galaxy S10+/S10e devices throw a SecurityException from
             // WifiLock.acquire() even though we have android.permission.WAKE_LOCK in our manifest.
-            e.printStackTrace()
+            BorealisLog.w(LogTag.APP, "Cannot acquire the Wi-Fi locks.", e)
         }
     }
 
-    // Converted as is from the inherited Java; a server certificate that cannot be read is printed
-    // to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun readServerCertificate(): X509Certificate? {
         val derCertData = intent.getByteArrayExtra(EXTRA_SERVER_CERT) ?: return null
         return try {
             CertificateFactory.getInstance("X.509")
                 .generateCertificate(ByteArrayInputStream(derCertData)) as X509Certificate
         } catch (e: CertificateException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.APP,
+                "Cannot read the server certificate of the stream.",
+                "error" to e.javaClass.simpleName,
+            )
             null
         }
     }
@@ -506,12 +569,15 @@ class Game :
         }
 
         // Start our HDR checklist
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
         val hdrCaps = display.hdrCapabilities
 
         // We must now ensure our display is compatible with HDR10
         if (hdrCaps != null) {
             // getHdrCapabilities() returns null on Lenovo Lenovo Mirage Solo (vega), Android 8.0
+            // Kept (BORE-183): the types of the display mode, which Android 14 offers instead,
+            // still list the HDR types that the user turned off.
+            @Suppress("DEPRECATION")
             for (hdrType in hdrCaps.supportedHdrTypes) {
                 if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
                     return true
@@ -894,11 +960,10 @@ class Game :
         streamView.holder.addCallback(this)
     }
 
-    // Converted as is from the inherited Java; SourceLockedOrientationActivity stays because
-    // locking the orientation is behaviour (Sprint 18c backlog).
+    // Kept (BORE-182): locking the orientation is behaviour that the user sees.
     @SuppressLint("SourceLockedOrientationActivity")
     private fun setPreferredOrientationForCurrentDisplay() {
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
 
         // For semi-square displays, we use more complex logic to determine which orientation to use
         // (if any)
@@ -1016,9 +1081,6 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace stays because the reflected Samsung
-    // call writes its failures to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun setMetaKeyCaptureState(enabled: Boolean) {
         // Android has native keyboard capture support starting in API 36.1
         if (
@@ -1047,19 +1109,20 @@ class Game :
                 } else {
                     LimeLog.warning("SemWindowManager.getInstance() returned null")
                 }
-            } catch (ignored: ClassNotFoundException) {} catch (e: NoSuchMethodException) {
-                e.printStackTrace()
-            } catch (e: InvocationTargetException) {
-                e.printStackTrace()
-            } catch (e: IllegalAccessException) {
-                e.printStackTrace()
+            } catch (ignored: ClassNotFoundException) {} catch (e: ReflectiveOperationException) {
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.APP,
+                    "Cannot change the capture of the meta keys.",
+                    throwable = e,
+                )
             }
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace and TooGenericExceptionCaught stay
-    // because entering PiP eats any exception and prints it, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionCaught")
+    // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
+    // picture-in-picture, so every exception is eaten and recorded.
+    @Suppress("TooGenericExceptionCaught")
     public override fun onUserLeaveHint() {
         super.onUserLeaveHint()
 
@@ -1073,7 +1136,7 @@ class Game :
                     // than crashing.
                     enterPictureInPictureMode(getPictureInPictureParams(false))
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
                 }
             }
         }
@@ -1124,7 +1187,7 @@ class Game :
             return false
         }
 
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
         for (candidate in display.supportedModes) {
             // Ignore insets if this is an exact match for the display resolution
             if (isModeSize(width, height, candidate)) {
@@ -1204,7 +1267,7 @@ class Game :
         }
 
     private fun prepareDisplayForRendering(): Float {
-        val display = windowManager.defaultDisplay
+        val display = ContextCompat.getDisplayOrDefault(this)
 
         val bestMode = pickBestDisplayMode(display)
 
@@ -1377,8 +1440,10 @@ class Game :
     }
 
     private fun reportedRefreshRate(displayRefreshRate: Float): Float {
+        // Kept (BORE-183): a device may declare the television feature and not the leanback one.
+        @Suppress("DEPRECATION") val television = PackageManager.FEATURE_TELEVISION
         return if (
-            packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
+            packageManager.hasSystemFeature(television) ||
                 packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         ) {
             // TVs may take a few moments to switch refresh rates, and we can probably assume
@@ -1388,14 +1453,32 @@ class Game :
         } else {
             // Use the lower of the current refresh rate and the selected refresh rate.
             // The preferred refresh rate may not actually be applied (ex: Battery Saver mode).
-            min(windowManager.defaultDisplay.refreshRate, displayRefreshRate)
+            min(ContextCompat.getDisplayOrDefault(this).refreshRate, displayRefreshRate)
         }
     }
 
     private val hideSystemUi = Runnable {
-        // Inherited open question: do we want to use WindowInsetsController here on R+ instead of
-        // SYSTEM_UI_FLAG_IMMERSIVE_STICKY? They seem to do the same thing as of S...
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            applySystemBarsWithInsets()
+        } else {
+            applySystemBarsWithFlags()
+        }
+    }
 
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun applySystemBarsWithInsets() {
+        // In multi-window mode the window is fitted again, or the picture is drawn under the system
+        // bars. Android 15 and later ignore this, and draw under them.
+        fitWindowToSystemBars(isInMultiWindowMode)
+
+        val controller = checkNotNull(window.decorView.windowInsetsController)
+        val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+        if (isInMultiWindowMode) controller.show(bars) else controller.hide(bars)
+    }
+
+    // Kept (BORE-183): before Android 11 only these flags hide the bars.
+    @Suppress("DEPRECATION")
+    private fun applySystemBarsWithFlags() {
         // In multi-window mode on N+, we need to drop our layout flags or we'll
         // be drawing underneath the system UI.
         if (isInMultiWindowMode) {
@@ -1420,21 +1503,32 @@ class Game :
         }
     }
 
-    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
-        super.onMultiWindowModeChanged(isInMultiWindowMode)
+    override fun onMultiWindowModeChanged(
+        isInMultiWindowMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
 
-        // In multi-window, we don't want to use the full-screen layout
-        // flag. It will cause us to collide with the system UI.
         // This function will also be called for PiP so we can cover
         // that case here too.
-        if (isInMultiWindowMode) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            setFullScreenFlag(!isInMultiWindowMode)
         }
 
-        // Correct the system UI visibility flags
+        // Show or hide the system bars for the new mode
         hideSystemUi(HIDE_UI_AFTER_MULTI_WINDOW_MS)
+    }
+
+    // In multi-window, we don't want to use the full-screen layout flag. It will cause us to
+    // collide with the system UI.
+    // Kept (BORE-183): before Android 11 only this flag does that.
+    @Suppress("DEPRECATION")
+    private fun setFullScreenFlag(fullScreen: Boolean) {
+        if (fullScreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
     }
 
     override fun onDestroy() {
@@ -2173,11 +2267,13 @@ class Game :
         //
         // For other cases of ACTION_MULTIPLE, we will not report those as handled so hopefully
         // they will be passed to us again as regular singular key events.
-        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || event.characters == null) {
+        // Kept (BORE-183): no other call gives the text of an event that has no key code.
+        @Suppress("DEPRECATION") val characters = event.characters
+        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || characters == null) {
             return false
         }
 
-        conn.sendUtf8Text(event.characters)
+        conn.sendUtf8Text(characters)
         return true
     }
 
@@ -3222,9 +3318,8 @@ class Game :
         return handleMotionEvent(view, event)
     }
 
-    // Converted as is from the inherited Java; ClickableViewAccessibility stays because the
-    // background touch view handles its touches itself and has no click action
-    // (Sprint 18c backlog).
+    // Kept (BORE-182): the background touch view handles its touches itself and has no click
+    // action.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) {
@@ -3602,7 +3697,7 @@ class Game :
             // when the spinner gets displayed. On Android Q, even now
             // is too early to capture. We will delay 500 ms to allow
             // the spinner to dismiss before capturing.
-            val h = Handler()
+            val h = Handler(Looper.getMainLooper())
             h.postDelayed({ setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
 
             // Keep the display on
@@ -3752,20 +3847,6 @@ class Game :
         }
     }
 
-    override fun onSystemUiVisibilityChange(visibility: Int) {
-        // Don't do anything if we're not connected
-        if (!connected) {
-            return
-        }
-
-        // This flag is set for all devices
-        if ((visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
-            hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
-        } else if ((visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
-            hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
-        }
-    }
-
     override fun onUsbPermissionPromptStarting() {
         // Disable PiP auto-enter while the USB permission prompt is on-screen. This prevents
         // us from entering PiP while the user is interacting with the OS permission dialog.
@@ -3784,7 +3865,8 @@ class Game :
         return when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> handleKeyDown(keyEvent)
             KeyEvent.ACTION_UP -> handleKeyUp(keyEvent)
-            KeyEvent.ACTION_MULTIPLE -> handleKeyMultiple(keyEvent)
+            // Kept (BORE-183): software keyboards still send their text with this action.
+            @Suppress("DEPRECATION") KeyEvent.ACTION_MULTIPLE -> handleKeyMultiple(keyEvent)
             else -> false
         }
     }

@@ -12,8 +12,7 @@ import android.view.MotionEvent
 /**
  * This is a digital button on screen element. It is used to get click and double click user input.
  */
-// ViewConstructor lint: the elements have no (Context) constructor on purpose, they need their
-// controller and their id (Sprint 18c backlog).
+// Kept (BORE-181): built only in code, with its controller; no layout inflates it.
 @SuppressLint("ViewConstructor")
 open class DigitalButton(
     controller: VirtualController,

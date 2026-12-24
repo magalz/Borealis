@@ -16,11 +16,12 @@ import io.github.magalz.borealis.discovery.NoMdnsNetwork
 import io.github.magalz.borealis.discovery.callUntilItEndsOrWaits
 import io.github.magalz.borealis.discovery.holdUnresolvedService
 import io.github.magalz.borealis.discovery.withRetryStall
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.testing.ANDROID_13
 import io.github.magalz.borealis.testing.LimeLogCapture
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
+import io.github.magalz.borealis.testing.lines
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -50,6 +51,7 @@ import org.robolectric.annotation.Config
 class ManagerHostsCharacterizationTest {
     @get:Rule(order = 0) val network = NoMdnsNetwork()
     @get:Rule(order = 1) val log = LimeLogCapture()
+    @get:Rule(order = 1) val records = RecordingLog()
     @get:Rule(order = 2) val rig = ManagerRule()
 
     private fun reachable(uuid: String, name: String = "DEN-PC") = rig.reachable(uuid, name)
@@ -134,22 +136,16 @@ class ManagerHostsCharacterizationTest {
         host.serves(hostInfo(UUID_1).replace("<uniqueid>$UUID_1</uniqueid>", ""))
         rig.start()
         val details = ComputerDetails().also { it.manualAddress = host.address }
-        val printed = ByteArrayOutputStream()
-        val standardError = System.err
-        System.setErr(PrintStream(printed, true))
 
-        val added =
-            try {
-                rig.binder.addComputerBlocking(details)
-            } finally {
-                System.setErr(standardError)
-            }
+        val added = rig.binder.addComputerBlocking(details)
 
         assertThat(added).isFalse()
         assertThat(host.serverInfoRequests()).isEqualTo(1)
         assertThat(log.messages).doesNotContain("Polling returned no UUID!")
-        assertThat(printed.toString())
-            .contains("XmlPullParserException: Missing mandatory field in host response: uniqueid")
+        assertThat(records.lines(LogTag.HOST))
+            .containsExactly(
+                "DEBUG HOST poll of a PC failed [(error, XmlPullParserException)] null"
+            )
     }
 
     @Test

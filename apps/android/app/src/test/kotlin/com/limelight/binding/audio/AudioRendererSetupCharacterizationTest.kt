@@ -1,6 +1,7 @@
 package com.limelight.binding.audio
 
 import com.google.common.truth.Truth.assertThat
+import io.github.magalz.borealis.logging.LogLevel
 import java.util.logging.Level
 import org.junit.Test
 
@@ -266,16 +267,26 @@ class AudioRendererSetupCharacterizationTest : AudioRendererTestBase() {
 
         assertThat(renderer().setUpStereo()).isEqualTo(-2)
         assertThat(AudioPlatform.setups.map { it.lowLatency }).containsExactly(false, false)
+        // Only low latency attempts are skipped, so attempt 3 is still the last one that runs
+        assertThat(audioRecords().map { it.level to it.message })
+            .containsExactly(
+                LogLevel.DEBUG to "Could not start the audio track on attempt 2",
+                LogLevel.ERROR to "Could not start the audio track on attempt 3",
+            )
+            .inOrder()
     }
 
     @Test
-    fun `a creation that fails is printed and the next attempt goes on`() {
+    fun `a creation that fails before the last attempt is one debug record with its number`() {
         AudioPlatform.failSetupOf(setOf(1))
 
         val result = renderer().setUpStereo()
 
         assertThat(result).isEqualTo(0)
-        assertThat(printed.text).contains("java.lang.UnsupportedOperationException")
+        val record = audioRecords().single()
+        assertThat(record.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(record.message).isEqualTo("Could not start the audio track on attempt 0")
+        assertThat(record.stackTrace).contains("java.lang.UnsupportedOperationException")
         assertThat(AudioPlatform.calls.filterIsInstance<AudioCall.Release>()).isEmpty()
     }
 
@@ -286,11 +297,32 @@ class AudioRendererSetupCharacterizationTest : AudioRendererTestBase() {
         val result = renderer().setUpStereo()
 
         assertThat(result).isEqualTo(0)
-        assertThat(printed.text).contains("java.lang.IllegalStateException: cannot start track 1")
+        val record = audioRecords().single()
+        assertThat(record.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(record.stackTrace)
+            .contains("java.lang.IllegalStateException: cannot start track 1")
         assertThat(AudioPlatform.calls.filter { it is AudioCall.Start || it is AudioCall.Release })
             .containsExactly(AudioCall.Start(1), AudioCall.Release(1), AudioCall.Start(2))
             .inOrder()
         assertThat(log.entries.last().second).startsWith("Audio track configuration:")
+    }
+
+    @Test
+    fun `the last attempt that fails is an error, after a debug record for each one before`() {
+        AudioPlatform.failStartOf(AudioPlatform.everyTrack)
+
+        renderer().setUpStereo()
+
+        assertThat(audioRecords().map { it.level to it.message })
+            .containsExactly(
+                LogLevel.DEBUG to "Could not start the audio track on attempt 0",
+                LogLevel.DEBUG to "Could not start the audio track on attempt 1",
+                LogLevel.DEBUG to "Could not start the audio track on attempt 2",
+                LogLevel.ERROR to "Could not start the audio track on attempt 3",
+            )
+            .inOrder()
+        assertThat(audioRecords().last().stackTrace)
+            .contains("java.lang.IllegalStateException: cannot start track 4")
     }
 
     @Test

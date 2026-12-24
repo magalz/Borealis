@@ -1,6 +1,6 @@
 package com.limelight.nvstream.av.video
 
-// MediaCodecDecoderRenderer extends this abstract class and a test pins it (Sprint 18c backlog).
+// Kept (BORE-180): MediaCodecDecoderRenderer extends this class and a test pins it.
 @Suppress("AbstractClassCanBeInterface")
 abstract class VideoDecoderRenderer {
     abstract fun setup(format: Int, width: Int, height: Int, redrawRate: Int): Int
@@ -11,8 +11,7 @@ abstract class VideoDecoderRenderer {
 
     // This is called once for each frame-start NALU. This means it will be called several times
     // for an IDR frame which contains several parameter sets and the I-frame data.
-    // Converted as is from the inherited Java; LongParameterList stays: the parameters mirror the
-    // decode-unit callback of the JNI bridge, which is frozen (Sprint 18c backlog).
+    // Kept (BORE-180): the decode-unit callback of the JNI bridge is frozen.
     @Suppress("LongParameterList")
     abstract fun submitDecodeUnit(
         decodeUnitData: ByteArray?,

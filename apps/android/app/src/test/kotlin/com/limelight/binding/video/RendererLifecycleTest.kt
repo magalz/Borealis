@@ -1,10 +1,16 @@
 package com.limelight.binding.video
 
+import android.os.HandlerThread
 import android.os.Process
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import java.util.concurrent.Semaphore
+import kotlin.concurrent.thread
 import org.junit.Test
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterizes `start`, `stop`, `prepareForStop` and `cleanup`: the threads the renderer starts,
@@ -174,6 +180,57 @@ class RendererLifecycleTest : RendererTestBase() {
         renderer.stop()
 
         assertThat(Thread.interrupted()).isTrue()
+    }
+
+    // A join that is interrupted
+
+    /** Stops the renderer on a thread that is already interrupted and returns the one record. */
+    private fun MediaCodecDecoderRenderer.stopInterrupted(): LogRecord {
+        recorded.records.clear()
+        Thread.currentThread().interrupt()
+        stop()
+        assertThat(Thread.interrupted()).isTrue()
+        return videoRecords().single()
+    }
+
+    private fun assertInterruptedJoin(record: LogRecord, message: String) {
+        assertThat(record.level).isEqualTo(LogLevel.DEBUG)
+        assertThat(record.message).isEqualTo(message)
+        assertThat(record.stackTrace).contains("java.lang.InterruptedException")
+    }
+
+    @Test
+    fun `an interrupted wait for the renderer thread is one debug record and stays interrupted`() {
+        val renderer = ready()
+        // A thread that only the test ends, which prepareForStop cannot interrupt away.
+        val release = Semaphore(0)
+        val rendering = thread(isDaemon = true) { release.acquireUninterruptibly() }
+        ReflectionHelpers.setField(renderer, "rendererThread", rendering)
+
+        val record =
+            try {
+                renderer.stopInterrupted()
+            } finally {
+                release.release()
+            }
+
+        assertInterruptedJoin(record, "Interrupted while waiting for the renderer thread to end")
+    }
+
+    @Test
+    fun `an interrupted wait for the choreographer is one debug record and stays interrupted`() {
+        val renderer = ready()
+        val choreographer = HandlerThread("choreographer under test").apply { start() }
+        ReflectionHelpers.setField(renderer, "choreographerHandlerThread", choreographer)
+
+        val record =
+            try {
+                renderer.stopInterrupted()
+            } finally {
+                choreographer.quit()
+            }
+
+        assertInterruptedJoin(record, "Interrupted while waiting for the choreographer to end")
     }
 
     // Cleaning up

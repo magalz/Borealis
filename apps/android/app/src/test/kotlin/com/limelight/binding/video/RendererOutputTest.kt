@@ -1,7 +1,9 @@
 package com.limelight.binding.video
 
 import android.media.MediaCodec
+import android.os.Build
 import android.view.Display
+import androidx.core.content.ContextCompat
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
@@ -10,7 +12,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.util.ReflectionHelpers
 
 /**
@@ -156,9 +161,8 @@ class RendererOutputTest : RendererTestBase() {
 
     // Balanced frame pacing
 
-    @Suppress("DEPRECATION") // The renderer reads the default display the same way.
     private val vsyncOffset: Long
-        get() = activity.windowManager.defaultDisplay.appVsyncOffsetNanos
+        get() = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
 
     @Test
     fun `balanced pacing keeps the two newest frames and drops the older ones`() {
@@ -202,6 +206,28 @@ class RendererOutputTest : RendererTestBase() {
         renderer.doFrame(FRAME_TIME)
 
         assertThat(outputs().last().atNs).isEqualTo(FRAME_TIME - APP_VSYNC_OFFSET)
+    }
+
+    // The display is read through the context from Android 11, through the window manager before.
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q, Build.VERSION_CODES.R])
+    fun `the offset of the app vsync is taken from the frame time on both sides of Android 11`() {
+        val level = RuntimeEnvironment.getApiLevel()
+        device(DeviceBuild(sdk = level))
+        // A real activity has its display from Android 11; Robolectric's one has to be told.
+        if (level >= Build.VERSION_CODES.R) {
+            ReflectionHelpers.setField(activity.baseContext, "mIsAssociatedWithDisplay", true)
+        }
+        val renderer = withFrames(PreferenceConfiguration.FRAME_PACING_BALANCED, frames = 3)
+        renderer.begin()
+        awaitReleases(1)
+        setAppVsyncOffset(APP_VSYNC_OFFSET)
+
+        renderer.doFrame(FRAME_TIME)
+
+        assertThat(outputs().last().atNs).isEqualTo(FRAME_TIME - APP_VSYNC_OFFSET)
+        // ContextCompat warns when it falls back from the context's own display.
+        assertThat(ShadowLog.getLogsForTag("ContextCompat")).isEmpty()
     }
 
     @Test

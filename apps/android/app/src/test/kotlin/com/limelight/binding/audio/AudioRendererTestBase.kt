@@ -4,37 +4,16 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-
-/**
- * What the code under test printed on the error stream, which is where `printStackTrace` writes. It
- * also keeps the stack traces of the failures that a test causes on purpose out of the test log.
- */
-class ErrorStreamRecorder : ExternalResource() {
-    private val buffer = ByteArrayOutputStream()
-    private var previous: PrintStream? = null
-
-    val text: String
-        get() = buffer.toString(Charsets.UTF_8)
-
-    override fun before() {
-        previous = System.err
-        System.setErr(PrintStream(buffer, true, Charsets.UTF_8))
-    }
-
-    override fun after() {
-        System.setErr(previous)
-    }
-}
 
 /**
  * The Robolectric setup that every test of `AndroidAudioRenderer` shares: the audio platform and
@@ -48,7 +27,7 @@ class ErrorStreamRecorder : ExternalResource() {
 abstract class AudioRendererTestBase {
     @get:Rule val log = LimeLogCapture()
 
-    @get:Rule val printed = ErrorStreamRecorder()
+    @get:Rule val recorded = RecordingLog()
 
     protected val context: Application = ApplicationProvider.getApplicationContext()
 
@@ -62,6 +41,10 @@ abstract class AudioRendererTestBase {
     }
 
     protected fun renderer(audioFx: Boolean = false) = AndroidAudioRenderer(context, audioFx)
+
+    /** The records of the audio renderer, oldest first. */
+    protected fun audioRecords(): List<LogRecord> =
+        recorded.records.filter { it.tag == LogTag.AUDIO }
 
     /** The configuration that the native layer reports for [channels] channels. */
     protected fun config(channels: Int) =

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Looper
 import android.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -649,6 +650,27 @@ class UsbDriverServiceTest {
         assertThat(promptEvents).containsExactly("starting", "completed").inOrder()
         assertThat(heldControllers()).hasSize(1)
         assertThat(connections()).hasSize(1)
+    }
+
+    // The device extra is read with the typed call from Android 14, with the old one before.
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.TIRAMISU, Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+    fun `the pad of an attach and of a permission answer is read on both sides of Android 14`() {
+        val device = xbox360()
+        createService()
+        binder.start()
+        binder.onStreamReady()
+        plugIn(device, permission = false)
+
+        sendAttach(device)
+        idle(1000)
+        assertThat(promptEvents).containsExactly("starting")
+
+        plugIn(device, permission = true)
+        sendPermissionResult(device, granted = true)
+
+        assertThat(promptEvents).containsExactly("starting", "completed").inOrder()
+        assertThat(heldControllers()).hasSize(1)
     }
 
     @Test

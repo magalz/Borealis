@@ -198,8 +198,7 @@ class KeyboardTranslator : InputManager.InputDeviceListener {
         // https://msdn.microsoft.com/en-us/library/windows/desktop/dd375731(v=vs.85).aspx
         // It is indexed by Android key code, up to the highest of them (F24), and built once; a key
         // that is not in it has 0, which is no Windows virtual-key code.
-        // Converted as is from the inherited Java; InlinedApi stays because some of these key
-        // codes are newer than the minimum SDK (Sprint 18c backlog).
+        // Kept (BORE-181): some key codes are newer than the minimum SDK, which has no equal.
         @SuppressLint("InlinedApi")
         private val VIRTUAL_KEYS =
             IntArray(KeyEvent.KEYCODE_F24 + 1).apply {

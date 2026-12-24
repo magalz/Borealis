@@ -10,9 +10,12 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import com.limelight.LimeLog
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileReader
+import java.io.IOException
 import java.util.LinkedList
 import java.util.Locale
 import java.util.regex.Pattern
@@ -423,8 +426,8 @@ object MediaCodecHelper {
 
     // A null mime type reaches getCapabilitiesForType as in the Java, whose callers catch what it
     // throws.
-    // Buggy codecs are tolerated and the trace printed, as in the Java (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
+    // Kept (BORE-180): vendor codecs throw undocumented exceptions; the probe tolerates them.
+    @Suppress("TooGenericExceptionCaught")
     private fun decoderSupportsAndroidRLowLatency(
         decoderInfo: MediaCodecInfo,
         mimeType: String?,
@@ -437,7 +440,11 @@ object MediaCodecHelper {
                 }
             } catch (e: Exception) {
                 // Tolerate buggy codecs
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.VIDEO,
+                    "Could not check FEATURE_LowLatency of ${decoderInfo.name}",
+                    e,
+                )
             }
         }
 
@@ -456,8 +463,8 @@ object MediaCodecHelper {
         return false
     }
 
-    // Buggy codecs are tolerated and the trace printed, as in the Java (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
+    // Kept (BORE-180): vendor codecs throw undocumented exceptions; the probe tolerates them.
+    @Suppress("TooGenericExceptionCaught")
     private fun decoderSupportsKnownVendorLowLatencyOption(decoderName: String): Boolean {
         // It's only possible to probe vendor parameters on Android 12 and above.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -470,7 +477,11 @@ object MediaCodecHelper {
                 return hasKnownVendorOption(decoderName, testCodec.supportedVendorParameters)
             } catch (e: Exception) {
                 // Tolerate buggy codecs
-                e.printStackTrace()
+                BorealisLog.w(
+                    LogTag.VIDEO,
+                    "Could not read the vendor parameters of $decoderName",
+                    e,
+                )
             } finally {
                 testCodec?.release()
             }
@@ -640,8 +651,8 @@ object MediaCodecHelper {
         return setNewOption
     }
 
-    // Buggy codecs are tolerated and the trace printed, as in the Java (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
+    // Kept (BORE-180): vendor codecs throw undocumented exceptions; the probe tolerates them.
+    @Suppress("TooGenericExceptionCaught")
     @JvmStatic
     fun decoderSupportsFusedIdrFrame(decoderInfo: MediaCodecInfo, mimeType: String): Boolean {
         requireInitialized()
@@ -658,14 +669,18 @@ object MediaCodecHelper {
             }
         } catch (e: Exception) {
             // Tolerate buggy codecs
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.VIDEO,
+                "Could not check the fused IDR support of ${decoderInfo.name}",
+                e,
+            )
         }
 
         return false
     }
 
-    // Buggy codecs are tolerated and the trace printed, as in the Java (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace")
+    // Kept (BORE-180): vendor codecs throw undocumented exceptions; the probe tolerates them.
+    @Suppress("TooGenericExceptionCaught")
     @JvmStatic
     fun decoderSupportsAdaptivePlayback(decoderInfo: MediaCodecInfo, mimeType: String): Boolean {
         if (isDecoderInList(blacklistedAdaptivePlaybackPrefixes, decoderInfo.name)) {
@@ -685,7 +700,11 @@ object MediaCodecHelper {
             }
         } catch (e: Exception) {
             // Tolerate buggy codecs
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.VIDEO,
+                "Could not check the adaptive playback support of ${decoderInfo.name}",
+                e,
+            )
         }
 
         return false
@@ -1064,8 +1083,8 @@ object MediaCodecHelper {
         return string.lowercase(Locale.ENGLISH).contains(substring.lowercase(Locale.ENGLISH))
     }
 
-    // The true branches read fixed system paths, so no test proves a rewrite (Sprint 18c backlog).
-    @Suppress("TooGenericExceptionCaught", "PrintStackTrace", "ReturnCount")
+    // Kept (BORE-180): each probe returns on a hit.
+    @Suppress("ReturnCount")
     private fun isExynos4Device(): Boolean {
         try {
             // Try reading CPU info too look for
@@ -1082,8 +1101,8 @@ object MediaCodecHelper {
                 LimeLog.info("Found Exynos 4 in /proc/cpuinfo")
                 return true
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (e: IOException) {
+            BorealisLog.w(LogTag.VIDEO, "Could not read /proc/cpuinfo to detect Exynos 4", e)
         }
 
         try {
@@ -1097,8 +1116,8 @@ object MediaCodecHelper {
                     }
                 }
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (e: SecurityException) {
+            BorealisLog.w(LogTag.VIDEO, "Could not list /sys/devices/system to detect Exynos 4", e)
         }
 
         return false

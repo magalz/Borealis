@@ -10,6 +10,8 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
@@ -30,6 +32,7 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
@@ -223,6 +226,21 @@ class InputCall<T>(block: () -> T) {
 abstract class RendererTestBase : MediaCodecHelperTestBase() {
     @get:Rule val log = LimeLogCapture()
 
+    /** The records of the log facade, which keep the level, the tag and the stack trace. */
+    @get:Rule val recorded = RecordingLog()
+
+    /** The records with the video tag, oldest first. */
+    protected fun videoRecords() = recorded.records.filter { it.tag == LogTag.VIDEO }
+
+    /** The recoveries that were asked for, as the level and the message of their records. */
+    protected fun recoveriesAsked() =
+        videoRecords()
+            .filter {
+                it.message.startsWith("Decoder requires") ||
+                    it.message.startsWith("Decoder restart")
+            }
+            .map { it.level to it.message }
+
     /** The same lines with the thread that wrote each, and the waits of the recoveries. */
     protected val threadLog = ThreadedLog()
 
@@ -232,7 +250,9 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     private val realHelper = HelperHandle(MediaCodecHelper::class.java)
     private lateinit var helperBefore: HelperHandle.State
     private val limeLog = Logger.getLogger("com.limelight.LimeLog")
-    private val socBefore = Build.SOC_MANUFACTURER to Build.SOC_MODEL
+    // The SoC fields are of Android 12; the level is that of the sandbox, not the one a test sets.
+    private val hasSoc = RuntimeEnvironment.getApiLevel() >= Build.VERSION_CODES.S
+    private val socBefore = if (hasSoc) Build.SOC_MANUFACTURER to Build.SOC_MODEL else null
     private val texture = SurfaceTexture(0)
     protected val surface = Surface(texture)
     protected val holder = FakeSurfaceHolder(surface)
@@ -292,7 +312,7 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
             surface.release()
             texture.release()
             realHelper.restore(helperBefore)
-            deviceSoc(socBefore.first, socBefore.second)
+            socBefore?.let { deviceSoc(it.first, it.second) }
             ShadowRecordingBridge.reset()
             ShadowRecordingVideoCodec.forgetEverything()
         } finally {
@@ -345,6 +365,7 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
         ShadowRecordingBridge.reset()
         crashes.clear()
         threadLog.clear()
+        recorded.records.clear()
     }
 
     /** What to add to a failure when a thread waited for a recovery without its own bit. */

@@ -33,6 +33,7 @@ import android.view.Surface
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
+import androidx.core.content.ContextCompat
 import androidx.core.util.size
 import com.limelight.LimeLog
 import com.limelight.R
@@ -47,6 +48,9 @@ import com.limelight.preferences.PreferenceConfiguration
 import com.limelight.utils.Vector2d
 import io.github.magalz.borealis.designsystem.adaptive.hasControllerJoystickAxes
 import io.github.magalz.borealis.designsystem.adaptive.isStreamControllerDevice
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.input.ButtonState
 import io.github.magalz.borealis.stream.input.CaptureEnd
 import io.github.magalz.borealis.stream.input.ChromeKeySink
@@ -137,8 +141,7 @@ class ControllerHandler(
             deviceVibrator = vibratorManager.defaultVibrator
         } else {
             deviceVibratorManager = null
-            // Converted as is from the inherited Java; VIBRATOR_SERVICE stays for the API levels
-            // before VibratorManager (Sprint 18c backlog).
+            // Kept (BORE-181): VibratorManager is Android 12; before it there is VIBRATOR_SERVICE.
             @Suppress("DEPRECATION")
             deviceVibrator = activityContext.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
@@ -743,8 +746,7 @@ class ControllerHandler(
             MoonBridge.guessControllerHasShareButton(context.vendorId, context.productId)
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays because the pad's own vibrator
-    // comes from InputDevice.getVibrator, deprecated since Android 12 (Sprint 18c backlog).
+    // Kept (BORE-181): getVibrator is vibrator id -1, not shown to be the defaultVibrator motor.
     @Suppress("DEPRECATION")
     private fun chooseVibrator(context: InputDeviceContext, dev: InputDevice) {
         // Try to use the InputDevice's associated vibrators first
@@ -1179,9 +1181,7 @@ class ControllerHandler(
     // We can make some assumptions about charge state based on the connection type. The arguments
     // are nullable because the service is Java: a null is compared like any other answer.
     //
-    // Converted as is from the inherited Java; InlinedApi stays because the SHIELD service answers
-    // on Android before 12, where the BatteryState statuses are inlined constants (Sprint 18c
-    // backlog).
+    // Kept (BORE-181): below Android 12 the BatteryState statuses are constants inlined at build.
     @SuppressLint("InlinedApi")
     private fun sceBatteryStatus(
         batteryPercentage: Int,
@@ -1267,8 +1267,7 @@ class ControllerHandler(
 
     // The state of the host for a BatteryState status, or null for a status it has none for.
     //
-    // Converted as is from the inherited Java; InlinedApi stays for the same reason as in
-    // sceBatteryStatus (Sprint 18c backlog).
+    // Kept (BORE-181): the BatteryState statuses are inlined constants, as in sceBatteryStatus.
     @SuppressLint("InlinedApi")
     private fun batteryStateOf(status: Int): Byte? =
         when (status) {
@@ -2630,9 +2629,6 @@ class ControllerHandler(
         return if (unsigned != 0 && strength > 0) max(1, scaled).toShort() else scaled.toShort()
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays for the AudioAttributes overloads
-    // of Vibrator.vibrate, which Android before 13 needs (Sprint 18c backlog).
-    @Suppress("DEPRECATION")
     private fun rumbleSingleVibrator(
         vibrator: Vibrator,
         lowFreqMotor: Short,
@@ -2673,7 +2669,8 @@ class ControllerHandler(
             } else {
                 val audioAttributes =
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
-                vibrator.vibrate(effect, audioAttributes)
+                // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
+                @Suppress("DEPRECATION") vibrator.vibrate(effect, audioAttributes)
             }
             return
         }
@@ -2693,6 +2690,8 @@ class ControllerHandler(
         } else {
             val audioAttributes =
                 AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
+            // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
+            @Suppress("DEPRECATION")
             vibrator.vibrate(longArrayOf(0, onTime, offTime), 0, audioAttributes)
         }
     }
@@ -2857,9 +2856,6 @@ class ControllerHandler(
         }
     }
 
-    // Converted as is from the inherited Java; DEPRECATION stays for WindowManager.defaultDisplay,
-    // which the device rotation is read from (Sprint 18c backlog).
-    @Suppress("DEPRECATION")
     private fun createSensorListener(
         controllerNumber: Short,
         motionType: Byte,
@@ -2884,7 +2880,7 @@ class ControllerHandler(
                 }
 
                 if (needsDeviceOrientationCorrection) {
-                    val deviceRotation = activityContext.windowManager.defaultDisplay.rotation
+                    val deviceRotation = ContextCompat.getDisplayOrDefault(activityContext).rotation
                     turnWithDisplay(sensorEvent.values, deviceRotation)
                 } else {
                     setReading(sensorEvent.values[0], sensorEvent.values[1], sensorEvent.values[2])
@@ -3223,11 +3219,6 @@ class ControllerHandler(
     // If the button hasn't been down long enough, sleep for a bit before sending the up event.
     // This allows "instant" button presses (like OUYA's virtual menu button) to work. This path
     // should not be triggered during normal usage.
-    //
-    // Converted as is from the inherited Java; PrintStackTrace stays because the interrupt is
-    // written to the standard error stream, as in the inherited Java, and a test reads it there
-    // (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun waitBeforeRelease(event: KeyEvent) {
         val waitMs = waitBeforeReleaseMs(event.eventTime - event.downTime)
         if (waitMs > 0) {
@@ -3236,7 +3227,12 @@ class ControllerHandler(
             try {
                 sleeper(waitMs)
             } catch (e: InterruptedException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.INPUT,
+                    "Interrupted while waiting before a button release",
+                    throwable = e,
+                )
 
                 // InterruptedException clears the thread's interrupt status. Since we can't
                 // handle that here, we will re-interrupt the thread to set the interrupt
@@ -3506,8 +3502,7 @@ class ControllerHandler(
             else -> 0
         }
 
-    // Converted as is from the inherited Java; LongParameterList stays because the on-screen
-    // controller calls this method with this signature (Sprint 18c backlog).
+    // Kept (BORE-181): the on-screen controller hands over the values of one controller packet.
     @Suppress("LongParameterList")
     fun reportOscState(
         buttonFlags: Int,
@@ -4011,8 +4006,7 @@ class ControllerHandler(
             }
         }
 
-        // Converted as is from the inherited Java; ObjectLiteralToLambda stays because the run
-        // override carries the API level, which a lambda cannot (Sprint 18c backlog).
+        // Kept (BORE-181): the run override carries the API level, which a lambda cannot.
         @Suppress("ObjectLiteralToLambda")
         @JvmField
         val setLedStateRunnable: Runnable =
@@ -4043,9 +4037,6 @@ class ControllerHandler(
                 }
             }
 
-        // Converted as is from the inherited Java; TooGenericExceptionCaught stays because closing
-        // the lights session catches any RuntimeException, as the Java did (Sprint 18c backlog).
-        @Suppress("TooGenericExceptionCaught")
         override fun destroy() {
             retired = true
             super.destroy()
@@ -4078,7 +4069,9 @@ class ControllerHandler(
                 if (session != null) {
                     try {
                         session.close()
-                    } catch (e: RuntimeException) {
+                        // The close of a lights session is a binder call.
+                        // Kept (BORE-181): it throws whatever the input service raises.
+                    } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                         LimeLog.warning("Error closing LightsSession: ${e.message}")
                     }
                 }
@@ -4476,7 +4469,6 @@ class ControllerHandler(
         private const val KUNAI_START_2 = 266
         private const val KUNAI_SELECT_2 = 267
 
-        @SuppressLint("InlinedApi")
         private val ANDROID_TO_LI_BUTTON_MAP =
             mapOf(
                 KeyEvent.KEYCODE_BUTTON_A to ControllerPacket.A_FLAG,
@@ -4637,10 +4629,6 @@ class ControllerHandler(
                 // Gamepad on Logitech G Cloud
                 deviceName.equals("GR0006", true)
 
-        // Converted as is from the inherited Java; the stack traces of the reflected call go to
-        // the standard error stream, as in the inherited Java. Logging them instead is a behaviour
-        // change (Sprint 18c backlog).
-        @Suppress("PrintStackTrace")
         private fun isExternal(dev: InputDevice): Boolean {
             // The ASUS Tinker Board inaccurately reports Bluetooth gamepads as internal,
             // causing shouldIgnoreBack() to believe it should pass through back as a
@@ -4655,28 +4643,40 @@ class ControllerHandler(
                 return false
             }
 
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Landroid/view/InputDevice;->isExternal()Z is officially public on Android Q
+                dev.isExternal
+            } else {
+                externalByReflection(dev)
+            }
+        }
+
+        // Android 9 has isExternal only as a hidden method, on the light graylist. A test hands
+        // this classes of its own, for the failures that InputDevice cannot be made to have.
+        @VisibleForTesting
+        internal fun externalByReflection(device: Any): Boolean {
             // Answer true if we don't know
             var external = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // Landroid/view/InputDevice;->isExternal()Z is officially public on Android Q
-                external = dev.isExternal
-            } else {
-                try {
-                    // Landroid/view/InputDevice;->isExternal()Z is on the light graylist in Android
-                    // P
-                    external = dev.javaClass.getMethod("isExternal").invoke(dev) as Boolean
-                } catch (e: NoSuchMethodException) {
-                    e.printStackTrace()
-                } catch (e: IllegalAccessException) {
-                    e.printStackTrace()
-                } catch (e: InvocationTargetException) {
-                    e.printStackTrace()
-                } catch (e: ClassCastException) {
-                    e.printStackTrace()
-                }
+            try {
+                external = device.javaClass.getMethod("isExternal").invoke(device) as Boolean
+            } catch (e: NoSuchMethodException) {
+                warnExternalUnknown(e)
+            } catch (e: IllegalAccessException) {
+                warnExternalUnknown(e)
+            } catch (e: InvocationTargetException) {
+                warnExternalUnknown(e)
+            } catch (e: ClassCastException) {
+                warnExternalUnknown(e)
             }
-
             return external
+        }
+
+        private fun warnExternalUnknown(e: Exception) {
+            BorealisLog.w(
+                LogTag.INPUT,
+                "Could not ask whether a device is external, taking it as external",
+                e,
+            )
         }
 
         private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {

@@ -46,6 +46,7 @@ class JmDNSDiscoveryAgent(context: Context, listener: MdnsDiscoveryListener) :
     private val resolverSlot = Semaphore(1, true)
 
     class MyNetworkTopologyDiscovery : NetworkTopologyDiscoveryImpl() {
+        // Kept (BORE-100): any failure of the check means that the interface is not used.
         @Suppress("TooGenericExceptionCaught", "SwallowedException")
         override fun useInetAddress(
             networkInterface: NetworkInterface?,
@@ -55,8 +56,7 @@ class JmDNSDiscoveryAgent(context: Context, listener: MdnsDiscoveryListener) :
             // it seems at least some devices lie about interfaces not supporting multicast when
             // they really do.
             //
-            // Any failure of the check, including a missing interface, means that the interface is
-            // not used, as in the Java.
+            // A missing interface is a failed check too, as in the Java.
             return try {
                 val candidate = checkNotNull(networkInterface)
                 candidate.isUp && !candidate.isLoopback

@@ -7,11 +7,13 @@ import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import io.github.magalz.borealis.computers.ShadowFailingConnectivityManager.Call
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.nvhttp.NvFakeHost
 import io.github.magalz.borealis.testing.LimeLogCapture
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
+import io.github.magalz.borealis.testing.lines
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Before
@@ -41,6 +43,7 @@ import org.robolectric.shadows.ShadowNetwork
 @RunWith(RobolectricTestRunner::class)
 class ManagerDiscoveryCharacterizationTest {
     @get:Rule(order = 0) val log = LimeLogCapture()
+    @get:Rule(order = 0) val records = RecordingLog()
     @get:Rule(order = 1) val rig = ManagerRule()
 
     private val connectivity = shadowOf(rig.app.getSystemService(ConnectivityManager::class.java))
@@ -151,21 +154,14 @@ class ManagerDiscoveryCharacterizationTest {
         awaitUntil("the poll in flight") { host.serverInfoRequests() > 0 }
         finder.join(PROMPT_MS)
         assertThat(liveThreads(ADD_THREAD)).hasSize(1)
-        val printed = ByteArrayOutputStream()
-        val standardError = System.err
-        System.setErr(PrintStream(printed, true))
 
-        try {
-            rig.destroy()
-            // The executor is shut down: its thread ends, and the add with it.
-            awaitUntil("the add thread to end") { liveThreads(ADD_THREAD).isEmpty() }
-        } finally {
-            System.setErr(standardError)
-        }
+        rig.destroy()
+        // The executor is shut down: its thread ends, and the add with it.
+        awaitUntil("the add thread to end") { liveThreads(ADD_THREAD).isEmpty() }
 
         assertThat(rig.binder.getComputer(UUID_1)).isNull()
         assertThat(log.lines().filter { it.contains("failed to respond") }).isEmpty()
-        assertThat(printed.toString()).doesNotContain("InterruptedException")
+        assertThat(records.records.filter { it.level >= LogLevel.WARN }).isEmpty()
     }
 
     @Test
@@ -249,7 +245,9 @@ class ManagerDiscoveryCharacterizationTest {
             .single()
             .onServiceInfoCallbackRegistrationFailed(5)
 
-        assertThat(log.lines()).contains("SEVERE: mDNS discovery failed")
+        assertThat(records.lines(LogTag.HOST))
+            .containsExactly("WARN HOST mDNS discovery failed [(error, RuntimeException)] null")
+        assertThat(log.lines()).doesNotContain("SEVERE: mDNS discovery failed")
     }
 
     @Test

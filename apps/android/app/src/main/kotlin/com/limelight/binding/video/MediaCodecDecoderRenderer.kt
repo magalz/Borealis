@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Range
 import android.view.Choreographer
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import com.limelight.BuildConfig
 import com.limelight.LimeLog
 import com.limelight.nvstream.av.video.VideoDecoderRenderer
@@ -20,6 +21,9 @@ import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.host.video.FirstFrameSignal
 import io.github.magalz.borealis.host.video.HdrRestartReuse
 import io.github.magalz.borealis.host.video.HevcSpsMonitor
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.DecodeTimeCounts
 import io.github.magalz.borealis.stream.DecodeTimeLog
 import io.github.magalz.borealis.stream.DecodeTimeTracker
@@ -678,12 +682,14 @@ class MediaCodecDecoderRenderer(
         requireDecoder().start()
     }
 
-    // The printed stack trace and the generic throw stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionThrown")
+    // Kept (BORE-180): an IOException of the last try leaves wrapped in a RuntimeException, as it
+    // did, and a caller may expect that type.
+    @Suppress("TooGenericExceptionThrown")
     private fun tryConfigureDecoder(
         selectedDecoderInfo: MediaCodecInfo,
         format: MediaFormat,
         throwOnCodecError: Boolean,
+        lastTry: Boolean,
     ): Boolean {
         var configured = false
         try {
@@ -697,16 +703,16 @@ class MediaCodecDecoderRenderer(
             )
             configured = true
         } catch (e: IllegalArgumentException) {
-            e.printStackTrace()
             rethrowIf(throwOnCodecError, e)
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } catch (e: IllegalStateException) {
-            e.printStackTrace()
             rethrowIf(throwOnCodecError, e)
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } catch (e: IOException) {
-            e.printStackTrace()
             if (throwOnCodecError) {
                 throw RuntimeException(e)
             }
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } finally {
             val decoder = videoDecoder
             if (!configured && decoder != null) {
@@ -721,6 +727,17 @@ class MediaCodecDecoderRenderer(
         if (wanted) {
             throw e
         }
+    }
+
+    // A try that is thrown is logged where it is handled, not here.
+    private fun recordFailedTry(decoderName: String, e: Exception, lastTry: Boolean) {
+        val level = if (lastTry) LogLevel.ERROR else LogLevel.DEBUG
+        BorealisLog.log(
+            level,
+            LogTag.VIDEO,
+            "Could not set up the decoder $decoderName",
+            throwable = e,
+        )
     }
 
     fun initializeDecoder(throwOnCodecError: Boolean): Int {
@@ -832,6 +849,7 @@ class MediaCodecDecoderRenderer(
                     selectedDecoderInfo,
                     mediaFormat,
                     !newFormat && throwOnCodecError,
+                    lastTry = !newFormat,
                 )
             ) {
                 // Success!
@@ -856,10 +874,8 @@ class MediaCodecDecoderRenderer(
     }
 
     // All threads that interact with the MediaCodec instance must call this function regularly!
-    // Object.wait and Object.notifyAll are not members of Kotlin's Any, so the monitor is cast to
-    // java.lang.Object, as the Java used it.
-    // The interrupted wait prints its stack trace, as the Java did (Sprint 18c backlog).
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN", "PrintStackTrace")
+    // Kept (BORE-180): wait and notify are Object members; the monitor is cast as the Java used it.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private fun doCodecRecoveryIfRequired(quiescenceFlag: Int): Boolean {
         // NB: We cannot check 'stopping' here because we could end up bailing in a partially
         // quiesced state that will cause the quiesced threads to never wake up.
@@ -916,7 +932,12 @@ class MediaCodecDecoderRenderer(
                         )
                         (codecRecoveryMonitor as Object).wait(QUIESCE_WAIT_MS)
                     } catch (e: InterruptedException) {
-                        e.printStackTrace()
+                        BorealisLog.log(
+                            LogLevel.DEBUG,
+                            LogTag.VIDEO,
+                            "Interrupted while waiting for the codec recovery",
+                            throwable = e,
+                        )
 
                         // InterruptedException clears the thread's interrupt status. Since we can't
                         // handle that here, we will re-interrupt the thread to set the interrupt
@@ -958,8 +979,6 @@ class MediaCodecDecoderRenderer(
         synchronized(decodeTimeTracker) { decodeTimeTracker.clear() }
     }
 
-    // The printed stack traces stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun restartCodec() {
         // For "recoverable" exceptions, we can just stop, reconfigure, and restart.
         if (codecRecoveryType.get() == CR_RECOVERY_TYPE_RESTART) {
@@ -969,12 +988,21 @@ class MediaCodecDecoderRenderer(
                 configureAndStartDecoder(configuredFormat.orNpe("The configured format"))
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not restart the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
             } catch (e: IllegalStateException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Could not restart the decoder, falling back to a reset",
+                    throwable = e,
+                )
 
                 // Something went wrong during the restart, let's use a bigger hammer
                 // and try a reset instead.
@@ -983,8 +1011,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The printed stack traces stay as they were (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun resetCodec() {
         // For "non-recoverable" exceptions on L+, we can call reset() to recover
         // without having to recreate the entire decoder again.
@@ -995,12 +1021,21 @@ class MediaCodecDecoderRenderer(
                 configureAndStartDecoder(configuredFormat.orNpe("The configured format"))
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not reset the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
             } catch (e: IllegalStateException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Could not reset the decoder, falling back to a new codec",
+                    throwable = e,
+                )
 
                 // Something went wrong during the reset, we'll have to resort to
                 // releasing and recreating the decoder now.
@@ -1008,8 +1043,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The printed stack trace stays as it was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun recreateCodec() {
         // If we _still_ haven't managed to recover, go for the nuclear option and just
         // throw away the old decoder and reinitialize a new one from scratch.
@@ -1021,7 +1054,11 @@ class MediaCodecDecoderRenderer(
                 initializeDecoder(true)
                 codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
             } catch (e: IllegalArgumentException) {
-                e.printStackTrace()
+                BorealisLog.e(
+                    LogTag.VIDEO,
+                    "Could not recreate the decoder, the Surface is invalid",
+                    e,
+                )
 
                 // Our Surface is probably invalid, so just stop
                 stopForInvalidSurface()
@@ -1092,6 +1129,7 @@ class MediaCodecDecoderRenderer(
     // threads that meet it would wait for threads that ended. stopping is written before that NONE,
     // so a request that wins after it sees stopping here, and one that wins before it is cleared by
     // prepareForStop itself (BORE-157)
+    // Kept (BORE-180): notifyAll is an Object member, so the monitor is cast to java.lang.Object.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private fun clearIfStopping() {
         if (stopping) {
@@ -1106,8 +1144,11 @@ class MediaCodecDecoderRenderer(
     private fun requestRestart(e: IllegalStateException) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)) {
             clearIfStopping()
-            LimeLog.info("Decoder requires restart for recoverable CodecException")
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.VIDEO,
+                "Decoder requires restart for recoverable CodecException",
+                e,
+            )
             return
         }
         afterFailedRecoveryRequest()
@@ -1124,8 +1165,7 @@ class MediaCodecDecoderRenderer(
     private fun requestReset(e: IllegalStateException, cause: String) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESET)) {
             clearIfStopping()
-            LimeLog.info("Decoder requires reset for $cause")
-            e.printStackTrace()
+            BorealisLog.w(LogTag.VIDEO, "Decoder requires reset for $cause", e)
             return
         }
         afterFailedRecoveryRequest()
@@ -1138,8 +1178,7 @@ class MediaCodecDecoderRenderer(
                     CR_RECOVERY_TYPE_RESET,
                 ) -> {
                 clearIfStopping()
-                LimeLog.info("Decoder restart promoted to reset for $cause")
-                e.printStackTrace()
+                BorealisLog.w(LogTag.VIDEO, "Decoder restart promoted to reset for $cause", e)
             }
             pending == CR_RECOVERY_TYPE_RESTART || pending == CR_RECOVERY_TYPE_NONE ->
                 if (!stopping) requestReset(e, cause)
@@ -1180,16 +1219,14 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // WindowManager.getDefaultDisplay is deprecated since API 30; the Java used it.
-    // The stack trace that the Java printed to stderr also stays as it was (Sprint 18c backlog).
-    @Suppress("DEPRECATION", "PrintStackTrace")
     override fun doFrame(frameTimeNanos: Long) {
         // Do nothing if we're stopping
         if (stopping) {
             return
         }
 
-        val frameTime = frameTimeNanos - activity.windowManager.defaultDisplay.appVsyncOffsetNanos
+        val vsyncOffset = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
+        val frameTime = frameTimeNanos - vsyncOffset
 
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
@@ -1217,7 +1254,12 @@ class MediaCodecDecoderRenderer(
                     } catch (e: IllegalStateException) {
                         // This will leak nextOutputBuffer, but there's really nothing else we can
                         // do
-                        e.printStackTrace()
+                        BorealisLog.log(
+                            LogLevel.DEBUG,
+                            LogTag.VIDEO,
+                            "Could not release an output buffer, it is leaked",
+                            throwable = e,
+                        )
                         handleDecoderException(e)
                     }
                 }
@@ -1478,9 +1520,8 @@ class MediaCodecDecoderRenderer(
     }
 
     // !!! May be called even if setup()/start() fails !!!
-    // Object.notifyAll is not a member of Kotlin's Any, so the monitor is cast to java.lang.Object,
-    // as the Java used it.
-    // The cast stays: its monitor is the lock of the codec recovery (Sprint 18c backlog).
+    // Kept (BORE-180): notifyAll is an Object member; the monitor, the lock of the codec recovery,
+    // is cast as the Java used it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun prepareForStop() {
         // Let the decoding code know to ignore codec exceptions now
@@ -1505,8 +1546,6 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // The stack trace that the Java printed to stderr stays as it was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     override fun stop() {
         // May be called already, but we'll call it now to be safe
         prepareForStop()
@@ -1516,7 +1555,12 @@ class MediaCodecDecoderRenderer(
             try {
                 thread.join()
             } catch (e: InterruptedException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.VIDEO,
+                    "Interrupted while waiting for the choreographer to end",
+                    throwable = e,
+                )
 
                 // InterruptedException clears the thread's interrupt status. Since we can't
                 // handle that here, we will re-interrupt the thread to set the interrupt
@@ -1529,7 +1573,12 @@ class MediaCodecDecoderRenderer(
         try {
             rendererThread?.join()
         } catch (e: InterruptedException) {
-            e.printStackTrace()
+            BorealisLog.log(
+                LogLevel.DEBUG,
+                LogTag.VIDEO,
+                "Interrupted while waiting for the renderer thread to end",
+                throwable = e,
+            )
 
             // InterruptedException clears the thread's interrupt status. Since we can't
             // handle that here, we will re-interrupt the thread to set the interrupt
@@ -1889,17 +1938,14 @@ class MediaCodecDecoderRenderer(
         return queueNextInputBuffer(timestampUs, codecFlags)
     }
 
-    // MediaCodec.BUFFER_FLAG_SYNC_FRAME is deprecated since API 21 in favour of
-    // BUFFER_FLAG_KEY_FRAME, which has the same value; the Java used the old name.
-    // The flag keeps its inherited name until Sprint 18c changes it (Sprint 18c backlog).
-    @Suppress("DEPRECATION")
+    // BUFFER_FLAG_KEY_FRAME has the value of the deprecated BUFFER_FLAG_SYNC_FRAME of the Java.
     private fun idrCodecFlags(csdAlone: Boolean): Int {
         // If we are using fused IDR frames, submit the CSD with each IDR frame
         if (fusedIdrFrame && !csdAlone) {
             putCsd()
         }
 
-        return MediaCodec.BUFFER_FLAG_SYNC_FRAME
+        return MediaCodec.BUFFER_FLAG_KEY_FRAME
     }
 
     /** The timestamp of a unit: its enqueue time in uptime microseconds, above the last one. */

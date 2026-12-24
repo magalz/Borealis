@@ -22,8 +22,7 @@ class BorealisAndroidApplicationPlugin : Plugin<Project> {
             with(BorealisLicenses) { configureLicensee() }
             with(BorealisDetekt) { configureDetekt() }
             configureFixtures()
-            configureTestTempDir()
-            configureUnitTestHeap()
+            configureUnitTests()
 
             val components = extensions.getByType<ApplicationAndroidComponentsExtension>()
             val version = BorealisVersion.fromGitDescribe(gitDescribe())

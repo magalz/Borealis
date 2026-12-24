@@ -1216,8 +1216,8 @@ class MediaCodecDecoderRenderer(
         }
     }
 
-    // Kept (BORE-180): WindowManager.defaultDisplay is read for appVsyncOffsetNanos, which the frame
-    // path keeps; Activity.getDisplay needs API 30.
+    // Kept (BORE-180): WindowManager.defaultDisplay is read for appVsyncOffsetNanos, which the
+    // frame path keeps; Activity.getDisplay needs API 30.
     @Suppress("DEPRECATION")
     override fun doFrame(frameTimeNanos: Long) {
         // Do nothing if we're stopping

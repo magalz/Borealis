@@ -50,8 +50,9 @@ Chosen option: "Log the class in the network, pairing and identity code, and the
    | --- | --- |
    | WARN with the exception | `BorealisLog.w(tag, message, e, fields)` |
    | ERROR with the exception | `BorealisLog.e(tag, message, e, fields)` |
-   | DEBUG with the exception | `BorealisLog.log(LogLevel.DEBUG, tag, message, fields, e)` |
-   | Class only, at any level | `v`, `d`, `i`, `w` or `e` without the exception, with the `"error"` field |
+   | DEBUG with the exception | `BorealisLog.log(LogLevel.DEBUG, tag, message, listOf(fields), e)` |
+   | Class only, VERBOSE to WARN | `BorealisLog.v`, `d`, `i` or `w` `(tag, message, "error" to e.javaClass.simpleName)` |
+   | Class only, ERROR | `BorealisLog.e(tag, message, null, "error" to e.javaClass.simpleName)` |
 
 5. **A generic catch is narrowed when it is known what the call throws.** Around codecs, vendor APIs and calls that are known to throw undocumented exceptions it stays, with the reason. A catch for something that cannot happen is removed when the caller could not go on anyway.
 6. **A deprecated call is swapped when a call with the same effect exists from Android 9 (API 28)**, directly, through `androidx.core`, or behind a version check. Both sides of a check are tested. With no equal call, it stays with the reason.

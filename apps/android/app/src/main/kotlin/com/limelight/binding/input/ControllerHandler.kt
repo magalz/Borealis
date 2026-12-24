@@ -1578,11 +1578,15 @@ class ControllerHandler(
     override fun setMouseEmulation(enabled: Boolean) {
         mouseEmulationEnabled = enabled
 
-        // The pads, not the default context: that is the on-screen controller, which stays a
-        // gamepad. One notice for the switch, however many pads it reaches
+        // One notice for the switch, however many pads it reaches
         var notify = true
         inputDeviceContexts.forEachValue { notify = applyMouseEmulation(it, enabled, notify) }
         usbDeviceContexts.forEachValue { notify = applyMouseEmulation(it, enabled, notify) }
+        // The default context is also the on-screen controller, so the switch never turns its mouse
+        // on; it ends the one that the Start hold of a device-0 pad turned on
+        if (!enabled) {
+            applyMouseEmulation(defaultContext, false, notify)
+        }
     }
 
     override fun setPointerSpeed(factor: Float) {
@@ -1590,7 +1594,7 @@ class ControllerHandler(
     }
 
     // Whether any pad emulates the mouse, which is what the menu's Gamepad mouse row shows. The
-    // pads are the ones setMouseEmulation reaches; the default context stays a gamepad.
+    // pads are the ones setMouseEmulation turns off, the default context included.
     val isMouseEmulationOnAnyPad: Boolean
         get() {
             inputDeviceContexts.forEachValue {
@@ -1603,7 +1607,7 @@ class ControllerHandler(
                     return true
                 }
             }
-            return false
+            return defaultContext.mouseEmulationActive
         }
 
     // Returns whether the next change should still show the notice

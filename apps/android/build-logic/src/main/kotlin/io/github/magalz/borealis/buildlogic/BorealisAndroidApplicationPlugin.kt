@@ -24,6 +24,7 @@ class BorealisAndroidApplicationPlugin : Plugin<Project> {
             configureFixtures()
             configureTestTempDir()
             configureUnitTestHeap()
+            configureUnitTestTimeout()
 
             val components = extensions.getByType<ApplicationAndroidComponentsExtension>()
             val version = BorealisVersion.fromGitDescribe(gitDescribe())

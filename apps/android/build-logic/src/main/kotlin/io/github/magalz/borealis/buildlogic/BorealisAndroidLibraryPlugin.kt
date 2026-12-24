@@ -17,6 +17,7 @@ class BorealisAndroidLibraryPlugin : Plugin<Project> {
             configureFixtures()
             configureTestTempDir()
             configureUnitTestHeap()
+            configureUnitTestTimeout()
 
             extensions.configure<LibraryExtension> {
                 compileSdk = BorealisBuild.COMPILE_SDK

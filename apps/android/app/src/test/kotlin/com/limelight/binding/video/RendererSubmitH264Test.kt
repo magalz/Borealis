@@ -459,6 +459,41 @@ class RendererSubmitH264Test : RendererTestBase() {
         assertThat(queued().single().hex).isEqualTo(hex(bytes("00000001 419a 0011 22")))
     }
 
+    /** [unit] in an array [extra] bytes longer than the unit, as a reused native buffer comes. */
+    private fun MediaCodecDecoderRenderer.submitPadded(unit: DecodeUnit, extra: Int = 16): Int =
+        submitDecodeUnit(
+            unit.data + ByteArray(extra) { 0xff.toByte() },
+            unit.data.size,
+            unit.type,
+            unit.frameNumber,
+            unit.frameType,
+            0.toChar(),
+            0,
+            0,
+        )
+
+    @Test
+    fun `a PPS in an array longer than the unit is held only up to the length`() {
+        val renderer = h264()
+        renderer.submit(sps(original.nal()))
+
+        renderer.submitPadded(h264Pps())
+        renderer.submit(idrSlice())
+
+        assertThat(queued().first().hex).isEqualTo(hex(patched.nal() + pps))
+    }
+
+    @Test
+    fun `an SPS in an array longer than the unit is rewritten without the extra bytes`() {
+        val renderer = h264()
+
+        renderer.submitPadded(sps(original.nal()))
+        renderer.submit(h264Pps())
+        renderer.submit(idrSlice())
+
+        assertThat(queued().first().hex).isEqualTo(hex(patched.nal() + pps))
+    }
+
     @Test
     fun `nothing is queued after the renderer was told to stop`() {
         val renderer = h264()

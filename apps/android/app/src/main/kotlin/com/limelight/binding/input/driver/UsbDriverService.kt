@@ -240,7 +240,7 @@ class UsbDriverService : Service(), UsbDriverListener {
         }
     }
 
-    // Kept (BORE-181): below Android 13 ContextCompat would add a sender permission to the call.
+    // Kept (BORE-181): on Android 9 to 12 ContextCompat changes who can reach the receiver.
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun start() {
         val manager = usbManager

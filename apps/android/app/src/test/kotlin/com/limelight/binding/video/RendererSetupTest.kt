@@ -431,6 +431,29 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(failedTries()).hasSize(3)
     }
 
+    @Test
+    fun `the last try of a setup that fails is an error, after a debug record for each one before`() {
+        install(avc())
+        val renderer = renderer()
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 3) {
+            IllegalArgumentException("rejected")
+        }
+        ShadowRecordingVideoCodec.failNext(CodecPoint.CONFIGURE, 1) {
+            IllegalStateException("rejected at the end")
+        }
+
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(-5)
+
+        val failed = failedTries()
+        assertThat(failed.map { it.level })
+            .containsExactly(LogLevel.DEBUG, LogLevel.DEBUG, LogLevel.DEBUG, LogLevel.ERROR)
+            .inOrder()
+        assertThat(failed.last().stackTrace)
+            .contains("java.lang.IllegalStateException: rejected at the end")
+        assertThat(videoRecords().filter { it.level == LogLevel.ERROR })
+            .containsExactly(failed.last())
+    }
+
     // The ladder of low latency options
 
     @Test
@@ -515,6 +538,7 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(events<CodecEvent.Created>()).hasSize(4)
         assertThat(events<CodecEvent.Released>()).hasSize(4)
         assertThat(events<CodecEvent.Started>()).isEmpty()
+        assertThat(failedTries().last().level).isEqualTo(LogLevel.ERROR)
     }
 
     @Test
@@ -530,6 +554,7 @@ class RendererSetupTest : RendererTestBase() {
         assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(-5)
 
         assertThat(events<CodecEvent.Created>()).isEmpty()
+        assertThat(failedTries().last().level).isEqualTo(LogLevel.ERROR)
     }
 
     @Test

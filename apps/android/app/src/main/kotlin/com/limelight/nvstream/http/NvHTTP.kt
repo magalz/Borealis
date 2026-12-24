@@ -483,9 +483,9 @@ constructor(
     }
 
     @Throws(XmlPullParserException::class, IOException::class)
-    fun getServerVersion(serverInfo: String): String? {
+    fun getServerVersion(serverInfo: String): String {
         // appversion is present in all supported GFE versions
-        return getXmlString(serverInfo, "appversion", true)
+        return requireXmlString(serverInfo, "appversion")
     }
 
     @Throws(IOException::class, XmlPullParserException::class)
@@ -701,7 +701,6 @@ constructor(
     @Throws(XmlPullParserException::class, IOException::class)
     fun getServerAppVersionQuad(serverInfo: String): IntArray {
         val serverVersion = getServerVersion(serverInfo)
-        requireNotNull(serverVersion) { "Missing server version field" }
         // Java's String.split drops the empty strings at the end; Kotlin's keeps them.
         val serverVersionSplit = serverVersion.split(".").dropLastWhile { it.isEmpty() }
         require(serverVersionSplit.size == SERVER_VERSION_PARTS) {

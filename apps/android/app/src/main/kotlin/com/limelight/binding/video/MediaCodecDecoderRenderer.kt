@@ -161,7 +161,7 @@ class MediaCodecDecoderRenderer(
     // BOREALIS: runs when a request for a recovery finds one pending, before the request looks at
     // which one. The tests stop the renderer here: the two steps are two calls on an AtomicInteger,
     // whose methods are final, so no other seam can come between them (BORE-157)
-    private var afterFailedRecoveryRequest: () -> Unit = {}
+    @Suppress("VarCouldBeVal") private var afterFailedRecoveryRequest: () -> Unit = {}
 
     private var codecRecoveryThreadQuiescedFlags = 0
     private var codecRecoveryAttempts = 0
@@ -1096,11 +1096,13 @@ class MediaCodecDecoderRenderer(
             return
         }
         afterFailedRecoveryRequest()
-        if (
-            codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET &&
-                codecRecoveryType.get() != CR_RECOVERY_TYPE_RESTART
-        ) {
-            error("Unexpected codec recovery type: ${codecRecoveryType.get()}")
+        // One read. NONE means that the pending recovery ended since our request failed: a stop
+        // dropped it, and so is ours; or it was done, and ours is still needed.
+        when (val pending = codecRecoveryType.get()) {
+            CR_RECOVERY_TYPE_RESTART,
+            CR_RECOVERY_TYPE_RESET -> Unit
+            CR_RECOVERY_TYPE_NONE -> if (!stopping) requestRestart(e)
+            else -> error("Unexpected codec recovery type: $pending")
         }
     }
 
@@ -1113,11 +1115,22 @@ class MediaCodecDecoderRenderer(
             return
         }
         afterFailedRecoveryRequest()
-        if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_RESTART, CR_RECOVERY_TYPE_RESET)) {
-            LimeLog.info("Decoder restart promoted to reset for $cause")
-            e.printStackTrace()
-        } else if (codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET) {
-            error("Unexpected codec recovery type: ${codecRecoveryType.get()}")
+        // One read, as in requestRestart. A promotion that fails means that the type changed
+        // again: look at it anew, unless a stop dropped the request.
+        val pending = codecRecoveryType.get()
+        when {
+            pending == CR_RECOVERY_TYPE_RESET -> Unit
+            pending == CR_RECOVERY_TYPE_RESTART &&
+                codecRecoveryType.compareAndSet(
+                    CR_RECOVERY_TYPE_RESTART,
+                    CR_RECOVERY_TYPE_RESET,
+                ) -> {
+                LimeLog.info("Decoder restart promoted to reset for $cause")
+                e.printStackTrace()
+            }
+            pending == CR_RECOVERY_TYPE_RESTART || pending == CR_RECOVERY_TYPE_NONE ->
+                if (!stopping) requestReset(e, cause)
+            else -> error("Unexpected codec recovery type: $pending")
         }
     }
 

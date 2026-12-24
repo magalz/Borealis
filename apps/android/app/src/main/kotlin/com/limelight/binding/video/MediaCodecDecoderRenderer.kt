@@ -1111,8 +1111,6 @@ class MediaCodecDecoderRenderer(
             return
         }
         afterFailedRecoveryRequest()
-        // One read. NONE means that the pending recovery ended since our request failed: a stop
-        // dropped it, and so is ours; or it was done, and ours is still needed.
         when (val pending = codecRecoveryType.get()) {
             CR_RECOVERY_TYPE_RESTART,
             CR_RECOVERY_TYPE_RESET -> Unit
@@ -1131,8 +1129,6 @@ class MediaCodecDecoderRenderer(
             return
         }
         afterFailedRecoveryRequest()
-        // One read, as in requestRestart. A promotion that fails means that the type changed
-        // again: look at it anew, unless a stop dropped the request.
         val pending = codecRecoveryType.get()
         when {
             pending == CR_RECOVERY_TYPE_RESET -> Unit

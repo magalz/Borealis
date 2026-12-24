@@ -51,7 +51,6 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
                 val cf = CertificateFactory.getInstance("X.509")
                 return cf.generateCertificate(ByteArrayInputStream(certBytes)) as X509Certificate?
             } catch (e: CertificateException) {
-                e.printStackTrace()
                 throw RuntimeException(e)
             }
         } else {
@@ -382,7 +381,6 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
                 sig.update(data)
                 return sig.verify(signature)
             } catch (e: GeneralSecurityException) {
-                e.printStackTrace()
                 throw RuntimeException(e)
             }
         }
@@ -394,7 +392,6 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
                 sig.update(data)
                 return sig.sign()
             } catch (e: GeneralSecurityException) {
-                e.printStackTrace()
                 throw RuntimeException(e)
             }
         }

@@ -142,12 +142,13 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
     @Test
     fun `a certificate path that cannot be read gives a key in memory and saves nothing`() {
         certFile.mkdirs()
+        val before = context.filesDir.list()?.toSet()
         val provider = AndroidCryptoProvider(context)
 
         val key = provider.clientPrivateKey
 
         assertThat(key).isNotNull()
-        assertThat(keyFile.exists()).isFalse()
+        assertThat(context.filesDir.list()?.toSet()).isEqualTo(before)
         val pem = provider.pemEncodedClientCertificate
         assertThat(pem).isNotNull()
         assertThat(parseCertificate(checkNotNull(pem)).encoded)

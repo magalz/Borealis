@@ -19,6 +19,8 @@ import io.github.magalz.borealis.discovery.withRetryStall
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.testing.ANDROID_13
 import io.github.magalz.borealis.testing.LimeLogCapture
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -124,6 +126,30 @@ class ManagerHostsCharacterizationTest {
             assertThat(details.state).isEqualTo(ComputerDetails.State.UNKNOWN)
         }
         assertThat(rig.savedRows()).isEmpty()
+    }
+
+    @Test
+    fun `a host without a unique id is not added, the poll ends with the missing field`() {
+        val host = rig.host()
+        host.serves(hostInfo(UUID_1).replace("<uniqueid>$UUID_1</uniqueid>", ""))
+        rig.start()
+        val details = ComputerDetails().also { it.manualAddress = host.address }
+        val printed = ByteArrayOutputStream()
+        val standardError = System.err
+        System.setErr(PrintStream(printed, true))
+
+        val added =
+            try {
+                rig.binder.addComputerBlocking(details)
+            } finally {
+                System.setErr(standardError)
+            }
+
+        assertThat(added).isFalse()
+        assertThat(host.serverInfoRequests()).isEqualTo(1)
+        assertThat(log.messages).doesNotContain("Polling returned no UUID!")
+        assertThat(printed.toString())
+            .contains("XmlPullParserException: Missing mandatory field in host response: uniqueid")
     }
 
     @Test

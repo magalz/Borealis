@@ -722,10 +722,6 @@ class ComputerManagerService : Service() {
 
             // Check if this is the PC we expected
             when {
-                newDetails.uuid == null -> {
-                    LimeLog.severe("Polling returned no UUID!")
-                    null
-                }
                 details.uuid != null && details.uuid != newDetails.uuid -> {
                     // details.uuid can be null on initial PC add
                     // We got the wrong PC!
@@ -1043,18 +1039,13 @@ class ComputerManagerService : Service() {
                 // response a few times in a row, we'll go ahead and believe it.
                 emptyResponses++
             }
-            if (
-                appList.isNotEmpty() &&
-                    (list.isNotEmpty() || emptyResponses >= EMPTY_LIST_THRESHOLD)
-            ) {
+            if (list.isNotEmpty() || emptyResponses >= EMPTY_LIST_THRESHOLD) {
                 // Reset empty count if it wasn't empty this time
                 if (list.isNotEmpty()) {
                     emptyResponses = 0
                 }
 
                 keepAppList(appList)
-            } else if (appList.isEmpty()) {
-                LimeLog.warning("Null app list received from ${computer.uuid}")
             }
 
             return emptyResponses

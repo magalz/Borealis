@@ -39,7 +39,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
         ALREADY_IN_PROGRESS,
     }
 
-    // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+    // Kept (BORE-178): the wrapped failure of a bad answer stays until BORE-185 handles it.
     @Suppress("TooGenericExceptionThrown")
     private fun extractPlainCert(text: String): X509Certificate? {
         // Plaincert may be null if another client is already trying to pair
@@ -360,7 +360,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
 
         // The three exceptions that the Java caught together are all GeneralSecurityExceptions.
-        // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+        // Kept (BORE-178): the wrapped failure of a bad answer stays until BORE-185 handles it.
         @Suppress("TooGenericExceptionThrown")
         private fun verifySignature(
             data: ByteArray,
@@ -377,7 +377,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
         }
 
-        // Kept (BORE-178): the RuntimeException keeps the type that a caller of pair() may expect.
+        // Kept (BORE-178): the wrapped failure of the client key stays, as a caller may expect it.
         @Suppress("TooGenericExceptionThrown")
         private fun signData(data: ByteArray, key: PrivateKey): ByteArray {
             try {

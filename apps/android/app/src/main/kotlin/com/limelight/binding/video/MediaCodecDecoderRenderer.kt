@@ -158,6 +158,11 @@ class MediaCodecDecoderRenderer(
     private val codecRecoveryType = AtomicInteger(CR_RECOVERY_TYPE_NONE)
     private val codecRecoveryMonitor = Any()
 
+    // BOREALIS: runs when a request for a recovery finds one pending, before the request looks at
+    // which one. The tests stop the renderer here: the two steps are two calls on an AtomicInteger,
+    // whose methods are final, so no other seam can come between them (BORE-157)
+    private var afterFailedRecoveryRequest: () -> Unit = {}
+
     private var codecRecoveryThreadQuiescedFlags = 0
     private var codecRecoveryAttempts = 0
 
@@ -1088,7 +1093,10 @@ class MediaCodecDecoderRenderer(
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)) {
             LimeLog.info("Decoder requires restart for recoverable CodecException")
             e.printStackTrace()
-        } else if (
+            return
+        }
+        afterFailedRecoveryRequest()
+        if (
             codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET &&
                 codecRecoveryType.get() != CR_RECOVERY_TYPE_RESTART
         ) {
@@ -1102,9 +1110,10 @@ class MediaCodecDecoderRenderer(
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESET)) {
             LimeLog.info("Decoder requires reset for $cause")
             e.printStackTrace()
-        } else if (
-            codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_RESTART, CR_RECOVERY_TYPE_RESET)
-        ) {
+            return
+        }
+        afterFailedRecoveryRequest()
+        if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_RESTART, CR_RECOVERY_TYPE_RESET)) {
             LimeLog.info("Decoder restart promoted to reset for $cause")
             e.printStackTrace()
         } else if (codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET) {

@@ -14,6 +14,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.media.tv.TvContract
 import android.net.Uri
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.createBitmap
 import com.limelight.LimeLog
 import com.limelight.PosterContentProvider
@@ -144,9 +145,9 @@ class TvChannelHelper(private val context: Context) {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun updateChannelIcon(channelId: Long) {
-        val logo = drawableToBitmap(context.resources.getDrawable(R.drawable.ic_channel))
+        val icon = ResourcesCompat.getDrawable(context.resources, R.drawable.ic_channel, null)
+        val logo = drawableToBitmap(checkNotNull(icon))
         try {
             val localUri = TvContract.buildChannelLogoUri(channelId)
             try {

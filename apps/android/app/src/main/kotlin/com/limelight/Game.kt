@@ -485,16 +485,17 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; a server certificate that cannot be read is printed
-    // to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun readServerCertificate(): X509Certificate? {
         val derCertData = intent.getByteArrayExtra(EXTRA_SERVER_CERT) ?: return null
         return try {
             CertificateFactory.getInstance("X.509")
                 .generateCertificate(ByteArrayInputStream(derCertData)) as X509Certificate
         } catch (e: CertificateException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.APP,
+                "Cannot read the server certificate of the stream.",
+                "error" to e.javaClass.simpleName,
+            )
             null
         }
     }

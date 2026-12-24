@@ -3,8 +3,16 @@ package com.limelight.binding.video
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.nvstream.jni.MoonBridge
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogSink
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
+import kotlin.concurrent.thread
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.robolectric.util.ReflectionHelpers
@@ -178,7 +186,138 @@ class RendererRecoveryStopRaceTest : RendererTestBase() {
         }
     }
 
+    // A stop that lands between the check of `stopping` and the first request. The renderer logs
+    // between the two (the codec error as SEVERE, the HDR restart), and the tests stop it there.
+
+    /**
+     * Runs [action] once, on the thread that logs the first record of [level] that [startsWith].
+     */
+    private class LogTrigger(
+        private val level: Level,
+        private val startsWith: String,
+        private val action: () -> Unit,
+    ) : Handler() {
+        private val armed = AtomicBoolean(true)
+
+        override fun publish(record: LogRecord) {
+            if (
+                record.level == level &&
+                    record.message.startsWith(startsWith) &&
+                    armed.getAndSet(false)
+            ) {
+                action()
+            }
+        }
+
+        override fun flush() = Unit
+
+        override fun close() = Unit
+    }
+
+    private fun <T> withTriggers(vararg triggers: LogTrigger, block: () -> T): T {
+        val limeLog = Logger.getLogger("com.limelight.LimeLog")
+        triggers.forEach { limeLog.addHandler(it) }
+        try {
+            return block()
+        } finally {
+            triggers.forEach { limeLog.removeHandler(it) }
+        }
+    }
+
+    /**
+     * The input thread meets [failure] with no recovery pending, and the renderer is stopped after
+     * the check of `stopping` and before the first request, which then wins. The request is made
+     * after the stop: the type must be NONE when it is logged, and nobody may wait for it.
+     */
+    private fun stopBeforeFirstRequest(failure: () -> Throwable, requested: String) {
+        val renderer = stepped()
+        val atRequest = AtomicInteger(UNSEEN)
+        withTriggers(
+            LogTrigger(Level.SEVERE, "") { renderer.prepareForStop() },
+            LogTrigger(Level.INFO, requested) { atRequest.set(renderer.recoveryType().get()) },
+        ) {
+            ShadowRecordingVideoCodec.failNext(CodecPoint.DEQUEUE_INPUT, 1, failure)
+            val input = InputCall { renderer.submit(pFrame(1)) }
+            await("the request that follows the stop") { atRequest.get() != UNSEEN }
+            assertWithMessage("the recovery type when the request after the stop was made")
+                .that(atRequest.get())
+                .isEqualTo(NONE)
+
+            val outcome = input.outcome()
+            assertWithMessage("what the input thread met")
+                .that(outcome.result.exceptionOrNull())
+                .isNull()
+            val stopper = thread(name = "stopper") { renderer.stop() }
+            stopper.join(STOP_BOUND_MS)
+            assertWithMessage("stop() still waits").that(stopper.isAlive).isFalse()
+            assertThat(renderer.recoveryType().get()).isEqualTo(NONE)
+            assertThat(threadNamed(RENDERER_THREAD_NAME)).isNull()
+            assertThat(log.lines().filter { it.startsWith("INFO: Codec recovery attempt") })
+                .isEmpty()
+            assertThat(crashes).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a stop between the stopping check and the first restart request ends the stream`() {
+        stopBeforeFirstRequest(recoverable, "Decoder requires restart")
+    }
+
+    @Test
+    fun `a stop between the stopping check and the first reset request ends the stream`() {
+        stopBeforeFirstRequest(unrecoverable, "Decoder requires reset")
+    }
+
+    @Test
+    fun `a stop between the stopping check and the first request leaves no recovery type behind`() {
+        val renderer = prepared()
+        withTriggers(LogTrigger(Level.SEVERE, "") { renderer.prepareForStop() }) {
+            assertThat(renderer.decide(unrecoverable())).isFalse()
+        }
+
+        assertThat(renderer.recoveryType().get()).isEqualTo(NONE)
+    }
+
+    @Test
+    fun `a pending restart promoted after a stop leaves no recovery type behind`() {
+        val renderer = prepared()
+        renderer.recoveryType().set(RESTART)
+        // Another thread's request, which wins after the stop: it is what the promotion finds.
+        renderer.onceAfterFailedRequest {
+            renderer.prepareForStop()
+            renderer.recoveryType().set(RESTART)
+        }
+
+        assertThat(renderer.decide(unrecoverable())).isFalse()
+
+        assertThat(renderer.recoveryType().get()).isEqualTo(NONE)
+    }
+
+    @Test
+    fun `new HDR metadata that arrives while the stream is stopped leaves no restart behind`() {
+        val renderer = prepared()
+        val sink =
+            object : LogSink {
+                override fun write(record: io.github.magalz.borealis.logging.LogRecord) {
+                    if (record.message.startsWith("Restarting the decoder")) {
+                        renderer.prepareForStop()
+                    }
+                }
+            }
+        BorealisLog.initialize(listOf(sink), LogLevel.DEBUG)
+        try {
+            renderer.setHdrMode(true, ByteArray(HDR_METADATA_BYTES) { it.toByte() })
+        } finally {
+            BorealisLog.shutdown()
+        }
+
+        assertThat(renderer.recoveryType().get()).isEqualTo(NONE)
+    }
+
     private companion object {
+        const val UNSEEN = -1
+        const val STOP_BOUND_MS = 30_000L
+        const val HDR_METADATA_BYTES = 24
         const val NONE = 0
         const val RESTART = 2
         const val RESET = 3

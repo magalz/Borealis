@@ -2410,11 +2410,8 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
     done when the check after it fails at the network level.
   - All 66 `printStackTrace` calls are gone, each replaced by a `BorealisLog` record or removed (ADR
     0062, decision 1).
-  - - 81 `(Sprint 18c backlog)` labels were in the code at `8a937035d`, and 80 of them are gone.
-    Each place is changed, or kept with a `// Kept (BORE-N): <reason>` line (ADR 0062, decision 7).
-    At `c847f9394`, 65 `Kept` lines in 30 files carry the cards BORE-92, BORE-100, BORE-177,
-    BORE-178, BORE-180, BORE-181 and BORE-182. One label is left, in the class comment of `Game`
-    (`Game.kt`), in code that BORE-183 changes (TODO(verify)).
+  - The 81 `(Sprint 18c backlog)` labels are gone. Each place is changed, or kept with a
+    `// Kept (BORE-N): <reason>` line (ADR 0062, decision 7).
   - Open from the lane reviews: the `VIRTUAL_KEYS` table of `KeyboardTranslator` is sized to F24 and
     filled by index, so an entry for a key code above F24 would throw when the class initializes. The
     lookup at translate already uses `getOrElse`.
@@ -2424,8 +2421,8 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
     and BORE-176 (a test that fails and tests that are slow on one machine), BORE-185 (pairing with
     an unreadable certificate closes the app), BORE-186 (the unused client id), and BORE-187 (a poll
     answer with a number that cannot be read closes the app).
-  - Open without a card (TODO(verify)): a USB pad whose start fails still takes a controller id. The
-    test `a pad that cannot start still takes its controller id` pins it.
+  - No change: a USB pad whose start fails uses up an internal id of `UsbDriverService`. It is not
+    the player number, so nothing depends on it being gapless.
 - **The round:**
   [section 3.34 of the device validation](development/device-validation.md#334-sprint-18c-checks),
   on the Samsung Galaxy S22 and the Google TV Streamer, at the end of 18c-2. It has not run.
@@ -2566,13 +2563,10 @@ release. Sprint 19 is hardening and security testing.
     and its stack trace. The message can hold the address of the PC, and the log masks it only when
     "Mask addresses" is on. ADR 0062, decision 4, asks for the class only in LAUNCH records, so this
     does not follow the rule yet.
-  - - The debug-only URL log of `NvHTTP` (`verbose`, which is `BuildConfig.DEBUG`) goes through
-    `BorealisLog`, and the `Redactor` redacts before any sink. It replaces the query values of every
-    key that is not on its allow list, among them `rikey`, `salt`, `clientcert`, `uniqueid` and the
-    other pairing parameters, so the stream key and the pairing secrets are not written. The host of
-    the URL stays unless "Mask addresses" is on. The PR 152 notes say that the client id can still
-    show in the URL log of debug builds; the allow list redacts `uniqueid`, so this is to be checked
-    (TODO(verify)).
+  - The debug-only URL log of `NvHTTP` (`verbose`, which is `BuildConfig.DEBUG`) goes through
+    `BorealisLog`, and the `Redactor` replaces the query values of every key that is not on its allow
+    list, among them `rikey`, `salt`, `clientcert` and `uniqueid`. The host of the URL stays unless
+    "Mask addresses" is on.
   - ADR 0062, decision 4, keeps the HOST, PAIR and LAUNCH records to the class of the exception,
     because the message of a network exception can hold an address. When the `Redactor` masks public
     and Tailscale addresses (see "Addresses in the logs" below), decision 4 can be lifted.

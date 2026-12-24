@@ -1,6 +1,6 @@
 # Device validation runbook
 
-This runbook checks Borealis Phase 1 and Sprints 2 to 18b on two devices against
+This runbook checks Borealis Phase 1 and Sprints 2 to 18c on two devices against
 LuminalShine 26.09.1, 26.10.0-beta.1 and 26.10.1 running on the owner's Windows PC. It is
 for the owner and for the orchestrator who runs the checks. Run the steps in
 order and record the results as a new section with a table, like sections 7 to
@@ -2881,8 +2881,8 @@ Builds, and set-up:
   Android refuses an update that is signed with another key. An unsigned build cannot be installed,
   and a dry-run APK is signed with a discarded key, so neither is used.
 - A release build needs an `android-vMAJOR.MINOR.PATCH` git tag in its history, or it stops. Tag
-  `0b9b96e54` locally, once, for both builds, as `building.md` describes (`git tag android-v0.0.1`,
-  deleted after the round). The builds then share the version code, and Android refuses only an
+  `0b9b96e54` locally, once, for both builds, as [building.md](building.md) describes
+  (`git tag android-v0.0.1 0b9b96e54`, never pushed, deleted after the round). The builds then share the version code, and Android refuses only an
   install with a lower one.
 - The old build is `0b9b96e54` (main before 18c-1). Build it in its own checkout, not in the phase
   worktree.
@@ -2945,14 +2945,12 @@ Block D, pads and motion (S22):
    go.
 18. S22, open the in-game menu and check the Gamepad mouse row. Expected: the row reads and ends the
    mouse of the device-0 pad.
-   Known: BORE-99, fixed in 18c-1 (`b91366cd4`). The PR 152 notes say that with a device-0 pad in
-   mouse mode, opening the stream menu turns the mouse on for the other pads too, as already happens
-   with the other kinds of pad. Record that; it is not a `fail`.
-19. S22, Settings, Gamepad, Motion sensors on (the default, Android 12 and later). Stream, open a
-   host test that shows the gyro (for example Steam's controller test), and rotate the phone.
-   Expected: the gyro follows the rotation. With Motion sensors off, record whether it follows.
-   TODO(verify): which controller carries the phone's motion (the sensor is read in
-   `ControllerHandler`).
+   Known: with a device-0 pad in mouse mode, opening the stream menu turns the mouse on for the
+   other pads too, as already happens with the other kinds of pad. Record that; it is not a `fail`.
+19. S22, Settings, Gamepad, turn on Motion sensors and Motion fallback, and use a pad without motion
+   sensors as the first gamepad: the phone's own sensors then stand in for it. Stream, open a host
+   test that shows the gyro (for example Steam's controller test), and turn the phone in landscape
+   and in reverse landscape. Expected: the gyro follows the phone, in the same direction in both.
 20. S22, plug in a USB pad. Expected: the permission prompt appears, and the pad rumbles. Then
    unplug the pad while it rumbles. Expected: the rumble stops, and the stream goes on.
 21. S22, after the mouse was used, close the in-game menu and move the mouse. Expected: the mouse

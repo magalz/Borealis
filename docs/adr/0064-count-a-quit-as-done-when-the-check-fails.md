@@ -30,7 +30,7 @@ Chosen option: "Count the quit as done when the check fails at the network level
 1. **A refused or failing cancel is a failure, as before.** A cancel that the PC refuses makes `quitApp` return false. A cancel request that fails with an `IOException` reaches the caller. In both cases no check follows.
 2. **Another client's game is the error 599.** When the check finds a game running after the cancel, `quitApp` throws `HostHttpResponseException` with the code 599, as before.
 3. **An answer of the PC reaches the caller as before.** An HTTP error status, a 404 (`FileNotFoundException`), an answer that cannot be read (`XmlPullParserException`) and a certificate mismatch (`CertificateMismatchException`) are thrown as before. A mismatch of the HTTPS check, and an HTTPS status 401, send the check to HTTP, and the HTTP answer decides. The mismatch reaches the caller only when that HTTP answer redirects to HTTPS.
-4. **A network failure of the check counts as done.** Any other `IOException` of the check is a network failure: a timeout, a connection that fails, a connection that closes without an answer, or a TLS failure that is not a mismatch. The quit is done. The code logs one WARN, `quit check failed` with tag HOST, which has the class of the error in the field `kind`. The record holds no address and no stack trace.
+4. **A network failure of the check counts as done.** Any other `IOException` of the check is a network failure: a timeout, a connection that fails, a connection that closes without an answer, or a TLS failure that is not a mismatch. The quit is done. The code logs one WARN, `quit check failed` with tag HOST, which has only the class of the error ([ADR 0062](0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md), decision 4). The record holds no address and no stack trace.
 5. **The rule holds for every caller.** It is in `NvHTTP.quitApp`, so it applies to `NvConnection.quitAndLaunch`, where a quit that counts as done goes on to the launch of another game. It also applies to `ComputerAppRepository.quit`, which the Library's quit uses and which the in-game Quit reaches through `GameStreamActions`.
 
 ### Consequences
@@ -38,7 +38,6 @@ Chosen option: "Count the quit as done when the check fails at the network level
 * Good, because a quit that the PC accepted no longer shows as failed when its check times out.
 * Good, because the answers of the PC and the error 599 still reach the caller as before.
 * Bad, because when the game belongs to another client and the check fails at the network level, the app shows the game as ended while it still runs. The WARN in the log is the only sign.
-* Neutral: the WARN names its field `kind`, where [ADR 0062](0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md) (decision 4) shows `error`. This difference is open.
 
 ## Pros and Cons of the Options
 

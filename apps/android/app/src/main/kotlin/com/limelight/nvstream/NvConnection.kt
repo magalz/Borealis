@@ -540,10 +540,6 @@ open class NvConnection(
     @Throws(XmlPullParserException::class, IOException::class)
     private fun acceptServer(h: NvHTTP, serverInfo: String): Boolean {
         context.serverAppVersion = h.getServerVersion(serverInfo)
-        if (context.serverAppVersion == null) {
-            context.listener.displayMessage("Server version malformed")
-            return false
-        }
 
         val details = h.getComputerDetails(serverInfo)
         context.isNvidiaServerSoftware = details.nvidiaServer

@@ -65,7 +65,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true' || github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Longer than the 40 minutes of a unit-test task (BorealisUnitTestTimeout.kt), which starts up to
+    # 27 minutes into the job, so the task's bound fires first and names the test.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/android
@@ -80,6 +82,27 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Read the Robolectric version
+        id: robolectric
+        shell: bash
+        # Robolectric downloads its android-all jars into ~/.m2 itself, so setup-gradle does not
+        # cache them. The cache key is the version and the set of jars downloaded: see
+        # docs/development/building.md.
+        run: |
+          version=$(sed -nE '/^robolectric = "/{s/^robolectric = "([^"]+)".*/\1/p;q}' gradle/libs.versions.toml)
+          if [ -z "$version" ]; then
+            echo "::error file=apps/android/gradle/libs.versions.toml::The robolectric version line is missing, so the key of the Robolectric jar cache cannot be built."
+            exit 1
+          fi
+          echo "prefix=robolectric-${RUNNER_OS}-android-${version}-" >> "$GITHUB_OUTPUT"
+      - name: Restore the Robolectric jars
+        id: robolectric-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          # Never saved under this key, so the newest entry of the prefix is restored.
+          key: ${{ steps.robolectric.outputs.prefix }}newest
+          restore-keys: ${{ steps.robolectric.outputs.prefix }}
       - name: Install pinned clang-format (Spotless formats Borealis C/C++ sources)
         run: pipx install "clang-format==${CLANG_FORMAT_VERSION}"
       - name: Install Android SDK packages (same versions as local builds)
@@ -96,6 +119,38 @@ jobs:
           fi
       - name: Format, static analysis, licences, unit tests, coverage and build
         run: ./gradlew --stacktrace spotlessCheck detekt lint testDebugUnitTest :build-logic:test assembleDebug licensee koverXmlReportBorealis
+      - name: Name the Robolectric jars to save
+        id: robolectric-key
+        if: ${{ !cancelled() && steps.robolectric.outputs.prefix != '' }}
+        shell: bash
+        env:
+          PREFIX: ${{ steps.robolectric.outputs.prefix }}
+        run: |
+          dir="$HOME/.m2/repository/org/robolectric"
+          if [ ! -d "$dir" ]; then
+            echo "No $dir: nothing to save."
+            exit 0
+          fi
+          cd "$dir"
+          find . -type f -name '*.jar' | while read -r jar; do
+            if [ ! -f "$jar.sha512" ] || [ "$(sha512sum "$jar" | cut -d' ' -f1)" != "$(tr -d '[:space:]' < "$jar.sha512")" ]; then
+              echo "::warning::Deleting $jar: its checksum file is missing or does not match."
+              rm -f "${jar%.jar}".*
+            fi
+          done
+          jars=$(find . -type f -name '*.jar' | LC_ALL=C sort)
+          if [ -z "$jars" ]; then
+            echo "No Robolectric jars in $dir: nothing to save."
+            exit 0
+          fi
+          echo "$jars"
+          echo "key=${PREFIX}$(printf '%s\n' "$jars" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Save the Robolectric jars
+        if: ${{ !cancelled() && steps.robolectric-key.outputs.key != '' && steps.robolectric-restore.outputs.cache-matched-key != steps.robolectric-key.outputs.key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-key.outputs.key }}
       - name: Upload Android coverage to Codecov
         if: env.HAS_CODECOV_TOKEN == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -146,6 +201,27 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Read the Robolectric version
+        id: robolectric
+        shell: bash
+        # Robolectric downloads its android-all jars into ~/.m2 itself, so setup-gradle does not
+        # cache them. The cache key is the version and the set of jars downloaded: see
+        # docs/development/building.md.
+        run: |
+          version=$(sed -nE '/^robolectric = "/{s/^robolectric = "([^"]+)".*/\1/p;q}' gradle/libs.versions.toml)
+          if [ -z "$version" ]; then
+            echo "::error file=apps/android/gradle/libs.versions.toml::The robolectric version line is missing, so the key of the Robolectric jar cache cannot be built."
+            exit 1
+          fi
+          echo "prefix=robolectric-${RUNNER_OS}-screenshots-${version}-" >> "$GITHUB_OUTPUT"
+      - name: Restore the Robolectric jars
+        id: robolectric-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          # Never saved under this key, so the newest entry of the prefix is restored.
+          key: ${{ steps.robolectric.outputs.prefix }}newest
+          restore-keys: ${{ steps.robolectric.outputs.prefix }}
       - name: Install Android SDK packages (same versions as local builds)
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat"
@@ -155,6 +231,38 @@ jobs:
           fi
       - name: Verify the screenshot tests against the committed references
         run: ./gradlew --stacktrace :borealis:designsystem:testDebugUnitTest :borealis:library:testDebugUnitTest :borealis:stream:testDebugUnitTest :borealis:settings:testDebugUnitTest -Proborazzi.test.verify=true
+      - name: Name the Robolectric jars to save
+        id: robolectric-key
+        if: ${{ !cancelled() && steps.robolectric.outputs.prefix != '' }}
+        shell: bash
+        env:
+          PREFIX: ${{ steps.robolectric.outputs.prefix }}
+        run: |
+          dir="$HOME/.m2/repository/org/robolectric"
+          if [ ! -d "$dir" ]; then
+            echo "No $dir: nothing to save."
+            exit 0
+          fi
+          cd "$dir"
+          find . -type f -name '*.jar' | while read -r jar; do
+            if [ ! -f "$jar.sha512" ] || [ "$(sha512sum "$jar" | cut -d' ' -f1)" != "$(tr -d '[:space:]' < "$jar.sha512")" ]; then
+              echo "::warning::Deleting $jar: its checksum file is missing or does not match."
+              rm -f "${jar%.jar}".*
+            fi
+          done
+          jars=$(find . -type f -name '*.jar' | LC_ALL=C sort)
+          if [ -z "$jars" ]; then
+            echo "No Robolectric jars in $dir: nothing to save."
+            exit 0
+          fi
+          echo "$jars"
+          echo "key=${PREFIX}$(printf '%s\n' "$jars" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Save the Robolectric jars
+        if: ${{ !cancelled() && steps.robolectric-key.outputs.key != '' && steps.robolectric-restore.outputs.cache-matched-key != steps.robolectric-key.outputs.key }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-key.outputs.key }}
       - name: Upload screenshot differences and test reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

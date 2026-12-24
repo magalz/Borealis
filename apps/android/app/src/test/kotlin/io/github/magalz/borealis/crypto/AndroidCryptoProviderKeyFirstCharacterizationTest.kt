@@ -148,12 +148,15 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
 
         assertThat(key).isNotNull()
         assertThat(keyFile.exists()).isFalse()
-        assertThat(provider.pemEncodedClientCertificate).isNull()
+        val pem = provider.pemEncodedClientCertificate
+        assertThat(pem).isNotNull()
+        assertThat(parseCertificate(checkNotNull(pem)).encoded)
+            .isEqualTo(provider.clientCertificate?.encoded)
         assertThat(provider.clientPrivateKey).isSameInstanceAs(key)
     }
 
     @Test
-    fun `a key path that cannot be written leaves an empty certificate file, it is opened first`() {
+    fun `a key path that cannot be written keeps the new certificate and the new key in a temporary file`() {
         keyFile.mkdirs()
         val log = LimeLogCapture().start()
         val provider = AndroidCryptoProvider(context)
@@ -162,24 +165,21 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
         val certificate = provider.clientCertificate
         log.close()
 
-        // Weakness kept as it is: the certificate file is opened, and so emptied, before the key
-        // file fails to open, and the pair is not saved, so the next start makes another identity.
+        // The certificate file is not emptied: it holds the new certificate, and the new key waits
+        // in its temporary file, which the next load takes as the key.
         assertThat(key).isNotNull()
         assertThat(certificate).isNotNull()
-        assertThat(certFile.isFile).isTrue()
-        assertThat(certFile.length()).isEqualTo(0L)
+        assertThat(certFile.length()).isGreaterThan(0L)
+        assertThat(parseCertificate(certFile.readBytes()).encoded).isEqualTo(certificate?.encoded)
         assertThat(keyFile.isDirectory).isTrue()
-        assertThat(provider.pemEncodedClientCertificate).isNull()
+        val keyTmp = File(context.filesDir, "client.key.tmp")
+        assertThat(keyTmp.exists()).isTrue()
+        assertThat(keyTmp.readBytes()).isEqualTo(key?.encoded)
+        assertThat(provider.pemEncodedClientCertificate).isEqualTo(certFile.readBytes())
         assertThat(log.messages).doesNotContain("Saved generated key pair to disk")
-        assertThat(log.entries)
-            .containsExactly(
-                Level.INFO to "Missing cert or key; need to generate a new one",
-                Level.INFO to "Generated a new key pair",
-                Level.INFO to "Missing cert or key; need to generate a new one",
-            )
-            .inOrder()
         assertThat(provider.clientPrivateKey).isSameInstanceAs(key)
         assertThat(provider.clientCertificate).isSameInstanceAs(certificate)
+        assertSamePair(checkNotNull(certificate), checkNotNull(key))
     }
 
     @Test

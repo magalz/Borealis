@@ -485,10 +485,8 @@ class RendererCrashTest : RendererTestBase() {
         assertThat(lines.filter { it.startsWith("HEVC capabilities") }).isEmpty()
     }
 
-    // The read of the AVC capabilities is not guarded, unlike the HEVC and AV1 ones: this records
-    // what happens today, and is not a design.
     @Test
-    fun `an AVC decoder that throws for its capabilities keeps the text from being built`() {
+    fun `an AVC decoder that throws for its capabilities keeps its crash text`() {
         install(
             codec("vendor.test.avc.decoder") {
                 mime = "video/avc"
@@ -501,10 +499,21 @@ class RendererCrashTest : RendererTestBase() {
 
         val thrown = crash(renderer)
 
-        // The error of the decoder is thrown in place of the crash, after the listener was told of
-        // the decode unit that did not fit.
-        assertThat(thrown).isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(thrown).hasMessageThat().isEqualTo("buggy decoder")
+        assertThat(thrown.javaClass.simpleName).isEqualTo("RendererException")
+        val lines = thrown.lines()
+        assertThat(lines)
+            .containsAtLeast(
+                "AVC Decoder: vendor.test.avc.decoder",
+                "AV1 Decoder: (none)",
+                "AVC capabilities: UNREADABLE!",
+                "Output format: null",
+            )
+            .inOrder()
+        assertThat(lines.filter { it.startsWith("AVC supported") }).isEmpty()
+        assertThat(lines.last())
+            .isEqualTo(
+                "java.lang.IllegalArgumentException: Decode unit length 100 too large for input buffer 64"
+            )
         assertThat(crashes.single())
             .hasMessageThat()
             .isEqualTo("Decode unit length 100 too large for input buffer 64")

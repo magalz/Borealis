@@ -362,6 +362,35 @@ Elsewhere it is `build/tmp/<task>/jvm-tmp`. The task empties the folder before a
 run and deletes it after the run. A failed or killed run leaves the folder until
 the next run of that task.
 
+Robolectric downloads the `android-all` jar of each SDK level its tests ask for
+into `~/.m2/repository/org/robolectric`, outside Gradle, so `setup-gradle` does not
+cache it. The CI jobs Android and Android screenshots cache that folder under the
+key `robolectric-<OS>-<job>-<Robolectric version>-<hash of the jar list>`, so a
+version bump starts clean. The newest entry with the prefix is restored, and a new
+one is saved only when the set of jars changed, after a failed run too but not after
+a cancelled one. Each jar is checked against its checksum before the save, and one
+that fails is deleted. A pull request reads the entries of `main` and saves only for
+itself. The release workflow uses no cache.
+
+### Test timeout
+
+Every unit-test task of a Borealis module stops and fails after 40 minutes
+(`BorealisUnitTestTimeout.kt`), so a test that hangs, such as one that waits for an
+animation that never ends, does not hold a build slot until someone stops it. The
+full `:app` suite takes 10 to 15 minutes with three builds on one machine and up to
+25 on CI, so 40 leaves 15 minutes of room. The Android job allows 90 minutes, so the
+bound fires before the job ends; the screenshots job keeps 60.
+
+Gradle's own message names the task only, so a test that Gradle cut off at the bound
+is named in the log before it: `<class>.<test> was still running when the task
+reached its time limit of 40 minutes.` A normal run prints nothing. The limits:
+
+- A hang outside a test method (`@BeforeClass`, a static initializer, a JVM that does
+  not exit) is not named.
+- A test that ends skipped in the last 30 seconds of a run that long is named
+  although it did not hang.
+- `:build-logic:test`, of the included build, is not covered.
+
 ### Test heap and Robolectric sandboxes
 
 Gradle gives a unit-test JVM 512 MB. `BorealisUnitTestHeap.kt` lists the modules

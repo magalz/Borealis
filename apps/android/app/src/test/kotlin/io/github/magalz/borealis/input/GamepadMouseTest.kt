@@ -1,8 +1,11 @@
 package io.github.magalz.borealis.input
 
 import android.view.KeyEvent.KEYCODE_BUTTON_A
+import android.view.KeyEvent.KEYCODE_BUTTON_B
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.input.ControllerPacket
+import io.github.magalz.borealis.input.mouserelease.buttonEvents
+import io.github.magalz.borealis.input.mouserelease.holdStartOnSystemPadAndLetGo
 import io.github.magalz.borealis.testing.OwnedResources
 import org.junit.Rule
 import org.junit.Test
@@ -130,5 +133,52 @@ class GamepadMouseTest {
         bare.handler.deviceAdded(FakeUsbController(5, bare.handler))
 
         assertThat(ShadowToast.shownToastCount()).isEqualTo(notices)
+    }
+
+    // With no system pad connected, the rig's events carry device id 0: such a pad has no context
+    // of its own, only the default one
+    @Test
+    fun `it reads as on after a Start hold turned the mouse on for the pad of device 0`() {
+        rig.holdStartOnSystemPadAndLetGo()
+        rig.press(KEYCODE_BUTTON_A)
+        assertThat(rig.connection.buttonEvents()).containsExactly("down 1")
+
+        assertThat(rig.handler.isMouseEmulationOnAnyPad).isTrue()
+    }
+
+    @Test
+    fun `turning it off ends the mouse of the pad of device 0 and lets its buttons go`() {
+        rig.holdStartOnSystemPadAndLetGo()
+        rig.press(KEYCODE_BUTTON_A)
+        rig.press(KEYCODE_BUTTON_B)
+
+        rig.handler.setMouseEmulation(false)
+
+        assertThat(rig.connection.buttonEvents())
+            .containsExactly("down 1", "down 3", "up 1", "up 3")
+            .inOrder()
+        assertThat(rig.handler.isMouseEmulationOnAnyPad).isFalse()
+
+        rig.release(KEYCODE_BUTTON_A)
+        rig.release(KEYCODE_BUTTON_B)
+        rig.press(KEYCODE_BUTTON_A)
+
+        assertThat(rig.connection.buttonEvents()).hasSize(4)
+        assertThat(rig.lastButtons()).isEqualTo(a)
+    }
+
+    @Test
+    fun `turning it off lets the click go once when the pad of device 0 shares it with a USB pad`() {
+        rig.holdStartOnSystemPadAndLetGo()
+        rig.handler.setMouseEmulation(true)
+        padOne.report(a)
+        rig.press(KEYCODE_BUTTON_A)
+        assertThat(rig.connection.packets.map { it.controller }.toSet()).containsExactly(0)
+        val notices = ShadowToast.shownToastCount()
+
+        rig.handler.setMouseEmulation(false)
+
+        assertThat(rig.connection.buttonEvents().filter { it == "up 1" }).hasSize(1)
+        assertThat(ShadowToast.shownToastCount()).isEqualTo(notices + 1)
     }
 }

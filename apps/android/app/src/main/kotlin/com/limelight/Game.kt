@@ -456,6 +456,9 @@ class Game :
         // Make sure Wi-Fi is fully powered up
         val wifiMgr = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         try {
+            // Kept (BORE-183): Android 9 has no other mode to hold; from Android 10 this lock is
+            // held beside the low-latency one.
+            @Suppress("DEPRECATION")
             val highPerf =
                 wifiMgr.createWifiLock(
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF,
@@ -510,6 +513,9 @@ class Game :
         // We must now ensure our display is compatible with HDR10
         if (hdrCaps != null) {
             // getHdrCapabilities() returns null on Lenovo Lenovo Mirage Solo (vega), Android 8.0
+            // Kept (BORE-183): the types of the display mode, which Android 14 offers instead,
+            // still list the HDR types that the user turned off.
+            @Suppress("DEPRECATION")
             for (hdrType in hdrCaps.supportedHdrTypes) {
                 if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
                     return true
@@ -1372,8 +1378,10 @@ class Game :
     }
 
     private fun reportedRefreshRate(displayRefreshRate: Float): Float {
+        // Kept (BORE-183): a device may declare the television feature and not the leanback one.
+        @Suppress("DEPRECATION") val television = PackageManager.FEATURE_TELEVISION
         return if (
-            packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
+            packageManager.hasSystemFeature(television) ||
                 packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         ) {
             // TVs may take a few moments to switch refresh rates, and we can probably assume
@@ -2171,11 +2179,13 @@ class Game :
         //
         // For other cases of ACTION_MULTIPLE, we will not report those as handled so hopefully
         // they will be passed to us again as regular singular key events.
-        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || event.characters == null) {
+        // Kept (BORE-183): no other call gives the text of an event that has no key code.
+        @Suppress("DEPRECATION") val characters = event.characters
+        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || characters == null) {
             return false
         }
 
-        conn.sendUtf8Text(event.characters)
+        conn.sendUtf8Text(characters)
         return true
     }
 
@@ -3781,7 +3791,8 @@ class Game :
         return when (keyEvent.action) {
             KeyEvent.ACTION_DOWN -> handleKeyDown(keyEvent)
             KeyEvent.ACTION_UP -> handleKeyUp(keyEvent)
-            KeyEvent.ACTION_MULTIPLE -> handleKeyMultiple(keyEvent)
+            // Kept (BORE-183): software keyboards still send their text with this action.
+            @Suppress("DEPRECATION") KeyEvent.ACTION_MULTIPLE -> handleKeyMultiple(keyEvent)
             else -> false
         }
     }

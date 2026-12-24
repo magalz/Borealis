@@ -31,6 +31,8 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -113,17 +115,14 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog);
-// DEPRECATION and OVERRIDE_DEPRECATION stay because the deprecated platform APIs it calls and
-// overrides carry behaviour (Sprint 18c backlog).
-@Suppress("DEPRECATION", "LargeClass", "OVERRIDE_DEPRECATION", "TooManyFunctions")
+// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
+@Suppress("LargeClass", "TooManyFunctions")
 class Game :
     ComponentActivity(),
     SurfaceHolder.Callback,
     View.OnGenericMotionListener,
     View.OnTouchListener,
     NvConnectionListener,
-    View.OnSystemUiVisibilityChangeListener,
     StreamView.InputCallbacks,
     UsbDriverService.UsbDriverStateListener,
     View.OnKeyListener {
@@ -187,6 +186,9 @@ class Game :
     private val imeKeys = ImeKeyGate { ImeKeyGate.isImeVisible(window.decorView) }
     private var displayedFailureDialog = false
     private var connected = false
+    // BOREALIS: which of the status and navigation bars the last insets of the window showed
+    // (Android 11 and later)
+    private var shownSystemBars = 0
     // BOREALIS: the stop ran: a start callback that the connection thread posted before it must not
     // open a stream that nobody ends, and a stage that fails after it is the failure that the stop
     // caused. Written on the main thread only; volatile because stageFailed reads it on the native
@@ -354,6 +356,47 @@ class Game :
         requestWindowFeature(Window.FEATURE_NO_TITLE)
 
         // Full-screen
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startFullScreenWithInsets()
+        } else {
+            startFullScreenWithFlags()
+        }
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
+
+        // Change volume button behavior
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
+        // Inflate the content
+        setContentView(R.layout.activity_game)
+    }
+
+    // The status bar is hidden from the start; the navigation bar waits for the connection.
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun startFullScreenWithInsets() {
+        // The picture takes the whole window, under where the bars are
+        fitWindowToSystemBars(false)
+
+        val decorView = window.decorView
+        val controller = checkNotNull(decorView.windowInsetsController)
+        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsets.Type.statusBars())
+
+        decorView.setOnApplyWindowInsetsListener(::onSystemBarsInsets)
+    }
+
+    // Kept (BORE-183): Android 11 to 14 fit the window to the system bars only as this says; later
+    // versions ignore it.
+    @RequiresApi(Build.VERSION_CODES.R)
+    @Suppress("DEPRECATION")
+    private fun fitWindowToSystemBars(fit: Boolean) {
+        window.setDecorFitsSystemWindows(fit)
+    }
+
+    // Kept (BORE-183): before Android 11 only these flags hide the bars and tell when they are
+    // back.
+    @Suppress("DEPRECATION")
+    private fun startFullScreenWithFlags() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
 
         // If we're going to use immersive mode, we want to have
@@ -363,16 +406,35 @@ class Game :
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
-
         // Listen for UI visibility events
-        window.decorView.setOnSystemUiVisibilityChangeListener(this)
+        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
+            // Don't do anything if we're not connected. The first flag is set for all devices.
+            if (
+                connected &&
+                    (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN == 0 ||
+                        visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0)
+            ) {
+                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
+            }
+        }
+    }
 
-        // Change volume button behavior
-        volumeControlStream = AudioManager.STREAM_MUSIC
-
-        // Inflate the content
-        setContentView(R.layout.activity_game)
+    // Bars that come back during the stream are hidden again. The system also sends insets that
+    // change no bar, which must not put off a hide that waits.
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun onSystemBarsInsets(view: View, insets: WindowInsets): WindowInsets {
+        val shown =
+            intArrayOf(WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars())
+                .filter(insets::isVisible)
+                .sum()
+        if (shown != shownSystemBars) {
+            shownSystemBars = shown
+            if (shown != 0 && connected && !isInMultiWindowMode) {
+                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
+            }
+        }
+        // Nothing is consumed: the stream chrome reads these insets
+        return view.onApplyWindowInsets(insets)
     }
 
     private fun readSettingsAndFitWindow() {
@@ -1396,9 +1458,27 @@ class Game :
     }
 
     private val hideSystemUi = Runnable {
-        // Inherited open question: do we want to use WindowInsetsController here on R+ instead of
-        // SYSTEM_UI_FLAG_IMMERSIVE_STICKY? They seem to do the same thing as of S...
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            applySystemBarsWithInsets()
+        } else {
+            applySystemBarsWithFlags()
+        }
+    }
 
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun applySystemBarsWithInsets() {
+        // In multi-window mode the window is fitted again, or the picture is drawn under the system
+        // bars. Android 15 and later ignore this, and draw under them.
+        fitWindowToSystemBars(isInMultiWindowMode)
+
+        val controller = checkNotNull(window.decorView.windowInsetsController)
+        val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+        if (isInMultiWindowMode) controller.show(bars) else controller.hide(bars)
+    }
+
+    // Kept (BORE-183): before Android 11 only these flags hide the bars.
+    @Suppress("DEPRECATION")
+    private fun applySystemBarsWithFlags() {
         // In multi-window mode on N+, we need to drop our layout flags or we'll
         // be drawing underneath the system UI.
         if (isInMultiWindowMode) {
@@ -1429,18 +1509,26 @@ class Game :
     ) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
 
-        // In multi-window, we don't want to use the full-screen layout
-        // flag. It will cause us to collide with the system UI.
         // This function will also be called for PiP so we can cover
         // that case here too.
-        if (isInMultiWindowMode) {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        } else {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            setFullScreenFlag(!isInMultiWindowMode)
         }
 
-        // Correct the system UI visibility flags
+        // Show or hide the system bars for the new mode
         hideSystemUi(HIDE_UI_AFTER_MULTI_WINDOW_MS)
+    }
+
+    // In multi-window, we don't want to use the full-screen layout flag. It will cause us to
+    // collide with the system UI.
+    // Kept (BORE-183): before Android 11 only this flag does that.
+    @Suppress("DEPRECATION")
+    private fun setFullScreenFlag(fullScreen: Boolean) {
+        if (fullScreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
     }
 
     override fun onDestroy() {
@@ -3756,20 +3844,6 @@ class Game :
             // BOREALIS: a surface that goes away before the start is a leave too: the start that
             // reports after it finds the stop done and opens no stream that nobody ends (leave)
             stopConnection()
-        }
-    }
-
-    override fun onSystemUiVisibilityChange(visibility: Int) {
-        // Don't do anything if we're not connected
-        if (!connected) {
-            return
-        }
-
-        // This flag is set for all devices
-        if ((visibility and View.SYSTEM_UI_FLAG_FULLSCREEN) == 0) {
-            hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
-        } else if ((visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
-            hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
         }
     }
 

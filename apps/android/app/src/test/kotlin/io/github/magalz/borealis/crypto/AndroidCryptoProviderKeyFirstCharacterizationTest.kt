@@ -148,7 +148,10 @@ class AndroidCryptoProviderKeyFirstCharacterizationTest {
 
         assertThat(key).isNotNull()
         assertThat(keyFile.exists()).isFalse()
-        assertThat(provider.pemEncodedClientCertificate).isNull()
+        val pem = provider.pemEncodedClientCertificate
+        assertThat(pem).isNotNull()
+        assertThat(parseCertificate(checkNotNull(pem)).encoded)
+            .isEqualTo(provider.clientCertificate?.encoded)
         assertThat(provider.clientPrivateKey).isSameInstanceAs(key)
     }
 

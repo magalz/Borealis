@@ -2913,14 +2913,16 @@ Block B, full screen (S22, then the TV), with the new build:
 
 5. S22, start a stream. Expected: no status bar and no navigation bar are shown.
 6. S22, swipe in from an edge during the stream. Expected: the bars show for a moment, then go away.
-7. S22, open and close the stream keyboard and the in-game menu. Expected: the picture stays full
-   screen with no bar, and each opens and closes.
+7. S22, open and close the stream keyboard, the Android keyboard and the in-game menu. Expected:
+   each opens and closes, the picture does not move or change size, and no bar is left on the
+   screen a few seconds after each closes.
 8. S22, rotate the phone 180 degrees, then lock and unlock it. Expected: the picture fills the
    screen after each change, with no bar over it.
 9. S22, picture-in-picture in and out. Expected: the stream comes back full screen.
 10. S22, split screen in and out. Note whether the picture or the in-game menu is under a bar, and
-   compare with the note of step 1 in the same split screen. Expected: no bar over the picture or
-   the menu, or the same as the old build (record which).
+   compare with the note of step 1 in the same split screen. Then start a stream while the app is
+   already in split screen. Expected: no bar over the picture or the menu, or the same as the old
+   build (record which), and full screen with no bar after the app leaves split screen.
 11. S22, with 3-button navigation, repeat steps 5 and 6. Expected: as in steps 5 and 6.
 12. S22, a stream resolution that fills the display cutout. Expected: the picture reaches the
    cutout, with no bar over it.
@@ -2937,16 +2939,18 @@ Block C, touch and pen (S22). Steps 14 and 15 need a stylus; if none is at hand,
 16. S22, a three-finger gesture, then a quick tap right after it. Expected: the tap is a click, and
    the right button is not held on the PC.
 
-Block D, pads and motion (S22):
+Block D, pads and motion (S22; step 18 on the TV):
 
-17. S22, with a device-0 pad in mouse mode (the Gamepad mouse row of step 18) and a second pad on
-   the same controller number. Hold the click button on both pads, release one, then release the
-   other. Expected: the click stays while one pad holds the button, and ends when the last pad lets
-   go.
-18. S22, open the in-game menu and check the Gamepad mouse row. Expected: the row reads and ends the
-   mouse of the device-0 pad.
-   Known: with a device-0 pad in mouse mode, opening the stream menu turns the mouse on for the
-   other pads too, as already happens with the other kinds of pad. Record that; it is not a `fail`.
+17. S22, with two pads. In Settings, turn off Multiple controllers, so that both pads share one
+   number, and turn on Gamepad mouse. Start a stream of Desktop, and hold Start on each pad for a
+   second, so that both move the pointer. Hold A on both pads over a window's title bar, move the
+   pointer, release A on one pad, then on the other. Expected: the window follows the pointer while
+   one pad holds A, and is dropped when the last pad lets go. With one pad only, record the step as
+   `not applicable`. Turn Multiple controllers on again after it.
+18. TV, with a pad and Gamepad mouse on in Settings. Hold Start for a second in a stream, then open
+   the in-game menu (a phone has no Gamepad mouse row, so this step is on the TV). Expected: the row
+   shows On. Choose Off and close the menu: the pad no longer moves the pointer. BORE-99 is about a
+   pad that Android reports as device 0, which cannot be made on demand; unit tests cover it.
 19. S22, Settings, Gamepad, turn on Motion sensors and Motion fallback, and use a pad without motion
    sensors as the first gamepad: the phone's own sensors then stand in for it. Stream, open a host
    test that shows the gyro (for example Steam's controller test), and turn the phone in landscape
@@ -2966,16 +2970,17 @@ Block E, stream and picture:
 24. TV, a stream with 5.1 sound, then with stereo sound. Expected: the sound follows each setting.
 25. S22, send the app to the background during a stream, then bring it back. Expected: the stream
    picks up again, or ends with its message; no crash.
+   Then, on the S22 and on the TV, a stream with Settings, Frame pacing set to Balanced. Expected:
+   the picture is smooth, and `adb -s <serial> logcat -d -s ContextCompat` shows no warning.
 
 Block F, network (S22):
 
 26. S22, quit from the in-game menu (Quit, then Quit again to confirm). Expected: the stream ends,
    and the app shows the Library with no error screen.
-   Known: BORE-102 (ADR 0064): a quit whose check fails at the network level counts as done, so
-   another client's game may show as ended while it still runs.
+   Note (ADR 0064): a quit whose check fails at the network level counts as done, so another
+   client's game may show as ended while it still runs. That is the accepted rule, not a `fail`.
 27. S22, start a game from the Library while another game of the PC runs. Expected: the running game
-   ends, the new one starts, and no "Try again" screen shows.
-   Known: as step 26.
+   ends, the new one starts, and no "Try again" screen shows. The note of step 26 holds here too.
 28. S22, with LuminalShine stopped on the PC (the PC awake), open Hosts, then the Apps screen of the
    PC. Expected: Hosts says "This host is offline. Wake it or check that LuminalShine is running.",
    and Apps says "This PC is offline."
@@ -2993,10 +2998,12 @@ Block G, TV:
 Block H, the log (S22):
 
 32. S22, with Verbose logging on (Settings, Privacy and diagnostics), export the diagnostic bundle
-   after the round (Export diagnostic bundle). Expected: no address (local or public), no unique id,
-   PIN, key or certificate in the records that ADR 0062 changed, and failures as WARN or ERROR
-   lines, except the DEBUG cases that its decision 2 names. A local address may stay in the other
-   lines (owner rule of 2026-10-24).
+   after the round (Export diagnostic bundle). Look at the failure records of the HOST, PAIR and
+   LAUNCH tags, for example `quit check failed`, `poll of a PC failed`, `app list poll failed`,
+   `could not reach this address, trying the next` and `could not send a Wake-on-LAN packet`.
+   Expected: each has the class of the error and nothing else: no address, host name, unique id,
+   PIN, key or certificate, and no stack trace. A local address may stay in the other lines (owner
+   rule of 2026-10-24).
    Known: `StartFailureLog` writes the message and the stack trace of a failed start. The message
    can hold an address, which the log masks only when "Mask addresses" is on (Sprint 19).
 

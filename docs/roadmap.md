@@ -2415,8 +2415,10 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
   - Open from the lane reviews: the `VIRTUAL_KEYS` table of `KeyboardTranslator` is sized to F24 and
     filled by index, so an entry for a key code above F24 would throw when the class initializes. The
     lookup at translate already uses `getOrElse`.
-  - Full screen through the window insets API on Android 11 and later (BORE-183).
-    <!-- BORE-183 result -->
+  - Full screen through the window insets API on Android 11 and later (BORE-183). Android 9 and 10
+    keep the window flags. On Android 15 and later the system draws an app under its bars whatever
+    the app asks, so in split screen the picture can be under a bar there, as before this change.
+    The round compares both builds (steps 1 and 10).
   - Left open, as cards: BORE-171 (a flaky test), BORE-174 (the TV stall with a USB pad), BORE-175
     and BORE-176 (a test that fails and tests that are slow on one machine), BORE-185 (pairing with
     an unreadable certificate closes the app), BORE-186 (the unused client id), and BORE-187 (a poll

@@ -377,7 +377,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
         }
 
-        // Kept (BORE-178): the wrapped failure of the client key stays, as a caller may expect it.
+        // Kept (BORE-178): the wrapped failure of the client's own key stays until a caller handles
+        // it.
         @Suppress("TooGenericExceptionThrown")
         private fun signData(data: ByteArray, key: PrivateKey): ByteArray {
             try {

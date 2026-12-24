@@ -11,6 +11,8 @@ import io.github.magalz.borealis.input.feedback.Motion
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * The readings of a sensor listener at the edges the other motion tests leave open: a repeat is a
@@ -52,12 +54,18 @@ class MotionReadingTest : FeedbackCharacterization() {
     @Config(sdk = [Build.VERSION_CODES.Q, Build.VERSION_CODES.R])
     fun `a reading of the phone is turned by the rotation on both sides of Android 11`() {
         val rig = phoneRig()
+        // A real activity has its display from Android 11; Robolectric's one has to be told.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ReflectionHelpers.setField(rig.activity.baseContext, "mIsAssociatedWithDisplay", true)
+        }
         rig.motionState(ACCEL, 100)
 
         rig.rotate(Surface.ROTATION_90)
         deliver(rig.phoneSensors, Sensor.TYPE_ACCELEROMETER, 1f, 2f, 3f)
 
         assertThat(values(rig)).containsExactly(Triple(-2f, 3f, -1f))
+        // ContextCompat warns when it falls back from the context's own display.
+        assertThat(ShadowLog.getLogsForTag("ContextCompat")).isEmpty()
     }
 
     @Test

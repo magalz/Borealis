@@ -267,6 +267,13 @@ class AudioRendererSetupCharacterizationTest : AudioRendererTestBase() {
 
         assertThat(renderer().setUpStereo()).isEqualTo(-2)
         assertThat(AudioPlatform.setups.map { it.lowLatency }).containsExactly(false, false)
+        // Only low latency attempts are skipped, so attempt 3 is still the last one that runs
+        assertThat(audioRecords().map { it.level to it.message })
+            .containsExactly(
+                LogLevel.DEBUG to "Could not start the audio track on attempt 2",
+                LogLevel.ERROR to "Could not start the audio track on attempt 3",
+            )
+            .inOrder()
     }
 
     @Test
@@ -301,7 +308,7 @@ class AudioRendererSetupCharacterizationTest : AudioRendererTestBase() {
     }
 
     @Test
-    fun `the last attempt that fails is a warning, after a debug record for each one before`() {
+    fun `the last attempt that fails is an error, after a debug record for each one before`() {
         AudioPlatform.failStartOf(AudioPlatform.everyTrack)
 
         renderer().setUpStereo()
@@ -311,7 +318,7 @@ class AudioRendererSetupCharacterizationTest : AudioRendererTestBase() {
                 LogLevel.DEBUG to "Could not start the audio track on attempt 0",
                 LogLevel.DEBUG to "Could not start the audio track on attempt 1",
                 LogLevel.DEBUG to "Could not start the audio track on attempt 2",
-                LogLevel.WARN to "Could not start the audio track on attempt 3",
+                LogLevel.ERROR to "Could not start the audio track on attempt 3",
             )
             .inOrder()
         assertThat(audioRecords().last().stackTrace)

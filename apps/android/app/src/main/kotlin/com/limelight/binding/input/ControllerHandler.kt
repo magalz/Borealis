@@ -47,6 +47,9 @@ import com.limelight.preferences.PreferenceConfiguration
 import com.limelight.utils.Vector2d
 import io.github.magalz.borealis.designsystem.adaptive.hasControllerJoystickAxes
 import io.github.magalz.borealis.designsystem.adaptive.isStreamControllerDevice
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.input.ButtonState
 import io.github.magalz.borealis.stream.input.CaptureEnd
 import io.github.magalz.borealis.stream.input.ChromeKeySink
@@ -3223,11 +3226,6 @@ class ControllerHandler(
     // If the button hasn't been down long enough, sleep for a bit before sending the up event.
     // This allows "instant" button presses (like OUYA's virtual menu button) to work. This path
     // should not be triggered during normal usage.
-    //
-    // Converted as is from the inherited Java; PrintStackTrace stays because the interrupt is
-    // written to the standard error stream, as in the inherited Java, and a test reads it there
-    // (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun waitBeforeRelease(event: KeyEvent) {
         val waitMs = waitBeforeReleaseMs(event.eventTime - event.downTime)
         if (waitMs > 0) {
@@ -3236,7 +3234,12 @@ class ControllerHandler(
             try {
                 sleeper(waitMs)
             } catch (e: InterruptedException) {
-                e.printStackTrace()
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.INPUT,
+                    "Interrupted while waiting before a button release",
+                    throwable = e,
+                )
 
                 // InterruptedException clears the thread's interrupt status. Since we can't
                 // handle that here, we will re-interrupt the thread to set the interrupt
@@ -4661,7 +4664,6 @@ class ControllerHandler(
 
         // Android 9 has isExternal only as a hidden method, on the light graylist. A test hands
         // this classes of its own, for the failures that InputDevice cannot be made to have.
-        @Suppress("PrintStackTrace")
         @VisibleForTesting
         internal fun externalByReflection(device: Any): Boolean {
             // Answer true if we don't know
@@ -4669,15 +4671,23 @@ class ControllerHandler(
             try {
                 external = device.javaClass.getMethod("isExternal").invoke(device) as Boolean
             } catch (e: NoSuchMethodException) {
-                e.printStackTrace()
+                warnExternalUnknown(e)
             } catch (e: IllegalAccessException) {
-                e.printStackTrace()
+                warnExternalUnknown(e)
             } catch (e: InvocationTargetException) {
-                e.printStackTrace()
+                warnExternalUnknown(e)
             } catch (e: ClassCastException) {
-                e.printStackTrace()
+                warnExternalUnknown(e)
             }
             return external
+        }
+
+        private fun warnExternalUnknown(e: Exception) {
+            BorealisLog.w(
+                LogTag.INPUT,
+                "Could not ask whether a device is external, taking it as external",
+                e,
+            )
         }
 
         private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {

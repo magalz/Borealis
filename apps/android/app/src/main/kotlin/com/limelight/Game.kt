@@ -2789,7 +2789,7 @@ class Game :
 
     // Handle stylus presses: a stylus is left click and an eraser is right click, and the place and
     // time of the press and of the release keep the pointer out of the dead zones around them
-    private fun noteStylusPress(event: MotionEvent) {
+    private fun noteStylusPress(view: View?, event: MotionEvent) {
         if (event.pointerCount != 1 || event.actionIndex != 0) return
         val action = event.actionMasked
         val down = action == MotionEvent.ACTION_DOWN
@@ -2800,17 +2800,34 @@ class Game :
                 MotionEvent.TOOL_TYPE_ERASER -> MouseButtonPacket.BUTTON_RIGHT
                 else -> return
             }
+        // BOREALIS: in the frame of the stream view, where updateMousePosition compares them
+        val (originX, originY) = streamViewOrigin(view)
+        val x = event.getX(0) - originX
+        val y = event.getY(0) - originY
         if (down) {
             lastAbsTouchDownTime = event.eventTime
-            lastAbsTouchDownX = event.getX(0)
-            lastAbsTouchDownY = event.getY(0)
+            lastAbsTouchDownX = x
+            lastAbsTouchDownY = y
         } else {
             lastAbsTouchUpTime = event.eventTime
-            lastAbsTouchUpX = event.getX(0)
-            lastAbsTouchUpY = event.getY(0)
+            lastAbsTouchUpX = x
+            lastAbsTouchUpY = y
         }
         sendMouseButton(button, down)
     }
+
+    // BOREALIS: where the origin of the stream view is in the frame of the event of [view]: the
+    // window with no view, the background view for any view but the stream view
+    private fun streamViewOrigin(view: View?): Pair<Float, Float> =
+        when (view) {
+            streamView -> 0f to 0f
+            null -> {
+                val origin = IntArray(2)
+                streamView.getLocationInWindow(origin)
+                origin[0].toFloat() to origin[1].toFloat()
+            }
+            else -> streamView.x to streamView.y
+        }
 
     // The mouse, the stylus and the DeX desktop mouse; the other pointers are fingers
     private fun isMouseOrStylusEvent(event: MotionEvent): Boolean {
@@ -2846,7 +2863,7 @@ class Game :
 
         sendMouseButtons(buttonState, changedButtons)
         val sideChord = sideButtonsChanged(buttonState, changedButtons, event.eventTime)
-        noteStylusPress(event)
+        noteStylusPress(view, event)
 
         lastButtonState = buttonState
         // BOREALIS: the menu opens once the buttons are noted, so the chrome that takes the

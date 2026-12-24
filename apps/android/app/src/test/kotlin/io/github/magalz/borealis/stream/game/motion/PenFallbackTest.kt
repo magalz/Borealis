@@ -346,4 +346,114 @@ internal class PenFallbackTest : MotionTestBase() {
 
         assertThat(calls).containsExactly(position(105, 100))
     }
+
+    // ----- The dead zones with the stream view offset in the window -----
+
+    private val offset = 40
+
+    /** A stylus at ([x], [y]) of the stream view, as the background view reports it. */
+    private fun onBackground(action: Int, x: Float, y: Float, at: Long): MotionEvent =
+        stylus(action, x + offset, y + STREAM_TOP, at)
+
+    /** What the activity does with [event] that the background view got, besides the pen. */
+    private fun backgroundCallsOf(event: MotionEvent): List<Sent> {
+        forgetSent()
+        assertThat(rig.game.onGenericMotion(backgroundView, event)).isTrue()
+        return sentBesidesPens()
+    }
+
+    @Test
+    fun `with the stream view offset a stylus held still after its touch does not move the pointer`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_DOWN, 100f, 100f, TIME))
+
+        // Inside: the time is 100 and the distance 20, both limits included.
+        assertThat(backgroundCallsOf(onBackground(MotionEvent.ACTION_MOVE, 120f, 100f, TIME + 100)))
+            .isEmpty()
+        assertThat(backgroundCallsOf(onBackground(MotionEvent.ACTION_MOVE, 114f, 114f, TIME + 100)))
+            .isEmpty()
+    }
+
+    @Test
+    fun `with the stream view offset a stylus outside the dead zone of its touch moves the pointer`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_DOWN, 100f, 100f, TIME))
+
+        // Outside: a millisecond later, or a pixel further. The offset is taken from the position.
+        assertThat(backgroundCallsOf(onBackground(MotionEvent.ACTION_MOVE, 120f, 100f, TIME + 101)))
+            .containsExactly(position(120, 100))
+        assertThat(backgroundCallsOf(onBackground(MotionEvent.ACTION_MOVE, 121f, 100f, TIME + 100)))
+            .containsExactly(position(121, 100))
+    }
+
+    @Test
+    fun `with the stream view offset a lift in the dead zone of the touch sends the button, not the position`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_DOWN, 100f, 100f, TIME))
+
+        assertThat(backgroundCallsOf(onBackground(MotionEvent.ACTION_UP, 110f, 100f, TIME + 50)))
+            .containsExactly(release(left))
+    }
+
+    @Test
+    fun `with the stream view offset a stylus that has just lifted does not place the pointer within 50 pixels`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_DOWN, 100f, 100f, TIME))
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_UP, 100f, 100f, TIME + 500))
+        val lifted = TIME + 500
+
+        // Inside: the time is 150 and the distance 50, both limits included.
+        assertThat(
+                backgroundCallsOf(
+                    onBackground(MotionEvent.ACTION_HOVER_MOVE, 150f, 100f, lifted + 150)
+                )
+            )
+            .isEmpty()
+        assertThat(
+                backgroundCallsOf(
+                    onBackground(MotionEvent.ACTION_HOVER_MOVE, 100f, 50f, lifted + 150)
+                )
+            )
+            .isEmpty()
+        // Outside: a millisecond later, or a pixel further.
+        assertThat(
+                backgroundCallsOf(
+                    onBackground(MotionEvent.ACTION_HOVER_MOVE, 150f, 100f, lifted + 151)
+                )
+            )
+            .containsExactly(position(150, 100))
+        assertThat(
+                backgroundCallsOf(
+                    onBackground(MotionEvent.ACTION_HOVER_MOVE, 151f, 100f, lifted + 150)
+                )
+            )
+            .containsExactly(position(151, 100))
+    }
+
+    @Test
+    fun `with the stream view offset a hover that reaches the activity keeps away from the lift`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_DOWN, 100f, 100f, TIME))
+        backgroundCallsOf(onBackground(MotionEvent.ACTION_UP, 100f, 100f, TIME + 500))
+        val lifted = TIME + 500
+        val origin = IntArray(2).also { streamView.getLocationInWindow(it) }
+        fun hoverInWindow(x: Float, at: Long): List<Sent> {
+            forgetSent()
+            assertThat(
+                    rig.game.onGenericMotionEvent(
+                        stylus(MotionEvent.ACTION_HOVER_MOVE, origin[0] + x, origin[1] + 100f, at)
+                    )
+                )
+                .isTrue()
+            return sentBesidesPens()
+        }
+
+        assertThat(hoverInWindow(150f, lifted + 150)).isEmpty()
+        assertThat(hoverInWindow(151f, lifted + 150)).containsExactly(position(151, 100))
+    }
 }

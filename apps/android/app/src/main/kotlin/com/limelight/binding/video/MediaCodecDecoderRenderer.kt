@@ -1126,6 +1126,7 @@ class MediaCodecDecoderRenderer(
     // threads that meet it would wait for threads that ended. stopping is written before that NONE,
     // so a request that wins after it sees stopping here, and one that wins before it is cleared by
     // prepareForStop itself (BORE-157)
+    // Kept (BORE-180): notifyAll is an Object member, so the monitor is cast to java.lang.Object.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private fun clearIfStopping() {
         if (stopping) {
@@ -1518,9 +1519,8 @@ class MediaCodecDecoderRenderer(
     }
 
     // !!! May be called even if setup()/start() fails !!!
-    // Object.notifyAll is not a member of Kotlin's Any, so the monitor is cast to java.lang.Object,
-    // as the Java used it.
-    // The cast stays: its monitor is the lock of the codec recovery (Sprint 18c backlog).
+    // Kept (BORE-180): notifyAll is an Object member; the monitor, the lock of the codec recovery,
+    // is cast as the Java used it.
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun prepareForStop() {
         // Let the decoding code know to ignore codec exceptions now

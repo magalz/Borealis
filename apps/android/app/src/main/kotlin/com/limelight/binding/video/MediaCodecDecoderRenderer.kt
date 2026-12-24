@@ -158,6 +158,11 @@ class MediaCodecDecoderRenderer(
     private val codecRecoveryType = AtomicInteger(CR_RECOVERY_TYPE_NONE)
     private val codecRecoveryMonitor = Any()
 
+    // BOREALIS: runs when a request for a recovery finds one pending, before the request looks at
+    // which one. The tests stop the renderer here: the two steps are two calls on an AtomicInteger,
+    // whose methods are final, so no other seam can come between them (BORE-157)
+    @Suppress("VarCouldBeVal") private var afterFailedRecoveryRequest: () -> Unit = {}
+
     private var codecRecoveryThreadQuiescedFlags = 0
     private var codecRecoveryAttempts = 0
 
@@ -1083,16 +1088,34 @@ class MediaCodecDecoderRenderer(
         return false
     }
 
+    // BOREALIS: a request that won after prepareForStop wrote NONE would stay for ever, and the
+    // threads that meet it would wait for threads that ended. stopping is written before that NONE,
+    // so a request that wins after it sees stopping here, and one that wins before it is cleared by
+    // prepareForStop itself (BORE-157)
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun clearIfStopping() {
+        if (stopping) {
+            synchronized(codecRecoveryMonitor) {
+                codecRecoveryType.set(CR_RECOVERY_TYPE_NONE)
+                (codecRecoveryMonitor as Object).notifyAll()
+            }
+        }
+    }
+
     // A recoverable exception asks for a restart, unless a restart or a reset is already pending.
     private fun requestRestart(e: IllegalStateException) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)) {
+            clearIfStopping()
             LimeLog.info("Decoder requires restart for recoverable CodecException")
             e.printStackTrace()
-        } else if (
-            codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET &&
-                codecRecoveryType.get() != CR_RECOVERY_TYPE_RESTART
-        ) {
-            error("Unexpected codec recovery type: ${codecRecoveryType.get()}")
+            return
+        }
+        afterFailedRecoveryRequest()
+        when (val pending = codecRecoveryType.get()) {
+            CR_RECOVERY_TYPE_RESTART,
+            CR_RECOVERY_TYPE_RESET -> Unit
+            CR_RECOVERY_TYPE_NONE -> if (!stopping) requestRestart(e)
+            else -> error("Unexpected codec recovery type: $pending")
         }
     }
 
@@ -1100,15 +1123,27 @@ class MediaCodecDecoderRenderer(
     // pending restart is promoted to a reset. [cause] names the exception in the log.
     private fun requestReset(e: IllegalStateException, cause: String) {
         if (codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESET)) {
+            clearIfStopping()
             LimeLog.info("Decoder requires reset for $cause")
             e.printStackTrace()
-        } else if (
-            codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_RESTART, CR_RECOVERY_TYPE_RESET)
-        ) {
-            LimeLog.info("Decoder restart promoted to reset for $cause")
-            e.printStackTrace()
-        } else if (codecRecoveryType.get() != CR_RECOVERY_TYPE_RESET) {
-            error("Unexpected codec recovery type: ${codecRecoveryType.get()}")
+            return
+        }
+        afterFailedRecoveryRequest()
+        val pending = codecRecoveryType.get()
+        when {
+            pending == CR_RECOVERY_TYPE_RESET -> Unit
+            pending == CR_RECOVERY_TYPE_RESTART &&
+                codecRecoveryType.compareAndSet(
+                    CR_RECOVERY_TYPE_RESTART,
+                    CR_RECOVERY_TYPE_RESET,
+                ) -> {
+                clearIfStopping()
+                LimeLog.info("Decoder restart promoted to reset for $cause")
+                e.printStackTrace()
+            }
+            pending == CR_RECOVERY_TYPE_RESTART || pending == CR_RECOVERY_TYPE_NONE ->
+                if (!stopping) requestReset(e, cause)
+            else -> error("Unexpected codec recovery type: $pending")
         }
     }
 
@@ -1539,6 +1574,7 @@ class MediaCodecDecoderRenderer(
 
         // Promote None to Restart and leave Restart and Reset alone
         codecRecoveryType.compareAndSet(CR_RECOVERY_TYPE_NONE, CR_RECOVERY_TYPE_RESTART)
+        clearIfStopping()
     }
 
     // BOREALIS: the tracker is not thread-safe, and the input and the output run on different

@@ -14,12 +14,15 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.media.tv.TvContract
 import android.net.Uri
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.createBitmap
 import com.limelight.LimeLog
 import com.limelight.PosterContentProvider
 import com.limelight.R
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
+import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 
 private const val ASPECT_RATIO_MOVIE_POSTER = 5
@@ -71,8 +74,8 @@ private fun ContentResolver.browsableProgramId(cursor: Cursor): Long? {
 class TvChannelHelper(private val context: Context) {
     // BOREALIS: the channel request needs an Activity; an application context only deletes
     // channels.
-    // Converted as is from the inherited Java; the catch of every Exception stays, as some devices
-    // throw more than ActivityNotFoundException (Sprint 18c backlog).
+    // Kept (BORE-182): ActivityNotFoundException is the only documented exception of the request,
+    // but some TVs throw others (moonlight-android #1302).
     @Suppress("TooGenericExceptionCaught")
     internal fun requestChannelOnHomeScreen(computer: ComputerDetails) {
         if (context !is Activity || !isAndroidTV()) {
@@ -85,17 +88,19 @@ class TvChannelHelper(private val context: Context) {
         intent.putExtra(TvContract.EXTRA_CHANNEL_ID, channelId)
         try {
             context.startActivityForResult(intent, 0)
-        } catch (ignored: Exception) {
+        } catch (e: Exception) {
             // ActivityNotFoundException is the only officially documented
             // exception that can result from this call. However some buggy
             // devices throw others.
             // See https://github.com/moonlight-stream/moonlight-android/issues/1302
+            BorealisLog.w(
+                LogTag.APP,
+                "Failed to request that the channel be shown on the home screen.",
+                e,
+            )
         }
     }
 
-    // Converted as is from the inherited Java; the Java printed the stack trace of a provider that
-    // does not know the channels, as it did for the programs, and that stays (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     internal fun createTvChannel(computer: ComputerDetails) {
         if (!isAndroidTV()) {
             return
@@ -130,7 +135,7 @@ class TvChannelHelper(private val context: Context) {
         } catch (e: IllegalArgumentException) {
             // This can happen on HarmonyOS devices which report to
             // support Leanback APIs, yet don't implement this URI
-            e.printStackTrace()
+            BorealisLog.w(LogTag.APP, "Failed to create the TV channel.", e)
             return
         }
 
@@ -140,9 +145,9 @@ class TvChannelHelper(private val context: Context) {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun updateChannelIcon(channelId: Long) {
-        val logo = drawableToBitmap(context.resources.getDrawable(R.drawable.ic_channel))
+        val icon = ResourcesCompat.getDrawable(context.resources, R.drawable.ic_channel, null)
+        val logo = drawableToBitmap(checkNotNull(icon))
         try {
             val localUri = TvContract.buildChannelLogoUri(channelId)
             try {
@@ -162,8 +167,7 @@ class TvChannelHelper(private val context: Context) {
     }
 
     private fun logoNotStored(e: Exception) {
-        LimeLog.warning("Failed to store the logo to the system content provider.")
-        e.printStackTrace()
+        BorealisLog.w(LogTag.APP, "Failed to store the logo to the system content provider.", e)
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap {
@@ -177,9 +181,6 @@ class TvChannelHelper(private val context: Context) {
         return bitmap
     }
 
-    // Converted as is from the inherited Java; the stack trace of a provider that does not know the
-    // programs is printed, as the Java did, and that stays (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     internal fun addGameToChannel(computer: ComputerDetails, app: NvApp) {
         if (!isAndroidTV()) {
             return
@@ -221,7 +222,7 @@ class TvChannelHelper(private val context: Context) {
             } catch (e: IllegalArgumentException) {
                 // This can happen on HarmonyOS devices which report to
                 // support Leanback APIs, yet don't implement this URI
-                e.printStackTrace()
+                BorealisLog.w(LogTag.APP, "Failed to add the program to the TV channel.", e)
                 return
             }
 

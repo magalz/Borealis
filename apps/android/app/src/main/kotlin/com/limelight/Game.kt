@@ -73,6 +73,7 @@ import io.github.magalz.borealis.host.launch.ConflictChoice
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
+import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.AudioOutput
 import io.github.magalz.borealis.stream.AudioOutputs
@@ -96,7 +97,6 @@ import io.github.magalz.borealis.stream.host.HeldKeys
 import io.github.magalz.borealis.stream.host.InputRoute
 import io.github.magalz.borealis.stream.host.StreamChromeHost
 import java.io.ByteArrayInputStream
-import java.lang.reflect.InvocationTargetException
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -451,10 +451,6 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; the SecurityException that some Samsung devices
-    // throw from WifiLock.acquire() is printed to the standard error stream, as the Java did
-    // (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun acquireWifiLocks() {
         // Make sure Wi-Fi is fully powered up
         val wifiMgr = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -481,20 +477,21 @@ class Game :
         } catch (e: SecurityException) {
             // Some Samsung Galaxy S10+/S10e devices throw a SecurityException from
             // WifiLock.acquire() even though we have android.permission.WAKE_LOCK in our manifest.
-            e.printStackTrace()
+            BorealisLog.w(LogTag.APP, "Cannot acquire the Wi-Fi locks.", e)
         }
     }
 
-    // Converted as is from the inherited Java; a server certificate that cannot be read is printed
-    // to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun readServerCertificate(): X509Certificate? {
         val derCertData = intent.getByteArrayExtra(EXTRA_SERVER_CERT) ?: return null
         return try {
             CertificateFactory.getInstance("X.509")
                 .generateCertificate(ByteArrayInputStream(derCertData)) as X509Certificate
         } catch (e: CertificateException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.APP,
+                "Cannot read the server certificate of the stream.",
+                "error" to e.javaClass.simpleName,
+            )
             null
         }
     }
@@ -894,8 +891,7 @@ class Game :
         streamView.holder.addCallback(this)
     }
 
-    // Converted as is from the inherited Java; SourceLockedOrientationActivity stays because
-    // locking the orientation is behaviour (Sprint 18c backlog).
+    // Kept (BORE-182): locking the orientation is behaviour that the user sees.
     @SuppressLint("SourceLockedOrientationActivity")
     private fun setPreferredOrientationForCurrentDisplay() {
         val display = windowManager.defaultDisplay
@@ -1016,9 +1012,6 @@ class Game :
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace stays because the reflected Samsung
-    // call writes its failures to the standard error stream, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun setMetaKeyCaptureState(enabled: Boolean) {
         // Android has native keyboard capture support starting in API 36.1
         if (
@@ -1047,19 +1040,20 @@ class Game :
                 } else {
                     LimeLog.warning("SemWindowManager.getInstance() returned null")
                 }
-            } catch (ignored: ClassNotFoundException) {} catch (e: NoSuchMethodException) {
-                e.printStackTrace()
-            } catch (e: InvocationTargetException) {
-                e.printStackTrace()
-            } catch (e: IllegalAccessException) {
-                e.printStackTrace()
+            } catch (ignored: ClassNotFoundException) {} catch (e: ReflectiveOperationException) {
+                BorealisLog.log(
+                    LogLevel.DEBUG,
+                    LogTag.APP,
+                    "Cannot change the capture of the meta keys.",
+                    throwable = e,
+                )
             }
         }
     }
 
-    // Converted as is from the inherited Java; PrintStackTrace and TooGenericExceptionCaught stay
-    // because entering PiP eats any exception and prints it, as the Java did (Sprint 18c backlog).
-    @Suppress("PrintStackTrace", "TooGenericExceptionCaught")
+    // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
+    // picture-in-picture, so every exception is eaten and recorded.
+    @Suppress("TooGenericExceptionCaught")
     public override fun onUserLeaveHint() {
         super.onUserLeaveHint()
 
@@ -1073,7 +1067,7 @@ class Game :
                     // than crashing.
                     enterPictureInPictureMode(getPictureInPictureParams(false))
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
                 }
             }
         }
@@ -3222,9 +3216,8 @@ class Game :
         return handleMotionEvent(view, event)
     }
 
-    // Converted as is from the inherited Java; ClickableViewAccessibility stays because the
-    // background touch view handles its touches itself and has no click action
-    // (Sprint 18c backlog).
+    // Kept (BORE-182): the background touch view handles its touches itself and has no click
+    // action.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouch(view: View, event: MotionEvent): Boolean {
         if (event.action == MotionEvent.ACTION_DOWN) {

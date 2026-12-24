@@ -18,8 +18,11 @@ import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import com.limelight.nvstream.http.NvApp
 import com.limelight.utils.ServerHelper
 import io.github.magalz.borealis.library.LibraryLaunchRequest
+import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.library.shortcuts.ShortcutIntentParser
 import io.github.magalz.borealis.library.testCertificate
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 import java.math.BigInteger
 import java.security.Principal
@@ -28,6 +31,7 @@ import java.security.cert.CertificateEncodingException
 import java.security.cert.X509Certificate
 import java.util.Date
 import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -39,6 +43,8 @@ import org.robolectric.shadows.ShadowToast
 @Suppress("DEPRECATION")
 @RunWith(RobolectricTestRunner::class)
 class ServerHelperCharacterizationTest {
+    @get:Rule val log = RecordingLog()
+
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val activity: Activity = Robolectric.buildActivity(Activity::class.java).create().get()
 
@@ -274,6 +280,11 @@ class ServerHelperCharacterizationTest {
         assertThat(intent.extras?.keySet()).doesNotContain("ServerCert")
         assertThat(intent.extras?.keySet()).hasSize(10)
         assertThat(intent.getStringExtra("Host")).isEqualTo("192.168.1.5")
+        val record = log.records.single { it.tag == LogTag.APP }
+        assertThat(record.level).isEqualTo(LogLevel.WARN)
+        assertThat(record.message).isEqualTo("Cannot encode the server certificate for the stream.")
+        assertThat(record.fields).containsExactly("error" to "CertificateEncodingException")
+        assertThat(record.stackTrace).isNull()
     }
 
     @Test

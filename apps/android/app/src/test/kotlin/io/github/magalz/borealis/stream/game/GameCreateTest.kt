@@ -18,13 +18,20 @@ import io.github.magalz.borealis.host.failure.StreamFailure
 import io.github.magalz.borealis.host.video.FirstFrameWatchdog
 import io.github.magalz.borealis.input.devices.connectPad
 import io.github.magalz.borealis.input.devices.pad
+import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.StartStage
 import io.github.magalz.borealis.stream.StreamPhase
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
+import java.io.ByteArrayInputStream
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Assert.assertThrows
+import org.junit.Rule
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadow.api.Shadow
@@ -33,6 +40,8 @@ import org.robolectric.util.ReflectionHelpers
 
 /** What `Game.onCreate` builds and wires from the intent of a pinned shortcut. */
 internal class GameCreateTest : GameTestBase() {
+    @get:Rule val log = RecordingLog()
+
     private fun heldWifiLocks(): Int =
         shadowOf(rig.application.getSystemService(Context.WIFI_SERVICE) as WifiManager)
             .activeLockCount
@@ -254,36 +263,36 @@ internal class GameCreateTest : GameTestBase() {
         assertThat(listenerOf(view, "mOnKeyListener")).isSameInstanceAs(rig.game)
     }
 
-    /** What the code run by [block] printed to the standard error stream. */
-    private fun printedToStandardError(block: () -> Unit): String {
-        val original = System.err
-        val captured = ByteArrayOutputStream()
-        System.setErr(PrintStream(captured, true))
-        try {
-            block()
-        } finally {
-            System.setErr(original)
-        }
-        return captured.toString()
-    }
+    /** The warnings and errors of the activity. */
+    private fun appWarnings(): List<LogRecord> =
+        log.records.filter { it.tag == LogTag.APP && it.level >= LogLevel.WARN }
 
     @Test
     fun `the certificate is read before the app id ends the activity`() {
-        val printed = printedToStandardError {
-            rig.create(GameIntent(appId = null, serverCert = byteArrayOf(1, 2, 3)))
-        }
+        val unreadable = byteArrayOf(1, 2, 3)
+        // What the provider throws for these bytes, and its message, which may not be logged.
+        val failure =
+            assertThrows(CertificateException::class.java) {
+                CertificateFactory.getInstance("X.509")
+                    .generateCertificate(ByteArrayInputStream(unreadable))
+            }
 
-        assertThat(printed).contains("CertificateException")
+        rig.create(GameIntent(appId = null, serverCert = unreadable))
+
+        val record = appWarnings().single()
+        assertThat(record.level).isEqualTo(LogLevel.WARN)
+        assertThat(record.message).isEqualTo("Cannot read the server certificate of the stream.")
+        assertThat(record.fields).containsExactly("error" to failure.javaClass.simpleName)
+        assertThat(record.stackTrace).isNull()
+        assertThat(record.toString()).doesNotContain(checkNotNull(failure.message))
         assertThat(rig.game.isFinishing).isTrue()
     }
 
     @Test
-    fun `a certificate that can be read prints nothing`() {
-        val printed = printedToStandardError {
-            rig.create(GameIntent(serverCert = GameIntent.certificate()))
-        }
+    fun `a certificate that can be read logs no warning`() {
+        rig.create(GameIntent(serverCert = GameIntent.certificate()))
 
-        assertThat(printed).doesNotContain("CertificateException")
+        assertThat(appWarnings()).isEmpty()
     }
 
     @Test

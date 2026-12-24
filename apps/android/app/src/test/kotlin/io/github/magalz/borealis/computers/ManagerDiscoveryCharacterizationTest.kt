@@ -9,9 +9,11 @@ import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import io.github.magalz.borealis.computers.ShadowFailingConnectivityManager.Call
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.nvhttp.NvFakeHost
 import io.github.magalz.borealis.testing.LimeLogCapture
+import io.github.magalz.borealis.testing.lines
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Before
@@ -243,7 +245,9 @@ class ManagerDiscoveryCharacterizationTest {
             .single()
             .onServiceInfoCallbackRegistrationFailed(5)
 
-        assertThat(log.lines()).contains("SEVERE: mDNS discovery failed")
+        assertThat(records.lines(LogTag.HOST))
+            .containsExactly("WARN HOST mDNS discovery failed [(error, RuntimeException)] null")
+        assertThat(log.lines()).doesNotContain("SEVERE: mDNS discovery failed")
     }
 
     @Test

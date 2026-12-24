@@ -1,6 +1,7 @@
 package io.github.magalz.borealis.input.ch5
 
 import android.hardware.Sensor
+import android.os.Build
 import android.view.Surface
 import com.google.common.truth.Truth.assertThat
 import io.github.magalz.borealis.input.feedback.DeviceFeatures
@@ -9,6 +10,7 @@ import io.github.magalz.borealis.input.feedback.Hardware
 import io.github.magalz.borealis.input.feedback.Motion
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 /**
  * The readings of a sensor listener at the edges the other motion tests leave open: a repeat is a
@@ -44,6 +46,19 @@ class MotionReadingTest : FeedbackCharacterization() {
         Hardware.sensors(manager).deliver(type, v[0], v[1], v[2])
 
     private fun values(rig: FeedbackRig) = rig.connection.motions.map { Triple(it.x, it.y, it.z) }
+
+    // The display is read through the context from Android 11, through the window manager before.
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.Q, Build.VERSION_CODES.R])
+    fun `a reading of the phone is turned by the rotation on both sides of Android 11`() {
+        val rig = phoneRig()
+        rig.motionState(ACCEL, 100)
+
+        rig.rotate(Surface.ROTATION_90)
+        deliver(rig.phoneSensors, Sensor.TYPE_ACCELEROMETER, 1f, 2f, 3f)
+
+        assertThat(values(rig)).containsExactly(Triple(-2f, 3f, -1f))
+    }
 
     @Test
     fun `the same values after the display turned are a repeat`() {

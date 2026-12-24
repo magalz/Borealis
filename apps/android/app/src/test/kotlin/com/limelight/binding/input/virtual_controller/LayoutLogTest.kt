@@ -17,7 +17,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** What the log says when the saved layout of the on-screen controller cannot be read or written. */
+/**
+ * What the log says when the saved layout of the on-screen controller cannot be read or written.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(shadows = [ShadowRecordingBridge::class])
 class LayoutLogTest {

@@ -95,14 +95,14 @@ class AndroidNativePointerCaptureProvider(activity: Activity, private val target
         // error and it will not actually capture the cursor.
         Handler(Looper.getMainLooper())
             .postDelayed(
-            {
-                // The capture can end, or the cursor be shown, while the request waits.
-                if (isCapturing && !isCursorVisible && hasCaptureCompatibleInputDevice()) {
-                    targetView.requestPointerCapture()
-                }
-            },
-            RECAPTURE_DELAY_MS,
-        )
+                {
+                    // The capture can end, or the cursor be shown, while the request waits.
+                    if (isCapturing && !isCursorVisible && hasCaptureCompatibleInputDevice()) {
+                        targetView.requestPointerCapture()
+                    }
+                },
+                RECAPTURE_DELAY_MS,
+            )
     }
 
     override fun eventHasRelativeMouseAxes(event: MotionEvent): Boolean {

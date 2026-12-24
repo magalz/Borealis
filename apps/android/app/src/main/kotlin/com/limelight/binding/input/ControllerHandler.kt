@@ -2879,8 +2879,7 @@ class ControllerHandler(
                 }
 
                 if (needsDeviceOrientationCorrection) {
-                    val deviceRotation =
-                        ContextCompat.getDisplayOrDefault(activityContext).rotation
+                    val deviceRotation = ContextCompat.getDisplayOrDefault(activityContext).rotation
                     turnWithDisplay(sensorEvent.values, deviceRotation)
                 } else {
                     setReading(sensorEvent.values[0], sensorEvent.values[1], sensorEvent.values[2])

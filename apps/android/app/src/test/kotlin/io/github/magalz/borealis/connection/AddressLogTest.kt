@@ -12,7 +12,6 @@ import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.lines
 import java.net.InetAddress
 import java.net.ServerSocket
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +53,14 @@ class AddressLogTest {
 
     private fun refusedPort(): Int = ServerSocket(0).use { it.localPort }
 
+    // Fixed addresses, so that no test depends on what a name resolves to on this machine.
+    private val firstLoopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    private val secondLoopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
+
+    private fun firstOfTheTwo(port: Int): InetAddress =
+        connectionTo("127.0.0.1", port)
+            .firstAnsweringAddress(arrayOf(firstLoopback, secondLoopback), port)
+
     private val noAnswer =
         "WARN LAUNCH no address of the host answered, using the first " +
             "[(error, ConnectException)] null"
@@ -72,24 +79,18 @@ class AddressLogTest {
 
     @Test
     fun `when every address refuses the last one is a warning and the first one is used`() {
-        val addresses = InetAddress.getAllByName("localhost")
-        assumeTrue(addresses.size == 2)
+        val address = firstOfTheTwo(refusedPort())
 
-        val address = resolve(connectionTo("localhost", refusedPort()))
-
-        assertThat(address).isEqualTo(addresses[0])
+        assertThat(address).isEqualTo(firstLoopback)
         assertThat(records.lines(LogTag.LAUNCH)).containsExactly(tryingTheNext, noAnswer).inOrder()
     }
 
     @Test
     fun `after an address that refuses the connection the next one is used`() {
-        val addresses = InetAddress.getAllByName("localhost")
-        assumeTrue(addresses.size > 1)
+        ServerSocket(0, 1, secondLoopback).use { server ->
+            val address = firstOfTheTwo(server.localPort)
 
-        ServerSocket(0, 1, addresses[1]).use { server ->
-            val address = resolve(connectionTo("localhost", server.localPort))
-
-            assertThat(address).isEqualTo(addresses[1])
+            assertThat(address).isEqualTo(secondLoopback)
         }
         assertThat(records.lines(LogTag.LAUNCH)).containsExactly(tryingTheNext)
     }

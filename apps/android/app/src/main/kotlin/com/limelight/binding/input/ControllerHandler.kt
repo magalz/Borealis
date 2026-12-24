@@ -4069,8 +4069,8 @@ class ControllerHandler(
                 if (session != null) {
                     try {
                         session.close()
-                        // Kept (BORE-181): close is a binder call that throws what the input
-                        // service raises.
+                        // The close of a lights session is a binder call.
+                        // Kept (BORE-181): it throws whatever the input service raises.
                     } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
                         LimeLog.warning("Error closing LightsSession: ${e.message}")
                     }

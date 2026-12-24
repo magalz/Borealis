@@ -368,7 +368,6 @@ open class NvConnection(
             checkNotNull(context.serverAddress).address,
         )
 
-    @Suppress("PrintStackTrace")
     @Throws(IOException::class)
     private fun resolveServerAddress(): InetAddress {
         val serverAddress = checkNotNull(context.serverAddress)
@@ -382,7 +381,11 @@ open class NvConnection(
                     return addr
                 }
             } catch (e: IOException) {
-                e.printStackTrace()
+                BorealisLog.d(
+                    LogTag.LAUNCH,
+                    "could not resolve this address, trying the next",
+                    "error" to e.javaClass.simpleName,
+                )
             }
         }
 
@@ -438,14 +441,15 @@ open class NvConnection(
         }
     }
 
-    // Converted as is from the inherited Java; the stack trace that it prints to stderr stays as it
-    // was (Sprint 18c backlog).
-    @Suppress("PrintStackTrace")
     private fun resolveServerAddressOrNull(): InetAddress? =
         try {
             resolveServerAddress()
         } catch (e: IOException) {
-            e.printStackTrace()
+            BorealisLog.w(
+                LogTag.LAUNCH,
+                "could not resolve the server address",
+                "error" to e.javaClass.simpleName,
+            )
             null
         }
 

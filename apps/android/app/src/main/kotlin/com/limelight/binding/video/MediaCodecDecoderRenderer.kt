@@ -688,6 +688,7 @@ class MediaCodecDecoderRenderer(
         selectedDecoderInfo: MediaCodecInfo,
         format: MediaFormat,
         throwOnCodecError: Boolean,
+        lastTry: Boolean,
     ): Boolean {
         var configured = false
         try {
@@ -702,15 +703,15 @@ class MediaCodecDecoderRenderer(
             configured = true
         } catch (e: IllegalArgumentException) {
             rethrowIf(throwOnCodecError, e)
-            recordFailedTry(selectedDecoderInfo.name, e)
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } catch (e: IllegalStateException) {
             rethrowIf(throwOnCodecError, e)
-            recordFailedTry(selectedDecoderInfo.name, e)
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } catch (e: IOException) {
             if (throwOnCodecError) {
                 throw RuntimeException(e)
             }
-            recordFailedTry(selectedDecoderInfo.name, e)
+            recordFailedTry(selectedDecoderInfo.name, e, lastTry)
         } finally {
             val decoder = videoDecoder
             if (!configured && decoder != null) {
@@ -728,9 +729,10 @@ class MediaCodecDecoderRenderer(
     }
 
     // A try that is thrown is logged where it is handled, not here.
-    private fun recordFailedTry(decoderName: String, e: Exception) {
+    private fun recordFailedTry(decoderName: String, e: Exception, lastTry: Boolean) {
+        val level = if (lastTry) LogLevel.ERROR else LogLevel.DEBUG
         BorealisLog.log(
-            LogLevel.DEBUG,
+            level,
             LogTag.VIDEO,
             "Could not set up the decoder $decoderName",
             throwable = e,
@@ -846,6 +848,7 @@ class MediaCodecDecoderRenderer(
                     selectedDecoderInfo,
                     mediaFormat,
                     !newFormat && throwOnCodecError,
+                    lastTry = !newFormat,
                 )
             ) {
                 // Success!

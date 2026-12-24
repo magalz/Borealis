@@ -287,13 +287,8 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             get() = SHA1_LENGTH
 
         override fun hashData(data: ByteArray): ByteArray {
-            try {
-                val md = MessageDigest.getInstance("SHA-1")
-                return md.digest(data)
-            } catch (e: NoSuchAlgorithmException) {
-                e.printStackTrace()
-                throw RuntimeException(e)
-            }
+            val md = MessageDigest.getInstance("SHA-1")
+            return md.digest(data)
         }
     }
 

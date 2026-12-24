@@ -65,7 +65,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true' || github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Longer than the 40 minutes of a unit-test task (BorealisUnitTestTimeout.kt), which starts up to
+    # 27 minutes into the job, so the task's bound fires first and names the test.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/android

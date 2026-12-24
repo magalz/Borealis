@@ -378,11 +378,18 @@ Every unit-test task of a Borealis module stops and fails after 40 minutes
 (`BorealisUnitTestTimeout.kt`), so a test that hangs, such as one that waits for an
 animation that never ends, does not hold a build slot until someone stops it. The
 full `:app` suite takes 10 to 15 minutes with three builds on one machine and up to
-25 minutes on CI; the CI jobs end after 60 minutes, which leaves the bound room to
-fire first. Gradle's own message names the task only, so a test that was running
-when the bound passed is named in the log, as `<class>.<test> was still running when
-the task reached its time limit of 40 minutes.` A normal run prints nothing. The
-`:build-logic:test` task of the included build is not covered.
+25 on CI, so 40 leaves 15 minutes of room. The Android job allows 90 minutes, so the
+bound fires before the job ends; the screenshots job keeps 60.
+
+Gradle's own message names the task only, so a test that Gradle cut off at the bound
+is named in the log before it: `<class>.<test> was still running when the task
+reached its time limit of 40 minutes.` A normal run prints nothing. The limits:
+
+- A hang outside a test method (`@BeforeClass`, a static initializer, a JVM that does
+  not exit) is not named.
+- A test that ends skipped in the last 30 seconds of a run that long is named
+  although it did not hang.
+- `:build-logic:test`, of the included build, is not covered.
 
 ### Test heap and Robolectric sandboxes
 

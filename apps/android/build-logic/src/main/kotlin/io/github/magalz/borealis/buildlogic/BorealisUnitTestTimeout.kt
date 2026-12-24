@@ -8,18 +8,10 @@ import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.tasks.testing.TestResult.ResultType
 
-/**
- * How long a unit-test task may run before Gradle stops it and fails it. The slowest legitimate
- * runs are the full `:app` suite, which took 10 to 15 minutes with three builds on one machine and
- * up to 25 minutes on CI. The bound leaves 15 minutes above that, and the CI job (60 minutes) ends
- * after it. A test that hangs, such as one that waits for an animation that never ends, otherwise
- * holds its build slot until someone stops it (Sprint 18b-2).
- */
+/** How long a unit-test task may run before Gradle fails it; see docs/development/building.md. */
 internal val UNIT_TEST_TIMEOUT: Duration = Duration.ofMinutes(40)
 
 internal const val START_UNIT_TEST_CLOCK = "Start the clock of the unit-test timeout"
-
-internal fun Project.configureUnitTests() = Unit
 
 /** How long before the timeout a test that ends skipped counts as cut off by it. */
 private val TIMEOUT_MARGIN: Duration = Duration.ofSeconds(30)
@@ -37,10 +29,9 @@ internal class TimedOutTests(
 ) : TestListener {
     @Volatile private var startedAt = Long.MAX_VALUE
 
-    fun start() = Unit
-
-    override fun beforeSuite(suite: TestDescriptor) {
-        if (suite.parent == null) startedAt = clock()
+    /** Starts the clock, in the first action of the task: Gradle counts its timeout from there. */
+    fun start() {
+        startedAt = clock()
     }
 
     override fun afterTest(testDescriptor: TestDescriptor, result: TestResult) {
@@ -59,6 +50,19 @@ internal class TimedOutTests(
 internal fun Project.configureUnitTestTimeout() {
     tasks.withType(Test::class.java).configureEach {
         timeout.set(UNIT_TEST_TIMEOUT)
-        addTestListener(TimedOutTests(UNIT_TEST_TIMEOUT, logger::error))
+        val timedOut = TimedOutTests(UNIT_TEST_TIMEOUT, logger::error)
+        addTestListener(timedOut)
+        doFirst(START_UNIT_TEST_CLOCK) { timedOut.start() }
     }
+}
+
+/**
+ * Configures the unit-test tasks of this module. The timeout comes last because `doFirst` puts its
+ * action ahead of the earlier ones, and its clock must start before the temporary folder is
+ * emptied.
+ */
+internal fun Project.configureUnitTests() {
+    configureTestTempDir()
+    configureUnitTestHeap()
+    configureUnitTestTimeout()
 }

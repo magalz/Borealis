@@ -2,6 +2,7 @@ package com.limelight.binding.video
 
 import android.media.MediaFormat
 import android.os.Build
+import io.github.magalz.borealis.testing.LimeLogCapture
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -186,6 +187,61 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
             installCodecs(codec("c2.vendor.avc"))
             helper.findFirstDecoder("video/avc")
         }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `finding the decoder when all throw throws before initialize even with no decoder`() {
+        val helper = fresh()
+        val rows = Rows()
+        val search = { helper.findDecoderWhenAllThrow("video/avc") }
+
+        rows.throwsNotInitialized("no decoder") {
+            installCodecs()
+            search()
+        }
+        rows.throwsNotInitialized("a software only decoder") {
+            installCodecs(codec("c2.android.avc.decoder") { softwareOnly = true })
+            search()
+        }
+        rows.throwsNotInitialized("a decoder that reads") {
+            installCodecs(codec("c2.vendor.avc"))
+            search()
+        }
+        rows.throwsNotInitialized("a decoder that throws") {
+            installCodecs(codec("c2.vendor.buggy") { brokenCapabilities = true })
+            search()
+        }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `no search logs a line or reads a capability before initialize`() {
+        val helper = fresh()
+        val rows = Rows()
+        val reads = AtomicInteger()
+        installCodecs(
+            codec("c2.android.avc.decoder") { softwareOnly = true },
+            codec("c2.vendor.avc") { capabilityReads = reads },
+        )
+
+        val logged =
+            LimeLogCapture().start().use { capture ->
+                rows.throwsNotInitialized("the first decoder") {
+                    helper.findFirstDecoder("video/avc")
+                }
+                rows.throwsNotInitialized("the probable safe decoder") {
+                    helper.findProbableSafeDecoder("video/avc", -1)
+                }
+                rows.throwsNotInitialized("when all throw") {
+                    helper.findDecoderWhenAllThrow("video/avc")
+                }
+                capture.messages
+            }
+        rows.check("the lines logged", emptyList<String>()) { logged }
+        rows.check("the reads of the capabilities", 0) { reads.get() }
 
         rows.verify()
     }

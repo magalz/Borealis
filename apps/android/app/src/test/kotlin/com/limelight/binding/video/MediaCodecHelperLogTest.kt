@@ -3,6 +3,7 @@ package com.limelight.binding.video
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaFormat
 import android.os.Build
+import com.google.common.truth.Truth.assertThat
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.util.logging.Level
 import org.junit.Test
@@ -379,6 +380,24 @@ class MediaCodecHelperLogTest : MediaCodecHelperTestBase() {
         }
 
         rows.verify()
+    }
+
+    @Test
+    fun `a decoder that is software only and blacklisted is logged as software only`() {
+        val helper = helper()
+        installCodecs(
+            codec("OMX.google.h264.decoder") { softwareOnly = true },
+            codec("c2.vendor.avc"),
+        )
+
+        assertThat(logged { helper.findFirstDecoder("video/avc") })
+            .containsExactlyElementsIn(
+                infos(
+                    "Skipping software-only decoder: OMX.google.h264.decoder",
+                    "First decoder choice is c2.vendor.avc",
+                )
+            )
+            .inOrder()
     }
 
     // A decoder that lists the type in two cases lists it twice; the framework sorts the types.

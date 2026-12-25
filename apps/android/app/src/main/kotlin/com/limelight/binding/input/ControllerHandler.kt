@@ -24,7 +24,6 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.util.SparseArray
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
@@ -34,7 +33,6 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
-import androidx.core.util.size
 import com.limelight.LimeLog
 import com.limelight.R
 import com.limelight.binding.input.driver.AbstractController
@@ -86,8 +84,8 @@ class ControllerHandler(
 
     // The main thread alone writes the first list. The second one is written by the threads of the
     // USB driver and by the main thread, so its writes are under inputLock.
-    private val inputDeviceContexts = ContextList<InputDeviceContext>()
-    private val usbDeviceContexts = ContextList<UsbDeviceContext>()
+    private val inputDeviceContexts = ContextList<InputDeviceContext> { deviceListStep }
+    private val usbDeviceContexts = ContextList<UsbDeviceContext> { deviceListStep }
 
     // A test runs this at each step of a loop over the contexts, before the step reads its context,
     // to hold a reader there; it is null in the app
@@ -1492,22 +1490,6 @@ class ControllerHandler(
                 context.mouseEndedButtons = context.sentInputMap() and MOUSE_BUTTON_FLAGS
             }
             endMouse(context, released)
-        }
-    }
-
-    // A loop over the pads of a list, on the snapshot that was current when it began, on any
-    // thread: a pad that is added or leaves meanwhile does not change what the loop sees
-    private inline fun <T : GenericControllerContext> ContextList<T>.forEachValue(
-        action: (T) -> Unit
-    ) {
-        val contexts = snapshot
-        var i = 0
-        while (i < contexts.size) {
-            deviceListStep?.run()
-            // The snapshot is an Array<Any?> that only publish() writes, with values of type T
-            @Suppress("UNCHECKED_CAST") val context = contexts[i] as T
-            action(context)
-            i++
         }
     }
 
@@ -3620,48 +3602,6 @@ class ControllerHandler(
             context.setMouseEmulation(true, false)
         }
         synchronized(inputLock) { usbDeviceContexts.put(controller.controllerId, context) }
-    }
-
-    // The pads of one kind by id. A SparseArray is safe only on the thread that writes it: a remove
-    // leaves a gc() that moves the entries in place at the next size() or valueAt(), so a thread
-    // that reads meanwhile skips a pad or finds a hole. The writers use the SparseArray itself
-    // (put, remove, and get by id on the main thread), one at a time. Only put and delete publish a
-    // snapshot, an array that nothing changes again, and every other read goes through it, with
-    // no lock and no allocation. The other mutators of SparseArray (append, clear, removeAt,
-    // setValueAt) do not publish: they must not be used on it.
-    private class ContextList<T : GenericControllerContext> : SparseArray<T>() {
-        @Volatile
-        var snapshot: Array<Any?> = arrayOfNulls(0)
-            private set
-
-        override fun put(key: Int, value: T) {
-            super.put(key, value)
-            publish()
-        }
-
-        // remove(key) is the alias of delete(key)
-        override fun delete(key: Int) {
-            super.delete(key)
-            publish()
-        }
-
-        private fun publish() {
-            snapshot = Array<Any?>(size) { valueAt(it) }
-        }
-
-        // The pad with the id, which is its key, for the threads that do not write
-        fun find(id: Int): T? {
-            for (candidate in snapshot) {
-                // The snapshot is an Array<Any?> that only publish() writes, with values of type T
-                @Suppress("UNCHECKED_CAST") val context = candidate as T
-                if (context.id == id) {
-                    return context
-                }
-            }
-            return null
-        }
-
-        fun hasAny() = snapshot.isNotEmpty()
     }
 
     internal open inner class GenericControllerContext {

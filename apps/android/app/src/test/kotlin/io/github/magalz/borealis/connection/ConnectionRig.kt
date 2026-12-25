@@ -354,7 +354,6 @@ class ConnectionRig(private val resetPlace: Boolean = true) : ExternalResource()
             context,
             ComputerDetails.AddressTuple("127.0.0.1", port),
             host.httpsPort,
-            "id",
             config,
             providerOf(TestIdentities.clientRsa),
             serverCert,

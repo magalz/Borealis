@@ -92,11 +92,11 @@ class HostStatusTest {
     }
 
     @Test
-    fun `a status that is not a number is a NumberFormatException`() {
+    fun `a status that is not a number is a failed request`() {
         for (code in listOf("ok", "", " 200", "200 ", "0xC8", "2.0", "99999999999999999999")) {
             assertWithMessage("'$code'")
                 .that(
-                    assertThrows(NumberFormatException::class.java) {
+                    assertThrows(IOException::class.java) {
                         http.getServerVersion("""<root status_code="$code"></root>""")
                     }
                 )
@@ -105,8 +105,8 @@ class HostStatusTest {
     }
 
     @Test
-    fun `a root without a status is a NumberFormatException`() {
-        assertThrows(NumberFormatException::class.java) {
+    fun `a root without a status is a failed request`() {
+        assertThrows(IOException::class.java) {
             http.getServerVersion("<root><appversion>7.1.431.0</appversion></root>")
         }
     }

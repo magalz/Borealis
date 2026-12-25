@@ -23,7 +23,7 @@ import org.robolectric.shadows.ShadowLooper
 internal class TouchRig(width: Int = HD_WIDTH, height: Int = HD_HEIGHT) {
     private val application: Application = ApplicationProvider.getApplicationContext()
 
-    val connection = NvConnection(application, null, 0, "test", null, null, null)
+    val connection = NvConnection(application, null, 0, null, null, null)
     val view = View(application)
     val prefs = PreferenceConfiguration()
 

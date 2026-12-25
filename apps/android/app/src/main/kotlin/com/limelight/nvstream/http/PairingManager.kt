@@ -39,8 +39,6 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
         ALREADY_IN_PROGRESS,
     }
 
-    // Kept (BORE-178): the wrapped failure of a bad answer stays until BORE-185 handles it.
-    @Suppress("TooGenericExceptionThrown")
     private fun extractPlainCert(text: String): X509Certificate? {
         // Plaincert may be null if another client is already trying to pair
         val certText = NvHTTP.getXmlString(text, "plaincert", false)
@@ -51,7 +49,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
                 val cf = CertificateFactory.getInstance("X.509")
                 return cf.generateCertificate(ByteArrayInputStream(certBytes)) as X509Certificate?
             } catch (e: CertificateException) {
-                throw RuntimeException(e)
+                throw MalformedAnswerException("Malformed certificate in host response", e)
             }
         } else {
             return null
@@ -178,7 +176,11 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             hexToBytes(checkNotNull(NvHTTP.getXmlString(challengeResp, "challengeresponse", true)))
         val decServerChallengeResponse = decryptAes(encServerChallengeResponse, aesKey)
 
-        // These ranges can run past the end of a short answer: Arrays pads that with zeros.
+        if (decServerChallengeResponse.size < hashAlgo.hashLength) {
+            throw MalformedAnswerException("Short challenge response in host response")
+        }
+
+        // The challenge range can run past the end of a short answer: Arrays pads that with zeros.
         val serverResponse = Arrays.copyOfRange(decServerChallengeResponse, 0, hashAlgo.hashLength)
         val serverChallenge =
             Arrays.copyOfRange(
@@ -218,6 +220,9 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
         // Get the server's signed secret
         val serverSecretResp =
             hexToBytes(checkNotNull(NvHTTP.getXmlString(secretResp, "pairingsecret", true)))
+        if (serverSecretResp.size < SECRET_LENGTH) {
+            throw MalformedAnswerException("Short pairing secret in host response")
+        }
         val serverSecret = Arrays.copyOfRange(serverSecretResp, 0, SECRET_LENGTH)
         val serverSignature =
             Arrays.copyOfRange(serverSecretResp, SECRET_LENGTH, serverSecretResp.size)
@@ -330,18 +335,23 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
 
         private fun hexToBytes(s: String): ByteArray {
             val len = s.length
-            require(len % 2 == 0) { "Illegal string length: $len" }
+            if (len % 2 != 0) {
+                throw MalformedAnswerException("Illegal string length: $len")
+            }
 
             val data = ByteArray(len / 2)
             for (i in 0 until len step 2) {
-                // Character.digit is -1 for a character that is not a digit, where digitToInt
-                // throws
-                data[i / 2] =
-                    ((Character.digit(s[i], HEX_RADIX) shl NIBBLE_BITS) +
-                            Character.digit(s[i + 1], HEX_RADIX))
-                        .toByte()
+                data[i / 2] = ((hexDigit(s[i]) shl NIBBLE_BITS) + hexDigit(s[i + 1])).toByte()
             }
             return data
+        }
+
+        private fun hexDigit(digit: Char): Int {
+            val value = Character.digit(digit, HEX_RADIX)
+            if (value < 0) {
+                throw MalformedAnswerException("Malformed hex text in host response")
+            }
+            return value
         }
 
         private fun saltPin(salt: ByteArray, pin: String): ByteArray {
@@ -360,8 +370,6 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
             }
 
         // The three exceptions that the Java caught together are all GeneralSecurityExceptions.
-        // Kept (BORE-178): the wrapped failure of a bad answer stays until BORE-185 handles it.
-        @Suppress("TooGenericExceptionThrown")
         private fun verifySignature(
             data: ByteArray,
             signature: ByteArray,
@@ -373,7 +381,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
                 sig.update(data)
                 return sig.verify(signature)
             } catch (e: GeneralSecurityException) {
-                throw RuntimeException(e)
+                throw MalformedAnswerException("Unreadable signature or key in host response", e)
             }
         }
 

@@ -25,7 +25,6 @@ private class FailedConnection(
         ApplicationProvider.getApplicationContext<Application>(),
         null,
         0,
-        "test",
         null,
         null,
         null,

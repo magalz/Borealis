@@ -96,10 +96,9 @@ constructor(
     /** As the quit of the 12.2 app list, without its dialogs. */
     override suspend fun quit(hostId: String): QuitResult {
         val details = connection.lookup(hostId) ?: return QuitResult.Failed(null)
-        val uniqueId = connection.binder().uniqueId
         return withContext(io) {
             try {
-                if (clients.create(details, uniqueId).quitApp()) {
+                if (clients.create(details).quitApp()) {
                     QuitResult.Quit
                 } else {
                     QuitResult.Failed(null)

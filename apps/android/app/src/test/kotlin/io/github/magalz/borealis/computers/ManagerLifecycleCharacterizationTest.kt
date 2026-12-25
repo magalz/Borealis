@@ -5,12 +5,14 @@ import android.net.ConnectivityManager
 import com.google.common.truth.Truth.assertThat
 import com.limelight.computers.ComputerManagerService.ComputerManagerBinder
 import com.limelight.nvstream.http.ComputerDetails
+import com.limelight.nvstream.http.PairingManager
 import io.github.magalz.borealis.computerstore.DATABASE_NAME
 import io.github.magalz.borealis.computerstore.FIXTURE_HOSTS
-import io.github.magalz.borealis.computerstore.FIXTURE_UNIQUE_ID
 import io.github.magalz.borealis.computerstore.UNIQUE_ID_FILE
 import io.github.magalz.borealis.computerstore.computerDatabase
+import io.github.magalz.borealis.computerstore.fixtureBytes
 import io.github.magalz.borealis.computerstore.installFixture
+import io.github.magalz.borealis.crypto.TestIdentities
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,7 +33,8 @@ import org.robolectric.shadows.ShadowNetwork
  * four that pin the fixed behaviour: the service lists the saved hosts that it can read, leaves out
  * a row that it cannot and starts with no hosts when the list cannot be read (P12); a saved host
  * without an id is left out of the list and every other saved host stays (S12-16); and starting
- * polling without the discovery service fails before it changes anything (S12-17).
+ * polling without the discovery service fails before it changes anything (S12-17). The two tests of
+ * the client id file pin that the service has no client id of its own (BORE-186).
  */
 @RunWith(RobolectricTestRunner::class)
 class ManagerLifecycleCharacterizationTest {
@@ -53,24 +56,34 @@ class ManagerLifecycleCharacterizationTest {
     }
 
     @Test
-    fun `the client id is the one in the file that is there`() {
-        val idFile = File(rig.app.filesDir, UNIQUE_ID_FILE)
-        installFixture(UNIQUE_ID_FILE, idFile)
+    fun `a new install makes no client id file`() {
         rig.start()
 
-        assertThat(rig.binder.uniqueId).isEqualTo(FIXTURE_UNIQUE_ID)
+        assertThat(File(rig.app.filesDir, UNIQUE_ID_FILE).exists()).isFalse()
     }
 
     @Test
-    fun `a service without a client id file generates and keeps one`() {
+    fun `a poll leaves the client id file of an older install alone, and its PC stays paired`() {
+        // Part of an id, which the older version would replace with a new one.
+        val old = fixtureBytes(UNIQUE_ID_FILE).copyOf(5)
+        val idFile = File(rig.app.filesDir, UNIQUE_ID_FILE)
+        idFile.writeBytes(old)
+        val host = rig.reachable(GOOD_UUID, paired = true)
+        val certificate = TestIdentities.hostRsa.certificate
+        rig.seed(saved(GOOD_UUID, manual = host.address, cert = certificate))
         rig.start()
+        val updates = Updates()
 
-        val id = rig.binder.uniqueId
+        rig.binder.startPolling(updates)
+        updates.awaitState(ComputerDetails.State.ONLINE)
 
-        assertThat(id).matches("[0-9a-f]{16}")
-        assertThat(File(rig.app.filesDir, UNIQUE_ID_FILE).readText()).isEqualTo(id)
-        assertThat(log.lines()).contains("INFO: UID is ready")
-        assertThat(log.lines().filter { id in it }).isEmpty()
+        assertThat(idFile.readBytes()).isEqualTo(old)
+        val computer = checkNotNull(rig.binder.getComputer(GOOD_UUID))
+        assertThat(computer.pairState).isEqualTo(PairingManager.PairState.PAIRED)
+        assertThat(computer.serverCert).isEqualTo(certificate)
+        assertThat(rig.savedRows().single().serverCert).isEqualTo(certificate)
+        assertThat(host.requests.map { it.value("uniqueid") }.distinct())
+            .containsExactly("0123456789ABCDEF")
     }
 
     @Test

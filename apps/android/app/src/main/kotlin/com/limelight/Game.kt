@@ -298,7 +298,6 @@ class Game :
         const val EXTRA_HTTPS_PORT = "HttpsPort"
         const val EXTRA_APP_NAME = "AppName"
         const val EXTRA_APP_ID = "AppId"
-        const val EXTRA_UNIQUEID = "UniqueId"
         const val EXTRA_PC_UUID = "UUID"
         const val EXTRA_PC_NAME = "PcName"
         const val EXTRA_APP_HDR = "HDR"
@@ -307,6 +306,8 @@ class Game :
         // BOREALIS: true when the user chose Resume or Continue for the app that runs (Try again
         // asks instead); absent, as in an older shortcut, it is false (stream)
         const val EXTRA_RESUME_CHOSEN = "ResumeChosen"
+
+        internal const val STOP_THREAD_NAME = "Borealis stream stop"
 
         // The modifiers that start the chords of the client: Ctrl, Alt and Shift
         private const val CHORD_MODIFIERS =
@@ -781,7 +782,6 @@ class Game :
         val host = intent.getStringExtra(EXTRA_HOST)
         val port = intent.getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT)
         val httpsPort = intent.getIntExtra(EXTRA_HTTPS_PORT, 0) // 0 is treated as unknown
-        val uniqueId = intent.getStringExtra(EXTRA_UNIQUEID)
 
         // Initialize the connection
         conn =
@@ -789,7 +789,6 @@ class Game :
                 applicationContext,
                 ComputerDetails.AddressTuple(host, port),
                 httpsPort,
-                uniqueId,
                 config,
                 PlatformBinding.getCryptoProvider(this),
                 serverCert,
@@ -3418,7 +3417,7 @@ class Game :
         // thread to keep things smooth for the UI. Inside moonlight-common,
         // we prevent another thread from starting a connection before and
         // during the process of stopping this one.
-        object : Thread() {
+        object : Thread(STOP_THREAD_NAME) {
                 override fun run() {
                     try {
                         val stopStarted = System.nanoTime() // BOREALIS: leave log

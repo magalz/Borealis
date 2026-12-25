@@ -136,7 +136,6 @@ internal class FakeCmsBinder : CmsBinder {
         get() = log
 
     var listener: ComputerManagerListener? = null
-    override val uniqueId = "unique-id"
 
     /** The service's own details objects, by uuid. */
     val computers = mutableMapOf<String, ComputerDetails>()
@@ -287,7 +286,7 @@ internal class FakeHostClients(
     var failure: IOException? = null
     val created = mutableListOf<ComputerDetails>()
 
-    override fun create(details: ComputerDetails, uniqueId: String): HostClient {
+    override fun create(details: ComputerDetails): HostClient {
         failure?.let { throw it }
         created += details
         return client

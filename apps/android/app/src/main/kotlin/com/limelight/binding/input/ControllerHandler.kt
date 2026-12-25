@@ -84,8 +84,6 @@ class ControllerHandler(
     private val prefConfig: PreferenceConfiguration,
 ) : InputManager.InputDeviceListener, UsbDriverListener, GamepadChrome {
 
-    private val inputVector = Vector2d()
-
     // The main thread alone writes the first list. The second one is written by the threads of the
     // USB driver and by the main thread, so its writes are under inputLock.
     private val inputDeviceContexts = ContextList<InputDeviceContext>()
@@ -2080,10 +2078,13 @@ class ControllerHandler(
     private fun keyState(context: GenericControllerContext) =
         Triple(context.inputMap, context.leftTrigger, context.rightTrigger)
 
-    private fun populateCachedVector(x: Float, y: Float): Vector2d {
-        // Reinitialize our cached Vector2d object
-        inputVector.initialize(x, y)
-        return inputVector
+    private fun populateCachedVector(
+        context: GenericControllerContext,
+        x: Float,
+        y: Float,
+    ): Vector2d {
+        context.stickVector.initialize(x, y)
+        return context.stickVector
     }
 
     // A value past 1 would wrap in the short and flip the stick to the other side
@@ -2120,7 +2121,7 @@ class ControllerHandler(
         hatY: Float,
     ) {
         if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
-            val leftStickVector = populateCachedVector(lsX, lsY)
+            val leftStickVector = populateCachedVector(context, lsX, lsY)
 
             handleDeadZone(leftStickVector, context.leftStickDeadzoneRadius)
 
@@ -2129,7 +2130,7 @@ class ControllerHandler(
         }
 
         if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
-            val rightStickVector = populateCachedVector(rsX, rsY)
+            val rightStickVector = populateCachedVector(context, rsX, rsY)
 
             handleDeadZone(rightStickVector, context.rightStickDeadzoneRadius)
 
@@ -3566,14 +3567,14 @@ class ControllerHandler(
             return
         }
 
-        val leftStickVector = populateCachedVector(leftStickX, leftStickY)
+        val leftStickVector = populateCachedVector(context, leftStickX, leftStickY)
 
         handleDeadZone(leftStickVector, context.leftStickDeadzoneRadius)
 
         context.leftStickX = stickShort(leftStickVector.x)
         context.leftStickY = stickShort(-leftStickVector.y)
 
-        val rightStickVector = populateCachedVector(rightStickX, rightStickY)
+        val rightStickVector = populateCachedVector(context, rightStickX, rightStickY)
 
         handleDeadZone(rightStickVector, context.rightStickDeadzoneRadius)
 
@@ -3688,6 +3689,8 @@ class ControllerHandler(
         @JvmField var rightStickY: Short = 0x0000
         @JvmField var leftStickX: Short = 0x0000
         @JvmField var leftStickY: Short = 0x0000
+
+        @JvmField val stickVector = Vector2d()
 
         @JvmField var mouseEmulationActive = false
         @Volatile @JvmField var mouseEmulationLastInputMap = 0

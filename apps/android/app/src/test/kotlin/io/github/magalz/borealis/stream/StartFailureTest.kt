@@ -166,7 +166,6 @@ class StartFailureTest {
                 ApplicationProvider.getApplicationContext<Application>(),
                 ComputerDetails.AddressTuple("127.0.0.1", port),
                 port,
-                "id",
                 config,
                 crypto,
                 null,

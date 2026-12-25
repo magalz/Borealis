@@ -1460,8 +1460,8 @@ Steps:
    - Install the `main` build, with data. Pair one host and pin one shortcut, and
      note the settings. Install the phase build over it without clearing the data.
    - Expected: the saved hosts are still there and still paired, with no PIN asked.
-   - Expected: the client id is the same, as seen in Diagnostics or in the pairing
-     state on the host.
+   - Expected: the host still sees the same client. Its identity is the certificate;
+     since Sprint 18d the app neither reads nor sends a stored client id.
    - Expected: the settings (resolution, bitrate, frame pacing and the others) are
      unchanged.
    - Expected: the pinned shortcuts and the TV channel entries still start the right

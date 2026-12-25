@@ -8,11 +8,15 @@ import io.github.magalz.borealis.crypto.providerOf
 import java.io.File
 import java.security.cert.X509Certificate
 
-/** The id that every request carries, whatever id the caller passes to the constructor. */
+/** The id that every request carries. */
 internal const val UNIQUE_ID = "0123456789ABCDEF"
 
 /** The port of the plain HTTP server of a host. */
 internal const val HTTP_PORT = 47989
+
+/** A 503 whose Retry-After is a number that does not fit: the HTTP client reads it itself. */
+internal val UNREADABLE_RETRY_AFTER =
+    "HTTP/1.1 503 Busy\r\nRetry-After: 99999999999\r\nContent-Length: 0\r\n\r\n".toByteArray()
 
 /** The captures of real hosts in `core/tests/fixtures/luminalshine`. */
 internal object LuminalFixtures {
@@ -48,7 +52,6 @@ internal fun parsingClient(port: Int = HTTP_PORT, httpsPort: Int = 0): NvHTTP =
     NvHTTP(
         AddressTuple("192.0.2.1", port),
         httpsPort,
-        "ignored",
         null,
         providerOf(null, null, null),
     )
@@ -63,7 +66,6 @@ internal fun clientOf(
     NvHTTP(
         AddressTuple("127.0.0.1", host.httpPort),
         if (httpsKnown) host.httpsPort else 0,
-        "ignored",
         serverCert,
         provider,
     )

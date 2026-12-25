@@ -119,9 +119,6 @@ internal const val AVC_DECODER = "c2.test.avc.decoder"
 /** The connection starts and, this long after, the activity grabs the input. */
 internal const val GRAB_DELAY_MS = 500L
 
-/** The class names of the threads that `Game` starts: `Game$` and a number or a name. */
-private const val STOP_THREAD = "com.limelight.Game$"
-
 private const val STOP_WAIT_MS = 30_000L
 private const val GL_3_2 = 0x30002
 private const val HDR_NITS = 500f
@@ -410,8 +407,7 @@ internal class GameRig {
      * that a late record never lands in the next test.
      */
     fun awaitStop() {
-        val threads =
-            Thread.getAllStackTraces().keys.filter { it.javaClass.name.startsWith(STOP_THREAD) }
+        val threads = Thread.getAllStackTraces().keys.filter { it.name == Game.STOP_THREAD_NAME }
         for (thread in threads) {
             thread.join(STOP_WAIT_MS)
             check(!thread.isAlive) { "the thread that stops the connection did not end" }

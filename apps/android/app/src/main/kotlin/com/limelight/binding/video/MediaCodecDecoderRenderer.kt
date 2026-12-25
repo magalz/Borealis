@@ -110,11 +110,8 @@ class MediaCodecDecoderRenderer(
         HevcSpsMonitor.forDecoder(decoders.hevcDecoder, requestedHdr, BuildConfig.DEBUG)
     private val video = VideoStreamParameters()
     private val spsPatcher = H264SpsPatcher()
+    private val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
 
-    private val vpsBuffers = ArrayList<ByteArray>()
-    private val spsBuffers = ArrayList<ByteArray>()
-    private val ppsBuffers = ArrayList<ByteArray>()
-    private var submittedCsd = false
     // BOREALIS: setHdrMode (control stream thread) and setup each write one of currentHdrMetadata
     // and videoDecoder and read the other, so both are volatile: a stale read on both sides would
     // lose the HDR restart
@@ -175,9 +172,6 @@ class MediaCodecDecoderRenderer(
     private var choreographerHandlerThread: HandlerThread? = null
     private var choreographerHandler: Handler? = null
 
-    private var numSpsIn = 0
-    private var numPpsIn = 0
-    private var numVpsIn = 0
     private var numFramesIn = 0
     private var numFramesOut = 0
 
@@ -301,7 +295,7 @@ class MediaCodecDecoderRenderer(
         configuredFormat = format
 
         // After reconfiguration, we must resubmit CSD buffers
-        resetForNewCodec()
+        parameterSets.resetForNewCodec()
 
         // This will contain the actual accepted input format attributes
         inputFormat = requireDecoder().inputFormat
@@ -1294,53 +1288,6 @@ class MediaCodecDecoderRenderer(
         return fetchNextInputBuffer()
     }
 
-    /**
-     * Holds a parameter set of an IDR frame, to go to the codec together with the others, and says
-     * whether [type] was one. The H.264 SPS is patched for low latency on the way. Runs for every
-     * unit of an IDR frame.
-     */
-    private fun holdParameterSet(data: ByteArray?, length: Int, type: Int): Boolean {
-        if (
-            type == MoonBridge.BUFFER_TYPE_SPS &&
-                (video.videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0
-        ) {
-            // H264 SPS
-            numSpsIn++
-
-            // Batch this to submit together with other CSD per AOSP docs
-            spsBuffers.add(spsPatcher.patchH264Sps(data.orNpe("The decode unit data"), length))
-        } else if (type == MoonBridge.BUFFER_TYPE_VPS) {
-            numVpsIn++
-
-            // Batch this to submit together with other CSD per AOSP docs
-            vpsBuffers.add(copyUnit(data, length))
-        } else if (type == MoonBridge.BUFFER_TYPE_SPS) {
-            // Only the HEVC SPS hits this path (H.264 is handled above)
-            numSpsIn++
-
-            // Batch this to submit together with other CSD per AOSP docs
-            val naluBuffer = copyUnit(data, length)
-            // BOREALIS: HEVC SPS diagnostics
-            hevcSpsMonitor.onSps(naluBuffer, 0, naluBuffer.size)
-            spsBuffers.add(naluBuffer)
-        } else if (type == MoonBridge.BUFFER_TYPE_PPS) {
-            numPpsIn++
-
-            // Batch this to submit together with other CSD per AOSP docs
-            ppsBuffers.add(copyUnit(data, length))
-        } else {
-            return false
-        }
-        return true
-    }
-
-    /** A copy of the first [length] bytes of the data of a decode unit. */
-    private fun copyUnit(data: ByteArray?, length: Int): ByteArray {
-        val naluBuffer = ByteArray(length)
-        System.arraycopy(data.orNpe("The decode unit data"), 0, naluBuffer, 0, length)
-        return naluBuffer
-    }
-
     override fun submitDecodeUnit(
         decodeUnitData: ByteArray?,
         decodeUnitLength: Int,
@@ -1361,14 +1308,17 @@ class MediaCodecDecoderRenderer(
         val idrFrame = frameType == MoonBridge.FRAME_TYPE_IDR
 
         // IDR frames require special handling for CSD buffer submission
-        if (idrFrame && holdParameterSet(decodeUnitData, decodeUnitLength, decodeUnitType)) {
+        if (
+            idrFrame &&
+                parameterSets.holdParameterSet(decodeUnitData, decodeUnitLength, decodeUnitType)
+        ) {
             return MoonBridge.DR_OK
         }
 
         // The CSD goes alone before the host statistics and before the fetch of the frame's buffer,
         // which may clear submittedCsd by recovering the codec. This also tells the fused IDR case
         // that the CSD went already.
-        val csdAlone = idrFrame && submitsCsdAlone(fusedIdrFrame)
+        val csdAlone = idrFrame && parameterSets.submitsCsdAlone(fusedIdrFrame)
         val sent =
             (!csdAlone || submitCsdAlone()) &&
                 fetchFrameBuffer(frameHostProcessingLatency, receiveTimeUs, enqueueTimeUs) &&
@@ -1376,15 +1326,6 @@ class MediaCodecDecoderRenderer(
 
         return if (sent) MoonBridge.DR_OK else MoonBridge.DR_NEED_IDR
     }
-
-    /**
-     * Whether the CSD of an IDR frame goes in an input buffer of its own: for H.264 and HEVC, the
-     * first time and every time for a decoder that does not take fused IDR frames.
-     */
-    private fun submitsCsdAlone(fusedIdrFrame: Boolean): Boolean =
-        (video.videoFormat and
-            (MoonBridge.VIDEO_FORMAT_MASK_H264 or MoonBridge.VIDEO_FORMAT_MASK_H265)) != 0 &&
-            (!submittedCsd || !fusedIdrFrame)
 
     /**
      * Counts the host latency of a unit and fetches the input buffer of its frame. Answers false
@@ -1428,7 +1369,7 @@ class MediaCodecDecoderRenderer(
     private fun idrCodecFlags(csdAlone: Boolean): Int {
         // If we are using fused IDR frames, submit the CSD with each IDR frame
         if (fusedIdrFrame && !csdAlone) {
-            putCsd(requireInputBuffer())
+            parameterSets.putCsd(requireInputBuffer())
         }
 
         return MediaCodec.BUFFER_FLAG_KEY_FRAME
@@ -1479,14 +1420,14 @@ class MediaCodecDecoderRenderer(
         }
 
         // Submit all CSD when we receive the first non-CSD blob in an IDR frame
-        putCsd(requireInputBuffer())
+        parameterSets.putCsd(requireInputBuffer())
 
         if (!queueNextInputBuffer(0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
             return false
         }
 
         // Remember that we submitted CSD globally for this MediaCodec instance
-        markSubmitted()
+        parameterSets.markSubmitted()
 
         return finishBaselineHack()
     }
@@ -1495,50 +1436,10 @@ class MediaCodecDecoderRenderer(
     private fun fetchForCsd(): Boolean {
         // BOREALIS: an HDR restart clears the CSD in configureAndStartDecoder; restore
         // it and fetch once more to keep this IDR
-        snapshotTo(hdrRestartReuse)
-        return fetchNextInputBuffer() || (restoreFrom(hdrRestartReuse) && fetchNextInputBuffer())
+        parameterSets.snapshotTo(hdrRestartReuse)
+        return fetchNextInputBuffer() ||
+            (parameterSets.restoreFrom(hdrRestartReuse) && fetchNextInputBuffer())
     }
-
-    /** Puts the held VPS, SPS and PPS, in that order, into the input buffer. */
-    private fun putCsd(buffer: ByteBuffer) {
-        for (vpsBuffer in vpsBuffers) {
-            buffer.put(vpsBuffer)
-        }
-        for (spsBuffer in spsBuffers) {
-            buffer.put(spsBuffer)
-        }
-        for (ppsBuffer in ppsBuffers) {
-            buffer.put(ppsBuffer)
-        }
-    }
-
-    /** Forgets the held VPS, SPS and PPS. */
-    private fun clear() {
-        vpsBuffers.clear()
-        spsBuffers.clear()
-        ppsBuffers.clear()
-    }
-
-    /** A new or reconfigured codec has none of the parameter sets. */
-    private fun resetForNewCodec() {
-        submittedCsd = false
-        clear()
-    }
-
-    private fun markSubmitted() {
-        submittedCsd = true
-    }
-
-    private fun forgetSubmitted() {
-        submittedCsd = false
-    }
-
-    private fun snapshotTo(reuse: HdrRestartReuse) {
-        reuse.snapshot(vpsBuffers, spsBuffers, ppsBuffers)
-    }
-
-    private fun restoreFrom(reuse: HdrRestartReuse): Boolean =
-        reuse.restoreForRetry(vpsBuffers, spsBuffers, ppsBuffers)
 
     /** Replays the real SPS if the decoder got the baseline one; false when the replay failed. */
     private fun finishBaselineHack(): Boolean {
@@ -1549,7 +1450,7 @@ class MediaCodecDecoderRenderer(
         if (!replaySps()) {
             // The decoder still has the baseline SPS. Forget the CSD that went, so the next IDR
             // frame gets here again, fused decoders too: it says baseline again and replays
-            forgetSubmitted()
+            parameterSets.forgetSubmitted()
             return false
         }
 
@@ -1577,7 +1478,7 @@ class MediaCodecDecoderRenderer(
 
         // Reset CSD data for each IDR frame
         if (lastFrameNumber != frameNumber && frameType == MoonBridge.FRAME_TYPE_IDR) {
-            clear()
+            parameterSets.clear()
         }
 
         lastFrameNumber = frameNumber
@@ -1726,11 +1627,17 @@ class MediaCodecDecoderRenderer(
 
         /** How far the stream had got, as the first word of the text. */
         private fun errorStage(renderer: MediaCodecDecoderRenderer): String =
-            if (renderer.numVpsIn == 0 && renderer.numSpsIn == 0 && renderer.numPpsIn == 0) {
+            if (
+                renderer.parameterSets.numVpsIn == 0 &&
+                    renderer.parameterSets.numSpsIn == 0 &&
+                    renderer.parameterSets.numPpsIn == 0
+            ) {
                 "PreSPSError"
-            } else if (renderer.numSpsIn > 0 && renderer.numPpsIn == 0) {
+            } else if (
+                renderer.parameterSets.numSpsIn > 0 && renderer.parameterSets.numPpsIn == 0
+            ) {
                 "PrePPSError"
-            } else if (renderer.numPpsIn > 0 && renderer.numFramesIn == 0) {
+            } else if (renderer.parameterSets.numPpsIn > 0 && renderer.numFramesIn == 0) {
                 "PreIFrameError"
             } else if (renderer.numFramesIn > 0 && renderer.outputFormat == null) {
                 "PreOutputConfigError"
@@ -1803,7 +1710,7 @@ class MediaCodecDecoderRenderer(
             str += "FPS target: ${renderer.video.refreshRate}$DELIMITER"
             str += "Bitrate: ${renderer.prefs.bitrate} Kbps$DELIMITER"
             str +=
-                "CSD stats: ${renderer.numVpsIn}, ${renderer.numSpsIn}, ${renderer.numPpsIn}$DELIMITER"
+                "CSD stats: ${renderer.parameterSets.numVpsIn}, ${renderer.parameterSets.numSpsIn}, ${renderer.parameterSets.numPpsIn}$DELIMITER"
             str += "Frames in-out: ${renderer.numFramesIn}, ${renderer.numFramesOut}$DELIMITER"
             str +=
                 "Total frames received: ${renderer.globalVideoStats.totalFramesReceived}$DELIMITER"

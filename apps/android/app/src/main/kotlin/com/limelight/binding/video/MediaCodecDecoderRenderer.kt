@@ -1638,7 +1638,7 @@ class MediaCodecDecoderRenderer(
         }
 
         // Remember that we submitted CSD globally for this MediaCodec instance
-        submittedCsd = true
+        markSubmitted()
 
         return finishBaselineHack()
     }
@@ -1647,10 +1647,8 @@ class MediaCodecDecoderRenderer(
     private fun fetchForCsd(): Boolean {
         // BOREALIS: an HDR restart clears the CSD in configureAndStartDecoder; restore
         // it and fetch once more to keep this IDR
-        hdrRestartReuse.snapshot(vpsBuffers, spsBuffers, ppsBuffers)
-        return fetchNextInputBuffer() ||
-            (hdrRestartReuse.restoreForRetry(vpsBuffers, spsBuffers, ppsBuffers) &&
-                fetchNextInputBuffer())
+        snapshotTo(hdrRestartReuse)
+        return fetchNextInputBuffer() || (restoreFrom(hdrRestartReuse) && fetchNextInputBuffer())
     }
 
     /** Puts the held VPS, SPS and PPS, in that order, into the input buffer. */
@@ -1679,6 +1677,29 @@ class MediaCodecDecoderRenderer(
         clear()
     }
 
+    private fun markSubmitted() {
+        submittedCsd = true
+    }
+
+    private fun forgetSubmitted() {
+        submittedCsd = false
+    }
+
+    private fun snapshotTo(reuse: HdrRestartReuse) {
+        reuse.snapshot(vpsBuffers, spsBuffers, ppsBuffers)
+    }
+
+    private fun restoreFrom(reuse: HdrRestartReuse): Boolean =
+        reuse.restoreForRetry(vpsBuffers, spsBuffers, ppsBuffers)
+
+    private fun endBaselineHack() {
+        needsBaselineSpsHack = false
+    }
+
+    private fun forgetSavedSps() {
+        savedSps = null
+    }
+
     /** Replays the real SPS if the decoder got the baseline one; false when the replay failed. */
     private fun finishBaselineHack(): Boolean {
         if (!needsBaselineSpsHack) {
@@ -1688,11 +1709,11 @@ class MediaCodecDecoderRenderer(
         if (!replaySps()) {
             // The decoder still has the baseline SPS. Forget the CSD that went, so the next IDR
             // frame gets here again, fused decoders too: it says baseline again and replays
-            submittedCsd = false
+            forgetSubmitted()
             return false
         }
 
-        needsBaselineSpsHack = false
+        endBaselineHack()
         LimeLog.info("SPS replay complete")
         return true
     }
@@ -1792,7 +1813,7 @@ class MediaCodecDecoderRenderer(
         }
 
         // No need for the SPS anymore
-        savedSps = null
+        forgetSavedSps()
         return true
     }
 

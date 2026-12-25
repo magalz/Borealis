@@ -1,5 +1,6 @@
 package com.limelight.binding.video
 
+import android.media.MediaCodecInfo.CodecProfileLevel
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration.FormatOption
@@ -264,6 +265,40 @@ class RendererSubmitHevcAndAv1Test : RendererTestBase() {
         }
     }
 
+    @Test
+    fun `the HEVC SPS diagnostics know the decoder and whether HDR was asked for`() {
+        fun warnings(profile: Int, hdr: Boolean): List<String> {
+            install(
+                codec("vendor.test.avc.decoder") { mime = "video/avc" },
+                codec("c2.test.hevc.decoder") {
+                    mime = "video/hevc"
+                    profiles = listOf(profile)
+                },
+            )
+            val renderer = renderer(hdr = hdr)
+            assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H265)).isEqualTo(0)
+            val written = videoRecords().size
+
+            renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_SPS, SPS_10_BIT))
+
+            return videoRecords()
+                .drop(written)
+                .map { it.message }
+                .filter { "Main10" in it || "did not request HDR" in it }
+                .filterNot { it.startsWith("HEVC SPS:") }
+        }
+
+        assertThat(warnings(CodecProfileLevel.HEVCProfileMain10, hdr = true)).isEmpty()
+        assertThat(warnings(CodecProfileLevel.HEVCProfileMain, hdr = false))
+            .containsExactly(
+                "the stream is 10-bit but the decoder does not declare HEVC Main10: " +
+                    "expect a black screen or wrong colours",
+                "the session did not request HDR but the HEVC stream is 10-bit " +
+                    "(the host may be sending 10-bit SDR)",
+            )
+            .inOrder()
+    }
+
     // AV1
 
     @Test
@@ -305,6 +340,9 @@ class RendererSubmitHevcAndAv1Test : RendererTestBase() {
     }
 
     private companion object {
+        // An SPS of a Main10 stream: 1920 x 1080, 4:2:0, 10 bits in both planes.
+        const val SPS_10_BIT = "0000000142010102200000030090000003000003005da003c08010e4d960"
+
         val DEFAULT_ORDER =
             listOf(
                 MoonBridge.BUFFER_TYPE_VPS,

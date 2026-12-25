@@ -47,6 +47,7 @@ import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -200,6 +201,7 @@ constructor(
                 .connectTimeout(LONG_CONNECTION_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
                 .proxy(Proxy.NO_PROXY)
                 .fastFallback(false)
+                .addInterceptor(unreadableHeaders)
                 .build()
 
         httpClientShortConnectTimeout =
@@ -727,7 +729,7 @@ constructor(
         if (
             serverVersionSplit.size != SERVER_VERSION_PARTS || numbers.size != SERVER_VERSION_PARTS
         ) {
-            throw MalformedAnswerException("Malformed server version field: $serverVersion")
+            throw malformedValue("appversion")
         }
         return numbers.toIntArray()
     }
@@ -931,6 +933,16 @@ constructor(
         @Suppress("VarCouldBeVal") private var verbose = BuildConfig.DEBUG
 
         private val hexArray = "0123456789ABCDEF".toCharArray()
+
+        // OkHttp reads some headers itself: a Retry-After that does not fit in an Int comes out of
+        // execute() as a NumberFormatException.
+        private val unreadableHeaders = Interceptor { chain ->
+            try {
+                chain.proceed(chain.request())
+            } catch (e: NumberFormatException) {
+                throw MalformedAnswerException("Malformed header in host response", e)
+            }
+        }
 
         // Kept (BORE-178): the RuntimeException wraps a trust manager failure that can happen.
         @Suppress("TooGenericExceptionThrown")

@@ -38,7 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * `handleMotionEvent` and `handleAxisSet`: sticks to signed shorts, triggers to bytes, the hat to
+ * `handleMotionEvent` and `applyAxes`: sticks to signed shorts, triggers to bytes, the hat to
  * the D-pad, the deadzones, and which axes a context reads. Events of device id 0 reach the default
  * context, which reads the left stick from X and Y, the right stick from Z and RZ, the triggers
  * from BRAKE and GAS and the hat from HAT_X and HAT_Y; it has a stick deadzone from the setting and

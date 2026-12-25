@@ -632,6 +632,47 @@ class AxesCharacterizationTest {
     }
 
     @Test
+    fun `a stick or a trigger pair that has only its other axis is not read either`() {
+        val half =
+            rig.addPad(
+                7,
+                fields =
+                    mapOf(
+                        "leftStickXAxis" to -1,
+                        "leftStickYAxis" to AXIS_Y,
+                        "rightStickXAxis" to AXIS_Z,
+                        "rightStickYAxis" to -1,
+                        "leftTriggerAxis" to -1,
+                        "rightTriggerAxis" to AXIS_GAS,
+                        "leftStickX" to 111.toShort(),
+                        "leftStickY" to 222.toShort(),
+                        "rightStickX" to 333.toShort(),
+                        "rightStickY" to 444.toShort(),
+                        "leftTrigger" to 5.toByte(),
+                        "rightTrigger" to 6.toByte(),
+                    ),
+            )
+
+        half.motion(mapOf(AXIS_Y to 1f, AXIS_Z to 1f, AXIS_GAS to 1f))
+
+        assertThat(rig.packets.last())
+            .isEqualTo(
+                Sent(
+                    0,
+                    1,
+                    0,
+                    leftTrigger = 5,
+                    rightTrigger = 6,
+                    leftStickX = 111,
+                    leftStickY = 222,
+                    rightStickX = 333,
+                    rightStickY = 444,
+                )
+            )
+        assertThat(half.getBoolean("rightTriggerAxisUsed")).isFalse()
+    }
+
+    @Test
     fun `a context with no hat axes keeps the D-pad keys through a motion event`() {
         val noHat = rig.addPad(7)
 

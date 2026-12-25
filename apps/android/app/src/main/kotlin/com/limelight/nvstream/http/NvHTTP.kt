@@ -43,7 +43,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import org.xmlpull.v1.XmlPullParserException
 
-// Kept (BORE-214): the 32 functions that are not private are the API of one host.
+// Kept (BORE-214): the functions that are not private are the API of one host.
 @Suppress("TooManyFunctions")
 class NvHTTP
 @Throws(IOException::class)

@@ -351,10 +351,39 @@ class ManagerRule : ExternalResource() {
      * Whether any thread holds the lock that lets one thread at a time bind the process to a
      * network. The service keeps it private: this reads the field.
      */
-    fun defaultNetworkLockIsHeld(): Boolean {
-        val field = ComputerManagerService::class.java.getDeclaredField("defaultNetworkLock")
+    fun defaultNetworkLockIsHeld(): Boolean =
+        (serviceState("externalAddress", "defaultNetworkLock") as ReentrantLock).isLocked
+
+    /** The connection to the saved list that the service holds: this reads the private fields. */
+    fun database(): SQLiteDatabase {
+        val manager = serviceState("database", "dbManager")
+        val field = ComputerDatabaseManager::class.java.getDeclaredField("computerDb")
         field.isAccessible = true
-        return (field.get(service) as ReentrantLock).isLocked
+        return field.get(manager) as SQLiteDatabase
+    }
+
+    /**
+     * The value of the private field [name], which the service has, or the object that the service
+     * holds in its field [owner]. It fails when none of the two, or both, have the field.
+     */
+    private fun serviceState(owner: String, name: String): Any {
+        val part =
+            ComputerManagerService::class
+                .java
+                .declaredFields
+                .singleOrNull { it.name == owner }
+                ?.apply { isAccessible = true }
+                ?.get(service)
+        val (holder, field) =
+            listOfNotNull(service, part)
+                .mapNotNull { holder ->
+                    holder.javaClass.declaredFields
+                        .singleOrNull { it.name == name }
+                        ?.let { holder to it }
+                }
+                .single()
+        field.isAccessible = true
+        return checkNotNull(field.get(holder))
     }
 
     /** The discovery listeners that the platform holds for the service type. */

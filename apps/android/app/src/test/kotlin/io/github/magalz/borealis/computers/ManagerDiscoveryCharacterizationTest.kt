@@ -3,6 +3,7 @@ package io.github.magalz.borealis.computers
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkInfo
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
@@ -14,6 +15,7 @@ import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.nvhttp.NvFakeHost
 import io.github.magalz.borealis.testing.LimeLogCapture
 import io.github.magalz.borealis.testing.lines
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Before
@@ -25,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkInfo
 
 /**
  * What the inherited `ComputerManagerService` does with a host that mDNS finds: it adds it, and on
@@ -381,6 +384,49 @@ class ManagerDiscoveryCharacterizationTest {
         assertThat(rig.defaultNetworkLockIsHeld()).isFalse()
     }
 
+    @Test
+    fun `the process is freed from its network while the lock is still held`() {
+        val held = CopyOnWriteArrayList<Boolean>()
+        platform.beforeUnbind = { held += rig.defaultNetworkLockIsHeld() }
+
+        resolveWhileFailing(null, rig.reachable(UUID_1))
+
+        assertThat(held).containsExactly(true)
+    }
+
+    @Test
+    fun `a network that the platform refuses to bind gets no STUN request`() {
+        platform.refusing = true
+
+        resolveWhileFailing(null, rig.reachable(UUID_1))
+
+        assertThat(ShadowStunMoonBridge.requests).isEmpty()
+        assertThat(checkNotNull(rig.binder.getComputer(UUID_1)).remoteAddress).isNull()
+    }
+
+    @Test
+    fun `a network whose capabilities are not known is passed over`() {
+        val host = rig.reachable(UUID_1)
+        val info =
+            ShadowNetworkInfo.newInstance(
+                NetworkInfo.DetailedState.CONNECTED,
+                ConnectivityManager.TYPE_ETHERNET,
+                0,
+                true,
+                true,
+            )
+        connectivity.addNetwork(ShadowNetwork.newInstance(UNKNOWN_ID), info)
+        val under = vpn(LATER_ID to NetworkCapabilities.TRANSPORT_WIFI).single()
+        ShadowStunMoonBridge.answer = STUN_ANSWER
+        rig.start()
+        rig.binder.startPolling(Updates())
+
+        rig.findAndResolve("Den PC", "127.0.0.1", host.httpPort)
+        rig.awaitAdds()
+
+        assertThat(ShadowStunMoonBridge.requests.single().boundNetwork).isSameInstanceAs(under)
+    }
+
     private fun boundNetwork(): Network? =
         rig.app.getSystemService(ConnectivityManager::class.java).boundNetworkForProcess
 
@@ -392,6 +438,10 @@ class ManagerDiscoveryCharacterizationTest {
         const val VPN_ID = 17
         const val WIFI_ID = 1
         const val CELLULAR_ID = 0
+
+        // The platform lists the networks by their ids.
+        const val UNKNOWN_ID = 2
+        const val LATER_ID = 3
 
         // Loopback, so that polling it reaches no host.
         const val STUN_ANSWER = "127.0.0.2"

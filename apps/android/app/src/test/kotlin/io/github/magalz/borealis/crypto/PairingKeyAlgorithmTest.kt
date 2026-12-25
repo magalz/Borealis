@@ -3,6 +3,7 @@ package io.github.magalz.borealis.crypto
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.http.PairingManager.PairState
 import java.io.Closeable
+import java.io.IOException
 import java.security.NoSuchAlgorithmException
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -41,7 +42,7 @@ class PairingKeyAlgorithmTest {
         val host = host(TestIdentities.hostDsa)
         val rig = PairingRig(host)
 
-        val error = assertThrows(RuntimeException::class.java) { rig.pair() }
+        val error = assertThrows(IOException::class.java) { rig.pair() }
 
         assertThat(error).hasCauseThat().isInstanceOf(NoSuchAlgorithmException::class.java)
         assertThat(error).hasCauseThat().hasMessageThat().isEqualTo("Unhandled key algorithm: DSA")

@@ -19,8 +19,8 @@ internal class GameAwaitStopTest : GameTestBase() {
             rig.game.stopConnectionThen {}
 
             val stopping =
-                Thread.getAllStackTraces().keys.filter {
-                    it.name == "Borealis stream stop" && it.isAlive
+                Thread.getAllStackTraces().keys.filter { found ->
+                    found.name == "Borealis stream stop" && found.isAlive
                 }
             assertThat(stopping).hasSize(1)
         }

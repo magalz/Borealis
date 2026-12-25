@@ -407,8 +407,7 @@ internal class GameRig {
      * that a late record never lands in the next test.
      */
     fun awaitStop() {
-        val threads =
-            Thread.getAllStackTraces().keys.filter { it.name == Game.STOP_THREAD_NAME }
+        val threads = Thread.getAllStackTraces().keys.filter { it.name == Game.STOP_THREAD_NAME }
         for (thread in threads) {
             thread.join(STOP_WAIT_MS)
             check(!thread.isAlive) { "the thread that stops the connection did not end" }

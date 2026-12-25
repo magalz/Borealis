@@ -403,7 +403,11 @@ class MediaCodecDecoderRenderer(
                 ERROR_AVC_UNAVAILABLE
             }
             else -> {
-                applyDecoderQuirks(mimeType, selectedDecoderInfo)
+                applyDecoderQuirks(
+                    mimeType,
+                    selectedDecoderInfo.name,
+                    decoders.refFrameInvalidationFor(mimeType),
+                )
 
                 adaptivePlayback =
                     MediaCodecHelper.decoderSupportsAdaptivePlayback(selectedDecoderInfo, mimeType)
@@ -431,26 +435,27 @@ class MediaCodecDecoderRenderer(
             }
         }
 
-    private fun applyDecoderQuirks(mimeType: String, selectedDecoderInfo: MediaCodecInfo) {
+    private fun applyDecoderQuirks(
+        mimeType: String,
+        decoderName: String,
+        refFrameInvalidation: Boolean,
+    ) {
         when (mimeType) {
             MIME_AVC -> {
                 // These fixups only apply to H264 decoders
-                needsBaselineSpsHack =
-                    MediaCodecHelper.decoderNeedsBaselineSpsHack(selectedDecoderInfo.name)
+                needsBaselineSpsHack = MediaCodecHelper.decoderNeedsBaselineSpsHack(decoderName)
                 constrainedHighProfile =
-                    MediaCodecHelper.decoderNeedsConstrainedHighProfile(selectedDecoderInfo.name)
+                    MediaCodecHelper.decoderNeedsConstrainedHighProfile(decoderName)
                 if (needsBaselineSpsHack) {
-                    LimeLog.info("Decoder " + selectedDecoderInfo.name + " needs baseline SPS hack")
+                    LimeLog.info("Decoder " + decoderName + " needs baseline SPS hack")
                 }
                 if (constrainedHighProfile) {
-                    LimeLog.info(
-                        "Decoder " + selectedDecoderInfo.name + " needs constrained high profile"
-                    )
+                    LimeLog.info("Decoder " + decoderName + " needs constrained high profile")
                 }
 
-                refFrameInvalidationActive = decoders.refFrameInvalidationFor(mimeType)
+                refFrameInvalidationActive = refFrameInvalidation
             }
-            else -> refFrameInvalidationActive = decoders.refFrameInvalidationFor(mimeType)
+            else -> refFrameInvalidationActive = refFrameInvalidation
         }
     }
 
@@ -1515,7 +1520,7 @@ class MediaCodecDecoderRenderer(
         // The CSD goes alone before the host statistics and before the fetch of the frame's buffer,
         // which may clear submittedCsd by recovering the codec. This also tells the fused IDR case
         // that the CSD went already.
-        val csdAlone = idrFrame && submitsCsdAlone()
+        val csdAlone = idrFrame && submitsCsdAlone(fusedIdrFrame)
         val sent =
             (!csdAlone || submitCsdAlone()) &&
                 fetchFrameBuffer(frameHostProcessingLatency, receiveTimeUs, enqueueTimeUs) &&
@@ -1528,7 +1533,7 @@ class MediaCodecDecoderRenderer(
      * Whether the CSD of an IDR frame goes in an input buffer of its own: for H.264 and HEVC, the
      * first time and every time for a decoder that does not take fused IDR frames.
      */
-    private fun submitsCsdAlone(): Boolean =
+    private fun submitsCsdAlone(fusedIdrFrame: Boolean): Boolean =
         (video.videoFormat and
             (MoonBridge.VIDEO_FORMAT_MASK_H264 or MoonBridge.VIDEO_FORMAT_MASK_H265)) != 0 &&
             (!submittedCsd || !fusedIdrFrame)
@@ -1575,7 +1580,7 @@ class MediaCodecDecoderRenderer(
     private fun idrCodecFlags(csdAlone: Boolean): Int {
         // If we are using fused IDR frames, submit the CSD with each IDR frame
         if (fusedIdrFrame && !csdAlone) {
-            putCsd()
+            putCsd(requireInputBuffer())
         }
 
         return MediaCodec.BUFFER_FLAG_KEY_FRAME
@@ -1626,7 +1631,7 @@ class MediaCodecDecoderRenderer(
         }
 
         // Submit all CSD when we receive the first non-CSD blob in an IDR frame
-        putCsd()
+        putCsd(requireInputBuffer())
 
         if (!queueNextInputBuffer(0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
             return false
@@ -1649,15 +1654,15 @@ class MediaCodecDecoderRenderer(
     }
 
     /** Puts the held VPS, SPS and PPS, in that order, into the input buffer. */
-    private fun putCsd() {
+    private fun putCsd(buffer: ByteBuffer) {
         for (vpsBuffer in vpsBuffers) {
-            requireInputBuffer().put(vpsBuffer)
+            buffer.put(vpsBuffer)
         }
         for (spsBuffer in spsBuffers) {
-            requireInputBuffer().put(spsBuffer)
+            buffer.put(spsBuffer)
         }
         for (ppsBuffer in ppsBuffers) {
-            requireInputBuffer().put(ppsBuffer)
+            buffer.put(ppsBuffer)
         }
     }
 

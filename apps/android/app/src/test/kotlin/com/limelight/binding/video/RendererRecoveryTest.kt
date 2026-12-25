@@ -516,6 +516,29 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(events<CodecEvent.Queued>()).isEmpty()
     }
 
+    @Test
+    fun `the parameter sets held before a restart are not sent after it`() {
+        install(
+            codec("vendor.test.avc.decoder") { mime = "video/avc" },
+            codec("c2.test.hevc.decoder") { mime = "video/hevc" },
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H265)).isEqualTo(0)
+        renderer.begin()
+        renderer.metByRendererThread(recoverable)
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_VPS, "00000001 4001"))
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_SPS, "00000001 4201"))
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_PPS, "00000001 4401"))
+        assertThat(renderer.submit(idrSlice())).isEqualTo(MoonBridge.DR_NEED_IDR)
+
+        // The same frame number, so nothing but the restart can have cleared the lists.
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_PPS, "00000001 4401 c172"))
+        assertThat(renderer.submit(idrSlice())).isEqualTo(MoonBridge.DR_OK)
+
+        assertThat(events<CodecEvent.Queued>().first().hex)
+            .isEqualTo(hex(bytes("00000001 4401 c172")))
+    }
+
     // The records of the recoveries
 
     private fun assertRecord(level: LogLevel, message: String, thrown: String) {

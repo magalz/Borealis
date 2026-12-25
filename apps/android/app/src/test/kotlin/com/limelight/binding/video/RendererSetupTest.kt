@@ -259,6 +259,23 @@ class RendererSetupTest : RendererTestBase() {
         }
     }
 
+    @Test
+    fun `an HEVC or AV1 setup leaves the H264 fixups of the last setup as they were`() {
+        install(avc(), hevc(), av1())
+        val renderer = renderer(prefs { videoFormat = FormatOption.FORCE_AV1 })
+
+        for (format in listOf(MoonBridge.VIDEO_FORMAT_H265, MoonBridge.VIDEO_FORMAT_AV1_MAIN8)) {
+            assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
+            renderer.writeMember("needsBaselineSpsHack", true)
+            renderer.writeMember("constrainedHighProfile", true)
+
+            assertThat(renderer.prepare(format)).isEqualTo(0)
+
+            assertThat(renderer.readMember<Boolean>("needsBaselineSpsHack")).isTrue()
+            assertThat(renderer.readMember<Boolean>("constrainedHighProfile")).isTrue()
+        }
+    }
+
     // The reference frame invalidation of the stream, from the decoder of its codec
 
     private fun invalidationActive(renderer: MediaCodecDecoderRenderer): Boolean =

@@ -2,6 +2,7 @@ package com.limelight.binding.video
 
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
+import java.nio.ByteBuffer
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.robolectric.util.ReflectionHelpers
@@ -358,6 +359,42 @@ class RendererSubmitH264Test : RendererTestBase() {
         // Not High, so no constraint flags either.
         val replayed = patched.copy(profile = 77)
         assertThat(queued()[1].hex).isEqualTo(hex(bytes("00000001 67") + replayed.nal().drop(5)))
+    }
+
+    @Test
+    fun `a replay that failed sends the SPS of the real profile at the retry`() {
+        val renderer = h264("omx.intel.avc.decoder")
+        ShadowRecordingVideoCodec.failAfter(CodecPoint.QUEUE_INPUT, 1) {
+            codecException(errorCode = -3, actionCode = ACTION_TRANSIENT)
+        }
+        assertThat(renderer.sendIdr(original.nal(), number = 1).last())
+            .isEqualTo(MoonBridge.DR_NEED_IDR)
+
+        renderer.sendIdr(original.nal(), number = 2)
+
+        val replay = bytes("00000001 67") + patched.copy(constraintSets = setOf(4, 5)).nal().drop(5)
+        assertThat(queued()[2].hex).isEqualTo(hex(replay))
+    }
+
+    @Test
+    fun `the header of the replay is in the buffer before a missing SPS fails it`() {
+        val renderer = h264("omx.intel.avc.decoder")
+        renderer.submit(h264Pps())
+
+        val thrown = assertThrows(NullPointerException::class.java) { renderer.submit(idrSlice()) }
+
+        assertThat(thrown).hasMessageThat().isEqualTo("The saved SPS is not available")
+        val held = ReflectionHelpers.getField<ByteBuffer>(renderer, "nextInputBuffer")
+        assertThat(held.position()).isEqualTo(5)
+    }
+
+    @Test
+    fun `the parameter sets of a first IDR frame numbered 0 are all held`() {
+        val renderer = h264()
+
+        renderer.sendIdr(original.nal(), number = 0)
+
+        assertThat(queued().first().hex).isEqualTo(hex(patched.nal() + pps))
     }
 
     // A unit the native layer sent without its data

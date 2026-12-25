@@ -2,6 +2,7 @@ package io.github.magalz.borealis.computers
 
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.http.ComputerDetails
+import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import io.github.magalz.borealis.crypto.TestIdentities
 import io.github.magalz.borealis.nvhttp.HostReply
 import java.util.concurrent.CountDownLatch
@@ -79,10 +80,14 @@ class ManagerPollDetailsCharacterizationTest {
 
         rig.binder.addComputerBlocking(details)
 
-        awaitUntil("the polls of both addresses") { ShadowPolledNvHttp.polls.size >= FIRST_POLLS }
-        val first = ShadowPolledNvHttp.polls.take(FIRST_POLLS)
-        assertThat(first.single { "${active.address}" in it.thread }.likelyOnline).isTrue()
-        assertThat(first.single { "${other.address}" in it.thread }.likelyOnline).isFalse()
+        fun polls(address: AddressTuple) =
+            ShadowPolledNvHttp.polls.filter { "$address" in it.thread }.map { it.likelyOnline }
+        // The poll of the other address is not waited for, so it may still be on its way.
+        awaitUntil("a poll of each address") {
+            polls(active.address).isNotEmpty() && polls(other.address).isNotEmpty()
+        }
+        assertThat(polls(active.address).distinct()).containsExactly(true)
+        assertThat(polls(other.address).distinct()).containsExactly(false)
     }
 
     @Test
@@ -148,6 +153,5 @@ class ManagerPollDetailsCharacterizationTest {
     private companion object {
         const val UUID_1 = "00000000-0000-0000-0000-0000000000d1"
         const val ADDRESSES = 4
-        const val FIRST_POLLS = 2
     }
 }

@@ -32,7 +32,6 @@ import io.github.magalz.borealis.stream.PerfSnapshots
 import io.github.magalz.borealis.stream.PerfWindow
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -66,7 +65,6 @@ private const val EXCEPTION_REPORT_DELAY_MS = 3000
 private const val OUTPUT_BUFFER_QUEUE_LIMIT = 2
 
 internal const val MAX_AVC_DIMENSION = 4096
-private const val HDR_STATIC_INFO_SIZE = 25
 private const val INPUT_BUFFER_TIMEOUT_US = 10000L
 private const val OUTPUT_BUFFER_TIMEOUT_US = 50000L
 private const val QUIESCE_WAIT_MS = 1000L
@@ -97,7 +95,7 @@ private const val ERROR_CONFIGURATION_FAILED = -5
 
 internal const val MIME_AVC = "video/avc"
 internal const val MIME_HEVC = "video/hevc"
-private const val MIME_AV1 = "video/av01"
+internal const val MIME_AV1 = "video/av01"
 
 // LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
 @Suppress("LargeClass", "TooManyFunctions")
@@ -119,6 +117,7 @@ class MediaCodecDecoderRenderer(
     // BOREALIS: HEVC SPS diagnostics
     private val hevcSpsMonitor =
         HevcSpsMonitor.forDecoder(decoders.hevcDecoder, requestedHdr, BuildConfig.DEBUG)
+    private val video = VideoStreamParameters()
 
     private val vpsBuffers = ArrayList<ByteArray>()
     private val spsBuffers = ArrayList<ByteArray>()
@@ -138,9 +137,6 @@ class MediaCodecDecoderRenderer(
     private var fusedIdrFrame = false
     private var constrainedHighProfile = false
     private var refFrameInvalidationActive = false
-    private var initialWidth = 0
-    private var initialHeight = 0
-    private var videoFormat = 0
     private var renderTarget: SurfaceHolder? = null
     @Volatile private var stopping = false
     private var reportedCrash = false
@@ -185,7 +181,6 @@ class MediaCodecDecoderRenderer(
     private var gotFrameNumber = false
     private var lastFrameNumber = 0
     private var baseTimestampUs = 0L
-    private var refreshRate = 0
 
     private val outputBufferQueue = LinkedBlockingQueue<Int>()
     // BOREALIS: input timestamps of the frames in the decoder, guarded by its own monitor
@@ -252,7 +247,7 @@ class MediaCodecDecoderRenderer(
     }
 
     // BOREALIS: the name of the decoder of the active video format, for Session info (stream.perf)
-    fun getDecoderName(): String? = decoders.nameFor(videoFormat)
+    fun getDecoderName(): String? = decoders.nameFor(video.videoFormat)
 
     // BOREALIS: the source belongs to the stream activity and runs on the native video submit
     // thread: one that throws has no delay to show, and its failure is logged once, not thrown into
@@ -299,72 +294,7 @@ class MediaCodecDecoderRenderer(
     }
 
     fun getActiveVideoFormat(): Int {
-        return videoFormat
-    }
-
-    private fun createBaseMediaFormat(
-        mimeType: String,
-        adaptivePlayback: Boolean,
-        colorRange: Int,
-        colorSpace: Int,
-    ): MediaFormat {
-        val format = MediaFormat.createVideoFormat(mimeType, initialWidth, initialHeight)
-
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, refreshRate)
-
-        // Populate keys for adaptive playback
-        if (adaptivePlayback) {
-            format.setInteger(MediaFormat.KEY_MAX_WIDTH, initialWidth)
-            format.setInteger(MediaFormat.KEY_MAX_HEIGHT, initialHeight)
-        }
-
-        format.setInteger(
-            MediaFormat.KEY_COLOR_RANGE,
-            if (colorRange == MoonBridge.COLOR_RANGE_FULL) {
-                MediaFormat.COLOR_RANGE_FULL
-            } else {
-                MediaFormat.COLOR_RANGE_LIMITED
-            },
-        )
-
-        // If the stream is HDR-capable, the decoder will detect transitions in color standards
-        // rather than us hardcoding them into the MediaFormat.
-        if ((getActiveVideoFormat() and MoonBridge.VIDEO_FORMAT_MASK_10BIT) == 0) {
-            // Set color format keys when not in HDR mode, since we know they won't change
-            format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            when (colorSpace) {
-                MoonBridge.COLORSPACE_REC_709 ->
-                    format.setInteger(
-                        MediaFormat.KEY_COLOR_STANDARD,
-                        MediaFormat.COLOR_STANDARD_BT709,
-                    )
-            }
-        }
-
-        return format
-    }
-
-    private fun hdrStaticInfo(metadata: ByteArray): ByteBuffer {
-        val hdrStaticInfo = ByteBuffer.allocate(HDR_STATIC_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN)
-        val hdrMetadata = ByteBuffer.wrap(metadata).order(ByteOrder.LITTLE_ENDIAN)
-
-        // Create a HDMI Dynamic Range and Mastering InfoFrame as defined by CTA-861.3
-        hdrStaticInfo.put(0.toByte()) // Metadata type
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // RX
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // RY
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // GX
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // GY
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // BX
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // BY
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // White X
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // White Y
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max mastering luminance
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Min mastering luminance
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max content luminance
-        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max frame average luminance
-
-        hdrStaticInfo.rewind()
-        return hdrStaticInfo
+        return video.videoFormat
     }
 
     private fun configureAndStartDecoder(format: MediaFormat) {
@@ -460,7 +390,7 @@ class MediaCodecDecoderRenderer(
     }
 
     fun initializeDecoder(throwOnCodecError: Boolean): Int {
-        val mimeType = activeMimeType()
+        val mimeType = video.activeMimeType()
         val selectedDecoderInfo = mimeType?.let { decoders.forMimeType(it) }
 
         return when {
@@ -470,7 +400,8 @@ class MediaCodecDecoderRenderer(
             }
             selectedDecoderInfo == null -> unavailableError(mimeType)
             mimeType == MIME_AVC &&
-                (initialWidth > MAX_AVC_DIMENSION || initialHeight > MAX_AVC_DIMENSION) -> {
+                (video.initialWidth > MAX_AVC_DIMENSION ||
+                    video.initialHeight > MAX_AVC_DIMENSION) -> {
                 LimeLog.severe("> 4K streaming only supported on HEVC")
                 ERROR_AVC_UNAVAILABLE
             }
@@ -486,15 +417,6 @@ class MediaCodecDecoderRenderer(
             }
         }
     }
-
-    // The type of the stream's video format, or null for a format that no decoder is known for.
-    private fun activeMimeType(): String? =
-        when {
-            (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0 -> MIME_AVC
-            (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 -> MIME_HEVC
-            (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 -> MIME_AV1
-            else -> null
-        }
 
     private fun unavailableError(mimeType: String): Int =
         when (mimeType) {
@@ -545,7 +467,7 @@ class MediaCodecDecoderRenderer(
             LimeLog.info("Decoder configuration try: $tryNumber")
 
             val mediaFormat =
-                createBaseMediaFormat(
+                video.createBaseMediaFormat(
                     mimeType,
                     adaptivePlayback,
                     getPreferredColorRange(),
@@ -582,10 +504,7 @@ class MediaCodecDecoderRenderer(
     }
 
     override fun setup(format: Int, width: Int, height: Int, redrawRate: Int): Int {
-        initialWidth = width
-        initialHeight = height
-        videoFormat = format
-        refreshRate = redrawRate
+        video.set(format, width, height, redrawRate)
 
         return initializeDecoder(false)
     }
@@ -948,7 +867,7 @@ class MediaCodecDecoderRenderer(
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
         val actualFrameTimeDeltaNs = frameTime - lastRenderedFrameTimeNanos
-        val expectedFrameTimeDeltaNs = (FRAME_DUE_NUMERATOR_NS / refreshRate).toLong()
+        val expectedFrameTimeDeltaNs = (FRAME_DUE_NUMERATOR_NS / video.refreshRate).toLong()
         if (actualFrameTimeDeltaNs >= expectedFrameTimeDeltaNs) {
             // Render up to one frame when in frame pacing mode.
             //
@@ -1432,7 +1351,7 @@ class MediaCodecDecoderRenderer(
     private fun holdParameterSet(data: ByteArray?, length: Int, type: Int): Boolean {
         if (
             type == MoonBridge.BUFFER_TYPE_SPS &&
-                (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0
+                (video.videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0
         ) {
             // H264 SPS
             numSpsIn++
@@ -1613,7 +1532,7 @@ class MediaCodecDecoderRenderer(
      * first time and every time for a decoder that does not take fused IDR frames.
      */
     private fun submitsCsdAlone(): Boolean =
-        (videoFormat and
+        (video.videoFormat and
             (MoonBridge.VIDEO_FORMAT_MASK_H264 or MoonBridge.VIDEO_FORMAT_MASK_H265)) != 0 &&
             (!submittedCsd || !fusedIdrFrame)
 
@@ -1922,7 +1841,7 @@ class MediaCodecDecoderRenderer(
             val hevcDecoder = renderer.decoders.hevcDecoder
             val av1Decoder = renderer.decoders.av1Decoder
 
-            str += "Format: " + "%x".format(Locale.ROOT, renderer.videoFormat) + DELIMITER
+            str += "Format: " + "%x".format(Locale.ROOT, renderer.video.videoFormat) + DELIMITER
             str += "AVC Decoder: " + (avcDecoder?.name ?: "(none)") + DELIMITER
             str += "HEVC Decoder: " + (hevcDecoder?.name ?: "(none)") + DELIMITER
             str += "AV1 Decoder: " + (av1Decoder?.name ?: "(none)") + DELIMITER
@@ -1952,7 +1871,7 @@ class MediaCodecDecoderRenderer(
                 "PreOutputConfigError"
             } else if (renderer.outputFormat != null && renderer.numFramesOut == 0) {
                 "PreOutputError"
-            } else if (renderer.numFramesOut <= renderer.refreshRate * EARLY_OUTPUT_SECONDS) {
+            } else if (renderer.numFramesOut <= renderer.video.refreshRate * EARLY_OUTPUT_SECONDS) {
                 "EarlyOutputError"
             } else {
                 "ErrorWhileStreaming"
@@ -1968,7 +1887,10 @@ class MediaCodecDecoderRenderer(
             var str = "$label supported width range: $widthRange$DELIMITER"
             try {
                 val fpsRange: Range<Double>? =
-                    caps.getAchievableFrameRatesFor(renderer.initialWidth, renderer.initialHeight)
+                    caps.getAchievableFrameRatesFor(
+                        renderer.video.initialWidth,
+                        renderer.video.initialHeight,
+                    )
                 str += "$label achievable FPS range: $fpsRange$DELIMITER"
             } catch (ignored: IllegalArgumentException) {
                 str += "$label achievable FPS range: UNSUPPORTED!$DELIMITER"
@@ -2011,8 +1933,9 @@ class MediaCodecDecoderRenderer(
             str += "RFI active: ${renderer.refFrameInvalidationActive}$DELIMITER"
             str += "Using modern SPS patching: true$DELIMITER"
             str += "Fused IDR frames: ${renderer.fusedIdrFrame}$DELIMITER"
-            str += "Video dimensions: ${renderer.initialWidth}x${renderer.initialHeight}$DELIMITER"
-            str += "FPS target: ${renderer.refreshRate}$DELIMITER"
+            str +=
+                "Video dimensions: ${renderer.video.initialWidth}x${renderer.video.initialHeight}$DELIMITER"
+            str += "FPS target: ${renderer.video.refreshRate}$DELIMITER"
             str += "Bitrate: ${renderer.prefs.bitrate} Kbps$DELIMITER"
             str +=
                 "CSD stats: ${renderer.numVpsIn}, ${renderer.numSpsIn}, ${renderer.numPpsIn}$DELIMITER"

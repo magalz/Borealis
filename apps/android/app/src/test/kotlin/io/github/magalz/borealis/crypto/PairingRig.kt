@@ -14,6 +14,13 @@ internal const val SERVER_INFO_GEN7 =
 internal const val SERVER_INFO_GEN6 =
     """<root status_code="200"><appversion>6.1.431.0</appversion></root>"""
 
+/** Each byte value once, in order. */
+internal val EVERY_BYTE = ByteArray(256) { it.toByte() }
+
+/** [EVERY_BYTE] as upper case hex, written by the library and not by the code under test. */
+internal val EVERY_BYTE_HEX =
+    (0..255).joinToString("") { it.toString(16).uppercase().padStart(2, '0') }
+
 /** A client, an [NvHTTP] of it and the [com.limelight.nvstream.http.PairingManager] it builds. */
 internal class PairingRig(
     val host: FakePairingHost,

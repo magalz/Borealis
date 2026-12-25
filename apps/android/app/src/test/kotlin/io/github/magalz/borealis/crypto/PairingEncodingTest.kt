@@ -52,6 +52,22 @@ class PairingEncodingTest {
         assertThat(host.requests.single().query["clientcert"]).isEqualTo("000F107F80ABFF")
     }
 
+    @Test
+    fun `each of the 256 byte values of the client certificate goes out as two upper case digits`() {
+        val host = host()
+        host.intercept = { _, _ -> PairingReply.root("<paired>0</paired>") }
+        val provider =
+            providerOf(
+                TestIdentities.clientRsa.certificate,
+                TestIdentities.clientRsa.keyPair.private,
+                EVERY_BYTE,
+            )
+
+        PairingRig(host, provider).pair()
+
+        assertThat(host.requests.single().query["clientcert"]).isEqualTo(EVERY_BYTE_HEX)
+    }
+
     /** The answer of the honest host to [phase], with [from] written as [to]. */
     private fun rewriting(host: FakePairingHost, phase: String, from: String, to: String) {
         host.intercept = { request, default ->
@@ -92,7 +108,9 @@ class PairingEncodingTest {
             val host = hostWithAKnownSecret()
             rewriting(host, "serverchallengeresp", "<pairingsecret>F0FFEFA3", "<pairingsecret>$bad")
 
-            assertThrows(IOException::class.java) { PairingRig(host).pair() }
+            val error = assertThrows(IOException::class.java) { PairingRig(host).pair() }
+
+            assertThat(error).hasMessageThat().isEqualTo("Malformed hex text in host response")
         }
     }
 

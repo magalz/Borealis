@@ -2387,9 +2387,10 @@ Owner decisions of 2026-11-11: Sprint 18b runs as two pull requests, the test an
 
 ### Sprint 18c: the behaviour-bound places of the converted code
 
-**Status: in review; the device round comes before the merge.** Owner decision of 2026-11-05: the
-places that a refactor cannot clear without changing behaviour or the ABI get their own sprint,
-after 18a and 18b and before the class splits of 18d.
+**Status: done.** Both pull requests were merged on 2026-12-24, and the device round passed on
+2026-12-25, after the merges. Owner decision of 2026-11-05: the places that a refactor cannot clear
+without changing behaviour or the ABI get their own sprint, after 18a and 18b and before the class
+splits of 18d.
 
 Owner decisions of 2026-12-23: all known bugs go into this sprint; two pull requests and one device
 round at the end of 18c-2; the pen outside the picture stays a mouse (BORE-165); the checks that
@@ -2398,8 +2399,9 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
 - **18c-1, the known bugs and the CI:** phase card BORE-173, pull request
   [#152](https://github.com/magalz/Borealis/pull/152), merged on 2026-12-24 as merge
   commit `8a937035d`. Its body lists the cards.
-- **18c-2, the places and the records:** phase card BORE-87, branch `phase/s18c2-markers`, in
-  review.
+- **18c-2, the places and the records:** phase card BORE-87, pull request
+  [#153](https://github.com/magalz/Borealis/pull/153), merged on 2026-12-24 as merge
+  commit `4890cf68b`.
   - [ADR 0062](adr/0062-log-handled-exceptions-and-settle-the-behaviour-bound-places.md) (BORE-177):
     a handled exception is one `BorealisLog` record, the class only for HOST, PAIR and LAUNCH, and
     the `Kept` form for a place that stays.
@@ -2418,7 +2420,8 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
   - Full screen through the window insets API on Android 11 and later (BORE-183). Android 9 and 10
     keep the window flags. On Android 15 and later the system draws an app under its bars whatever
     the app asks, so in split screen the picture can be under a bar there, as before this change.
-    The round compares both builds (steps 1 and 10).
+    The round compared both builds (steps 1 and 10) and saw nothing under a bar in split screen, so
+    no follow-up is needed.
   - Left open, as cards: BORE-171 (a flaky test), BORE-174 (the TV stall with a USB pad), BORE-175
     and BORE-176 (a test that fails and tests that are slow on one machine), BORE-185 (pairing with
     an unreadable certificate closes the app), BORE-186 (the unused client id), and BORE-187 (a poll
@@ -2427,7 +2430,10 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
     the player number, so nothing depends on it being gapless.
 - **The round:**
   [section 3.34 of the device validation](development/device-validation.md#334-sprint-18c-checks),
-  on the Samsung Galaxy S22 and the Google TV Streamer, at the end of 18c-2. It has not run.
+  on the Samsung Galaxy S22 and the Google TV Streamer. It ran on 2026-12-25 and passed
+  ([results](development/device-validation.md#26-results-sprint-18c), BORE-189). Not run: the pen
+  (steps 14 and 15), Wake-on-LAN (29), HDR (part of 23) and the optional stall trace (33). It found
+  no defect of this sprint. One research card came out of it: BORE-188, the 8BitDo Pro 3 receiver.
 
 ### Sprint 18d: splitting the large converted classes
 

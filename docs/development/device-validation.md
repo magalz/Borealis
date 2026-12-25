@@ -2947,7 +2947,9 @@ Builds, and set-up:
 19. S22, Settings, Gamepad, turn on Motion sensors and Motion fallback, and use a pad without motion
    sensors as the first gamepad: the phone's own sensors then stand in for it. Stream, open a host
    test that shows the gyro (for example Steam's controller test), and turn the phone in landscape
-   and in reverse landscape. Expected: the gyro follows the phone, in the same direction in both.
+   and in reverse landscape. Turn auto-rotate on first: the stream follows the phone's rotation lock,
+   and the picture must turn over with the phone. Expected: the gyro follows the phone, in the same
+   direction in both.
 20. S22, plug in a USB pad. Expected: the permission prompt appears, and the pad rumbles. Then
    unplug the pad while it rumbles. Expected: the rumble stops, and the stream goes on.
 21. S22, after the mouse was used, close the in-game menu and move the mouse. Expected: the mouse
@@ -2968,9 +2970,11 @@ Builds, and set-up:
    client's game may show as ended while it still runs. That is the accepted rule, not a `fail`.
 27. S22, start a game from the Library while another game of the PC runs. Expected: the running game
    ends, the new one starts, and no "Try again" screen shows. The note of step 26 holds here too.
-28. S22, with LuminalShine stopped on the PC (the PC awake), open Hosts, then the Apps screen of the
-   PC. Expected: Hosts says "This host is offline. Wake it or check that LuminalShine is running.",
-   and Apps says "This PC is offline."
+28. S22, open the Apps screen of the PC, then stop LuminalShine on the PC (the PC awake). Expected:
+   after three failed polls (up to about 40 s) the app goes back to Hosts with "This PC is
+   offline.", and the PC shows Offline. Then tap the PC. Expected: "Wake-up sent. The PC can take a
+   minute to appear." for a PC that can be woken, or "This host is offline. Wake it or check that
+   LuminalShine is running." for one that cannot.
 29. S22, with the PC asleep, wake it from Hosts. Expected: "Wake-up sent. The PC can take a minute
    to appear.", then the PC appears when it is awake.
 30. S22, turn Wi-Fi off and on again, then look at Hosts. Expected: the PC is online again. A PC
@@ -2984,7 +2988,8 @@ Builds, and set-up:
    failed`, `app list poll failed`, `could not reach this address, trying the next` and `could not
    send a Wake-on-LAN packet`. Expected: each has the class of the error and nothing else: no
    address, host name, unique id, PIN, key or certificate, and no stack trace. A local address may
-   stay in the other lines (owner rule of 2026-10-24).
+   stay in the other lines (owner rule of 2026-10-24). A poll that fails at the network level writes
+   no record, so a PC that is only offline leaves no `poll of a PC failed`.
    Known: `StartFailureLog` writes the message and the stack trace of a failed start. The message
    can hold an address, which the log masks only when "Mask addresses" is on (Sprint 19).
 33. **Block I, optional (TV).** TV, optional: with a USB pad, reproduce the TV stall of BORE-174,
@@ -6772,7 +6777,7 @@ Notes column holds what the task reports asked the round to check, with the card
 list although a unit test covers the same code, because only a device shows a USB write, a focus change or a
 real network.
 
-The round has no runbook section of its own (there is no 3.34). The rows below are the steps, in the order of
+The round has no runbook section of its own (3.34 is the round of Sprint 18c). The rows below are the steps, in the order of
 the groups. Fill the Result column with `pass` (the whole row ran and passed), `partly` (what ran passed, and
 the row names what did not run), `fail`, `known` (a backlog card covers it) or `not run`, and add the findings, the steps not run and what was left on the devices under the tables, as
 sections 22 and 23 do.
@@ -6924,3 +6929,92 @@ picture and the decoder recovery, touch, pen, keyboard and mouse, the audio, and
 gamepads on the TV.
 
 No card came out of the round. A later round that needs a result for one of these steps runs that step again.
+
+## 26. Results: Sprint 18c
+
+Sprint 18c settled the places of the converted code that change behaviour, and the known bugs
+([roadmap](../roadmap.md#sprint-18c-the-behaviour-bound-places-of-the-converted-code)). Its round is
+[section 3.34](#334-sprint-18c-checks). It ran on 2026-12-25, after the merge of pull request 153.
+
+**Result: passed.** No step failed, no defect of Sprint 18c was found, and the crash buffer stayed
+empty on both devices. Steps 14, 15, 29 and 33 did not run, nor did the HDR part of step 23.
+
+### Setup of the round
+
+- **Builds:** the release builds of `0b9b96e54` (old) and `4890cf68b` (new, the merge commit of pull
+  request 153), signed with the same key.
+- **Devices:** the Samsung Galaxy S22 (Android 16) on USB and the Google TV Streamer (Android 14) on
+  wireless ADB. The S22 ran both builds. The TV ran the new one.
+- **Host:** LuminalShine 26.12.0 on Windows 11.
+- **How the steps were read:** the bars from the list of composed layers (`dumpsys SurfaceFlinger`),
+  with no capture of the stream. "Owner" marks what the owner did by hand or judged.
+- **Virtual pads and mouse:** steps 17, 19 and 21 used devices made on the S22 with
+  `/system/bin/hid`, and a program on the PC that read the pointer, a test window or the gyro. In
+  step 19 the motion came from the real sensors of the phone. This cannot make a USB pad, so step 20
+  needs a real one.
+
+### Steps of section 3.34
+
+| Step | Device | Result | Notes |
+| --- | --- | --- | --- |
+| 1 Old build, split screen | S22 | pass | Nothing of the picture or the menu is under a bar. |
+| 2 Update over the old build | S22 | pass | |
+| 3 Stream after the update | S22 | pass | No pairing prompt. |
+| 4 Close and open the app | S22 | pass | |
+| 5 Full screen | S22 | pass | The navigation bar shows while the stream connects and is gone about 1 s after. The old build does the same. |
+| 6 Swipe the bars in | S22 | pass | |
+| 7 Keyboards and menu | S22 | pass (owner) | |
+| 8 Rotation, lock and unlock | S22 | pass (owner) | |
+| 9 Picture-in-picture | S22 | pass (owner) | |
+| 10 Split screen | S22 | pass | The same frames as step 1, so BORE-183 needs no follow-up for split screen. |
+| 11 3-button navigation | S22 | pass | |
+| 12 Display cutout | S22 | pass | 2340x1080, from edge to edge. |
+| 13 Picture and menu | TV | pass | |
+| 14 Pen at the edge | S22 | not run | No result was reported. |
+| 15 Pen outside the picture | S22 | not run | No result was reported. Known: BORE-165. |
+| 16 Three fingers, then a tap | S22 | pass (owner) | |
+| 17 Two pads on one number | S22 | pass | The window followed the pointer while one pad held A, and was dropped when the last pad let go. |
+| 18 Gamepad mouse row | TV | pass (owner) | |
+| 19 Phone sensors for a pad | S22 | pass | Each gyro axis matches the change of gravity, with the same sign and scale in both landscapes. The first try stayed in one landscape, because auto-rotate was off. |
+| 20 USB pad, rumble and unplug | TV | pass (owner) | On the TV, because the cable held the USB port of the S22. The 8BitDo Ultimate 2 in XInput: the prompt appeared, the pad rumbled, the receiver was pulled during a rumble, and the stream went on. |
+| 21 Mouse after the menu | S22 | pass | The capture was released with the menu open and taken again after it closed. |
+| 22 Stop during a start | S22 | pass | |
+| 23 HDR and refresh rate | TV | partly | A 60 fps stream ran. HDR is not applicable: the TV reports no HDR type, and the app hides the row. |
+| 24 5.1, then stereo | TV | pass (owner) | The TV's output has two channels, so the app asked the host for stereo and logged it. |
+| 25 Background, and Balanced | S22, TV | pass (owner) | No stutter seen, and no `ContextCompat` warning. |
+| 26 Quit from the menu | S22 | pass | |
+| 27 Start over a running game | S22 | pass | |
+| 28 LuminalShine stopped | S22 | pass | Offline in about 40 s. "This PC is offline." was read with the Wi-Fi off, which takes the same path. The script expected another text for this PC and is corrected. |
+| 29 Wake the PC | S22 | not run | The PC does not sleep. Left to a test with beta testers. |
+| 30 Wi-Fi off and on | S22 | pass | Online about 4 s after the Wi-Fi came back. |
+| 31 TV channel | TV | not applicable | The Streamer's home screen shows no rows of third-party apps. |
+| 32 Diagnostic bundle | S22 | pass | No address, host name, key or stack trace in the HOST, PAIR and LAUNCH records. The bundle held no failure record, so their form was not seen on a device. |
+| 33 Stall with a USB pad | TV | not run | Optional. BORE-174 stays open. |
+| 34 End | S22, TV | partly | See "What was left on the devices". |
+
+### Findings of the round
+
+- **The virtual Xbox pads of the host send no buttons to games (not Borealis).** With the emulated
+  gamepad type set to Xbox One or Xbox Series, Windows shows the right buttons and sticks through
+  its joystick API, and zeros through XInput. Both builds do the same. With DS4 the buttons work in
+  Steam, and the rumble of the PC reaches the app. The cause, in the host's driver or in Windows, is
+  not known.
+- **BORE-188, the receiver of the 8BitDo Pro 3.** On the TV it shows up in XInput (`2dc8:310b`), leaves
+  after about 1.2 s and comes back as a Switch Pro Controller (`057e:2009`), which has no vibrator
+  there, in each mode of the pad. The USB driver waits 1 s before it looks at a new device. Whether
+  the receiver would stay in XInput if the app took it at once is not tested.
+- **A pad that connects again starts as a mouse** when Gamepad mouse is on in that stream, by the menu
+  or by a held Start. The owner saw it over Bluetooth, and the code explains it: the setting holds for
+  the whole stream and for each pad, in the old build too. Whether to change it is the owner's
+  decision.
+- **Multiple controllers off keeps a pad on the PC** after the real one is switched off. That is what the
+  option says it does. With it on, the PC's pad goes away in 1 to 3 s.
+- **A public IPv6 address in the bundle,** in a line of the inherited code, with "Mask addresses" off.
+  Sprint 19 covers the mask.
+
+### What was left on the devices
+
+- **S22:** the new build. Verbose logging and Picture-in-picture were still on when the phone was
+  switched off, before the end of step 34.
+- **TV:** the new build, its settings put back, asleep.
+- **PC:** the emulated gamepad type is DS4. It was Xbox One.

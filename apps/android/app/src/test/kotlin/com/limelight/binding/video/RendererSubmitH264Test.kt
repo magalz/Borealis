@@ -423,6 +423,18 @@ class RendererSubmitH264Test : RendererTestBase() {
     }
 
     @Test
+    fun `an SPS that cannot be read is counted and then fails`() {
+        val renderer = h264()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            renderer.submit(sps(H264Sps.START_CODE_4))
+        }
+
+        assertThat(renderer.field<Int>("numSpsIn")).isEqualTo(1)
+        assertThat(renderer.field<List<ByteArray>>("spsBuffers")).isEmpty()
+    }
+
+    @Test
     fun `a frame with no data is counted in and then fails with a null pointer`() {
         val renderer = h264()
 

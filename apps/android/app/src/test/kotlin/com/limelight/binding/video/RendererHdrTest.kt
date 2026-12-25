@@ -294,6 +294,55 @@ class RendererHdrTest : RendererTestBase() {
     }
 
     @Test
+    fun `the HEVC parameter sets kept across the restart are queued in the order VPS, SPS, PPS`() {
+        install(
+            codec("vendor.test.avc.decoder") { mime = "video/avc" },
+            codec("c2.test.hevc.decoder") { mime = "video/hevc" },
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H265)).isEqualTo(0)
+        renderer.begin()
+        renderer.setHdrMode(true, metadata())
+        val sets =
+            listOf(
+                MoonBridge.BUFFER_TYPE_VPS to "00000001 4001",
+                MoonBridge.BUFFER_TYPE_SPS to "00000001 4201",
+                MoonBridge.BUFFER_TYPE_PPS to "00000001 4401",
+            )
+        for ((type, data) in sets) renderer.submit(parameterSet(type, data))
+
+        val result = renderer.submit(idrSlice())
+
+        assertThat(result).isEqualTo(MoonBridge.DR_OK)
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+        assertThat(events<CodecEvent.Queued>().first().hex)
+            .isEqualTo(hex(bytes(sets.joinToString("") { it.second })))
+    }
+
+    @Test
+    fun `a fused decoder that was restarted gets the parameter sets alone again`() {
+        install(
+            codec("vendor.test.avc.decoder") {
+                mime = "video/avc"
+                adaptivePlayback = true
+            }
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
+        renderer.begin()
+        assertThat(renderer.sendIdr(number = 1)).isEqualTo(MoonBridge.DR_OK)
+        renderer.setHdrMode(true, metadata())
+        assertThat(renderer.submit(pFrame(2))).isEqualTo(MoonBridge.DR_NEED_IDR)
+
+        assertThat(renderer.sendIdr(number = 3)).isEqualTo(MoonBridge.DR_OK)
+
+        val (config, frame) = events<CodecEvent.Queued>().takeLast(2)
+        assertThat(config.flags).isEqualTo(CODEC_CONFIG)
+        assertThat(frame.flags).isEqualTo(SYNC_FRAME)
+        assertThat(frame.hex).isEqualTo(hex(bytes("00000001 6588 8400 33ff")))
+    }
+
+    @Test
     fun `an IDR frame with no buffer after the restart asks for another IDR frame`() {
         val renderer = ready()
         renderer.begin()

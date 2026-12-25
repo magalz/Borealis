@@ -47,7 +47,6 @@ class NvHttpCancelTest {
             NvHTTP(
                 AddressTuple("127.0.0.1", silentHost.localPort),
                 silentHost.localPort,
-                "id",
                 null,
                 crypto,
             )

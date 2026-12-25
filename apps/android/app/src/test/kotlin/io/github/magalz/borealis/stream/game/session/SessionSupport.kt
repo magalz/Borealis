@@ -40,7 +40,7 @@ internal class FailedConnection(
     private val http: Int = 0,
     private val collision: Boolean = false,
     private val exhausted: Boolean = false,
-) : NvConnection(rig.application, null, 0, "test", null, null, null) {
+) : NvConnection(rig.application, null, 0, null, null, null) {
     override fun lastFailureCause(): CauseKind = cause
 
     override fun lastHttpCode(): Int = http

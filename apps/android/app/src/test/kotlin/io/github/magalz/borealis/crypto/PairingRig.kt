@@ -19,8 +19,7 @@ internal class PairingRig(
     val host: FakePairingHost,
     val provider: LimelightCryptoProvider = providerOf(TestIdentities.clientRsa),
 ) {
-    val http =
-        NvHTTP(AddressTuple("127.0.0.1", host.httpPort), host.httpsPort, "id", null, provider)
+    val http = NvHTTP(AddressTuple("127.0.0.1", host.httpPort), host.httpsPort, null, provider)
 
     val pairedCert: X509Certificate?
         get() = http.pairingManager.pairedCert

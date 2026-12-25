@@ -64,9 +64,6 @@ class NvHTTP
 constructor(
     address: AddressTuple,
     httpsPort: Int,
-    // Kept (BORE-100): requests send a fixed id; the unused one leaves with NvConnection's
-    // constructor (BORE-186).
-    @Suppress("UNUSED_PARAMETER", "UnusedPrivateProperty") uniqueId: String?,
     serverCert: X509Certificate?,
     cryptoProvider: LimelightCryptoProvider,
 ) {

@@ -52,7 +52,6 @@ class ComputerManagerService : Service() {
     private lateinit var dbManager: ComputerDatabaseManager
     private val dbRefCount = AtomicInteger(0)
 
-    private lateinit var idManager: IdentityManager
     private val pollingTuples = LinkedList<PollingTuple>()
     private var listener: ComputerManagerListener? = null
     private val activePolls = AtomicInteger(0)
@@ -360,9 +359,6 @@ class ComputerManagerService : Service() {
         }
 
         fun createAppListPoller(computer: ComputerDetails): ApplistPoller = ApplistPoller(computer)
-
-        val uniqueId: String
-            get() = idManager.uniqueId
 
         fun getComputer(uuid: String): ComputerDetails? {
             synchronized(pollingTuples) {
@@ -712,7 +708,6 @@ class ComputerManagerService : Service() {
                 NvHTTP(
                     address,
                     if (portMatchesActiveAddress) details.httpsPort else 0,
-                    idManager.uniqueId,
                     details.serverCert,
                     PlatformBinding.getCryptoProvider(this@ComputerManagerService),
                 )
@@ -857,9 +852,6 @@ class ComputerManagerService : Service() {
             discoveryServiceConnection,
             Context.BIND_AUTO_CREATE,
         )
-
-        // Lookup or generate this device's UID
-        idManager = IdentityManager(this)
 
         // Initialize the DB
         dbManager = ComputerDatabaseManager(this)
@@ -1026,7 +1018,6 @@ class ComputerManagerService : Service() {
                 NvHTTP(
                     ServerHelper.getCurrentAddressFromComputer(computer),
                     computer.httpsPort,
-                    idManager.uniqueId,
                     computer.serverCert,
                     PlatformBinding.getCryptoProvider(this@ComputerManagerService),
                 )

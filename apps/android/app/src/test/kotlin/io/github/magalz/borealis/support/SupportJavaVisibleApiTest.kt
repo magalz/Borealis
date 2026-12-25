@@ -8,7 +8,6 @@ import android.graphics.BitmapFactory
 import android.view.KeyEvent
 import com.google.common.truth.Truth.assertThat
 import com.limelight.LimeLog
-import com.limelight.computers.ComputerManagerService
 import com.limelight.grid.assets.DiskAssetLoader
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
@@ -92,7 +91,6 @@ class SupportJavaVisibleApiTest {
                     Activity::class.java,
                     NvApp::class.java,
                     ComputerDetails::class.java,
-                    ComputerManagerService.ComputerManagerBinder::class.java,
                 )
         val doStart =
             ServerHelper::class
@@ -102,7 +100,6 @@ class SupportJavaVisibleApiTest {
                     Activity::class.java,
                     NvApp::class.java,
                     ComputerDetails::class.java,
-                    ComputerManagerService.ComputerManagerBinder::class.java,
                 )
         for (method in listOf(pc, app, start, doStart)) assertThat(method.isPublicStatic()).isTrue()
         for (method in listOf(pc, app, start)) {

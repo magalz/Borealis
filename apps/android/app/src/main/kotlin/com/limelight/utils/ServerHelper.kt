@@ -7,7 +7,6 @@ import android.widget.Toast
 import com.limelight.Game
 import com.limelight.R
 import com.limelight.ShortcutTrampoline
-import com.limelight.computers.ComputerManagerService
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import io.github.magalz.borealis.library.shortcuts.ShortcutExtras
@@ -51,7 +50,6 @@ object ServerHelper {
         parent: Activity,
         app: NvApp,
         computer: ComputerDetails,
-        managerBinder: ComputerManagerService.ComputerManagerBinder,
         resumeChosen: Boolean = false,
     ): Intent {
         val intent = Intent(parent, Game::class.java)
@@ -62,7 +60,6 @@ object ServerHelper {
         intent.putExtra(Game.EXTRA_APP_NAME, app.appName)
         intent.putExtra(Game.EXTRA_APP_ID, app.appId)
         intent.putExtra(Game.EXTRA_APP_HDR, app.isHdrSupported)
-        intent.putExtra(Game.EXTRA_UNIQUEID, managerBinder.uniqueId)
         intent.putExtra(Game.EXTRA_PC_UUID, computer.uuid)
         intent.putExtra(Game.EXTRA_PC_NAME, computer.name)
         intent.putExtra(Game.EXTRA_RESUME_CHOSEN, resumeChosen)
@@ -84,7 +81,6 @@ object ServerHelper {
         parent: Activity,
         app: NvApp,
         computer: ComputerDetails,
-        managerBinder: ComputerManagerService.ComputerManagerBinder,
         resumeChosen: Boolean = false,
     ) {
         if (computer.state == ComputerDetails.State.OFFLINE || computer.activeAddress == null) {
@@ -96,6 +92,6 @@ object ServerHelper {
                 .show()
             return
         }
-        parent.startActivity(createStartIntent(parent, app, computer, managerBinder, resumeChosen))
+        parent.startActivity(createStartIntent(parent, app, computer, resumeChosen))
     }
 }

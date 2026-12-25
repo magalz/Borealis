@@ -79,7 +79,7 @@ class NvHostClientTest {
 
     private fun clientFor(answers: Map<String, String>): NvHostClient {
         val host = FakeHostServer(answers).also { closeables += it }
-        return NvHostClient(NvHTTP(AddressTuple("127.0.0.1", host.port), 0, "id", null, crypto))
+        return NvHostClient(NvHTTP(AddressTuple("127.0.0.1", host.port), 0, null, crypto))
     }
 
     private fun serverInfo(paired: Boolean) =

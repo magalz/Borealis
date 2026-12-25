@@ -9,9 +9,6 @@ import com.limelight.R
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 
-// Converted as is from the inherited Java; TooManyFunctions stays: the class waits for its split
-// (Sprint 18d backlog).
-@Suppress("TooManyFunctions")
 class ShortcutHelper(private val context: Context) {
     private val sm: ShortcutManager = context.getSystemService(ShortcutManager::class.java)
     private val tvChannelHelper = TvChannelHelper(context)
@@ -100,9 +97,6 @@ class ShortcutHelper(private val context: Context) {
         }
     }
 
-    private fun getShortcutIdForGame(computer: ComputerDetails, app: NvApp): String =
-        "${computer.uuid}${app.appId}"
-
     fun createPinnedGameShortcut(
         computer: ComputerDetails,
         app: NvApp,
@@ -117,7 +111,7 @@ class ShortcutHelper(private val context: Context) {
                 }
 
             val sInfo =
-                ShortcutInfo.Builder(context, getShortcutIdForGame(computer, app))
+                ShortcutInfo.Builder(context, AppShortcutIds.getShortcutIdForGame(computer, app))
                     .setIntent(ServerHelper.createAppShortcutIntent(context, computer, app))
                     .setShortLabel("${app.appName} (${computer.name})")
                     .setIcon(appIcon)
@@ -139,35 +133,23 @@ class ShortcutHelper(private val context: Context) {
         val shortcuts = getAllShortcuts()
         val appShortcutIds = mutableListOf<String>()
         for (info in shortcuts) {
-            if (isShortcutOfHost(info.id, checkNotNull(computer.uuid))) {
+            if (AppShortcutIds.isShortcutOfHost(info.id, checkNotNull(computer.uuid))) {
                 appShortcutIds.add(info.id)
             }
         }
         sm.disableShortcuts(appShortcutIds, reason)
     }
 
-    // The id of an app shortcut is the host id and the app id with no separator between them (see
-    // getShortcutIdForGame), so a host id that another one starts with must not match by prefix.
-    // An id that is the host id followed by ASCII digits, with one minus sign before them, is read
-    // as one of its apps: the host builds the app id as abs((int32_t) crc32), and abs(INT32_MIN)
-    // stays negative. A minus sign alone is not an app id.
-    private fun isShortcutOfHost(shortcutId: String, hostId: String): Boolean {
-        if (!shortcutId.startsWith(hostId)) return false
-        val rest = shortcutId.drop(hostId.length)
-        val digits = rest.removePrefix("-")
-        return rest.isEmpty() || (digits.isNotEmpty() && digits.all { it in '0'..'9' })
-    }
-
     fun disableAppShortcut(computer: ComputerDetails, app: NvApp, reason: CharSequence?) {
         tvChannelHelper.deleteProgram(computer, app)
-        val id = getShortcutIdForGame(computer, app)
+        val id = AppShortcutIds.getShortcutIdForGame(computer, app)
         if (getInfoForId(id) != null) {
             sm.disableShortcuts(listOf(id), reason)
         }
     }
 
     fun enableAppShortcut(computer: ComputerDetails, app: NvApp) {
-        val id = getShortcutIdForGame(computer, app)
+        val id = AppShortcutIds.getShortcutIdForGame(computer, app)
         if (getInfoForId(id) != null) {
             sm.enableShortcuts(listOf(id))
         }

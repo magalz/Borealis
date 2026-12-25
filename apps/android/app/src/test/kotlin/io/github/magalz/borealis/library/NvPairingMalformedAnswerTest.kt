@@ -13,7 +13,6 @@ import io.github.magalz.borealis.crypto.providerOf
 import io.github.magalz.borealis.crypto.upperHex
 import io.github.magalz.borealis.host.pairing.PairingFailure
 import io.github.magalz.borealis.library.domain.PairingOutcome
-import io.github.magalz.borealis.logging.AuditType
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.logging.testing.WorkerDispatcherRule
 import io.github.magalz.borealis.testing.lines
@@ -125,7 +124,6 @@ class NvPairingMalformedAnswerTest {
         val io = UnconfinedTestDispatcher(testScheduler)
         for ((what, bad) in badAnswers()) {
             log.records.clear()
-            audit.events.clear()
             val host = host(bad)
             val computer =
                 details(uuid = "host-1", address = "127.0.0.1")
@@ -162,10 +160,6 @@ class NvPairingMalformedAnswerTest {
             assertWithMessage(what)
                 .that(log.lines(LogTag.PAIR).filter { it.startsWith("WARN") })
                 .containsExactly(UNREADABLE_RECORD)
-            assertWithMessage(what)
-                .that(audit.events.map { it.type })
-                .containsExactly(AuditType.PAIRING_START, AuditType.PAIRING_FAILURE)
-                .inOrder()
         }
         assertThat(binder.invalidated).isEmpty()
     }

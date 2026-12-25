@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.nvstream.http.PairingManager.PairState
 import java.io.Closeable
+import java.io.IOException
 import java.security.cert.CertificateException
 import org.junit.After
 import org.junit.Assert.assertThrows
@@ -51,31 +52,48 @@ class PairingEncodingTest {
         assertThat(host.requests.single().query["clientcert"]).isEqualTo("000F107F80ABFF")
     }
 
-    @Test
-    fun `characters that are not hex digits count as minus one in their half byte`() {
-        val host = host()
-        // The first bytes of the secret that the host signs are F0, FF, EF and A3. The host writes
-        // them as a bad character with 0, 0 with a bad character, two bad characters, and a
-        // fullwidth A with an Arabic-Indic three, which Character.digit reads as 10 and 3.
-        host.serverSecret =
-            byteArrayOf(0xF0.toByte(), 0xFF.toByte(), 0xEF.toByte(), 0xA3.toByte()) +
-                host.serverSecret.copyOfRange(4, 16)
+    /** The answer of the honest host to [phase], with [from] written as [to]. */
+    private fun rewriting(host: FakePairingHost, phase: String, from: String, to: String) {
         host.intercept = { request, default ->
             val honest = default()
-            if (request.phase == "serverchallengeresp") {
+            if (request.phase == phase) {
                 PairingReply.root(
                     honest.body
                         .substringAfter("""<root status_code="200">""")
                         .substringBeforeLast("</root>")
-                        .replace("<pairingsecret>F0FFEFA3", "<pairingsecret>Z00ZZZＡ٣")
+                        .replace(from, to)
                 )
             } else {
                 honest
             }
         }
-        val rig = PairingRig(host)
+    }
 
-        assertThat(rig.pair()).isEqualTo(PairState.PAIRED)
+    /** A host whose secret begins with the bytes F0, FF, EF and A3, which a test then rewrites. */
+    private fun hostWithAKnownSecret() =
+        host().also {
+            it.serverSecret =
+                byteArrayOf(0xF0.toByte(), 0xFF.toByte(), 0xEF.toByte(), 0xA3.toByte()) +
+                    it.serverSecret.copyOfRange(4, 16)
+        }
+
+    @Test
+    fun `a digit of another script is read as its value`() {
+        val host = hostWithAKnownSecret()
+        // A fullwidth A with an Arabic-Indic three, which Character.digit reads as 10 and 3.
+        rewriting(host, "serverchallengeresp", "<pairingsecret>F0FFEFA3", "<pairingsecret>F0FFEFＡ٣")
+
+        assertThat(PairingRig(host).pair()).isEqualTo(PairState.PAIRED)
+    }
+
+    @Test
+    fun `a character that is not a hex digit refuses the answer`() {
+        for (bad in listOf("Z0FFEFA3", "FZFFEFA3", "F0FFEF 3")) {
+            val host = hostWithAKnownSecret()
+            rewriting(host, "serverchallengeresp", "<pairingsecret>F0FFEFA3", "<pairingsecret>$bad")
+
+            assertThrows(IOException::class.java) { PairingRig(host).pair() }
+        }
     }
 
     @Test
@@ -88,7 +106,7 @@ class PairingEncodingTest {
         )
         val rig = PairingRig(host)
 
-        val error = assertThrows(IllegalArgumentException::class.java) { rig.pair() }
+        val error = assertThrows(IOException::class.java) { rig.pair() }
 
         assertThat(error).hasMessageThat().isEqualTo("Illegal string length: 3")
     }
@@ -123,7 +141,7 @@ class PairingEncodingTest {
         )
         val rig = PairingRig(host)
 
-        assertThrows(IllegalArgumentException::class.java) { rig.pair() }
+        assertThrows(IOException::class.java) { rig.pair() }
 
         assertThat(rig.seen)
             .containsExactly(
@@ -132,6 +150,36 @@ class PairingEncodingTest {
                 "http serverchallengeresp",
             )
             .inOrder()
+    }
+
+    @Test
+    fun `a challenge response shorter than its hash is refused`() {
+        val host = host()
+        // One block of 16 bytes, where the hash of generation 7 has 32.
+        answering(
+            host,
+            "clientchallenge",
+            "<paired>1</paired><challengeresponse>${"00".repeat(16)}</challengeresponse>",
+        )
+        val rig = PairingRig(host)
+
+        assertThrows(IOException::class.java) { rig.pair() }
+
+        assertThat(rig.seen).containsExactly("http getservercert", "http clientchallenge").inOrder()
+    }
+
+    @Test
+    fun `a signature that cannot be read fails the pairing`() {
+        val host = host()
+        // The secret and four bytes, which are no RSA signature.
+        answering(
+            host,
+            "serverchallengeresp",
+            "<paired>1</paired><pairingsecret>${"00".repeat(20)}</pairingsecret>",
+        )
+        val rig = PairingRig(host)
+
+        assertThat(rig.pair()).isEqualTo(PairState.FAILED)
     }
 
     @Test
@@ -150,7 +198,7 @@ class PairingEncodingTest {
         answering(host, "getservercert", "<paired>1</paired><plaincert>0102030405</plaincert>")
         val rig = PairingRig(host)
 
-        val error = assertThrows(RuntimeException::class.java) { rig.pair() }
+        val error = assertThrows(IOException::class.java) { rig.pair() }
 
         assertThat(error).hasCauseThat().isInstanceOf(CertificateException::class.java)
         assertThat(rig.seen).containsExactly("http getservercert")

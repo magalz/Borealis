@@ -76,6 +76,15 @@ class PreferenceConfigurationReadTest {
     }
 
     @Test
+    fun `one read asks for the file once for itself and once for each of the three list readers`() {
+        val recording = RecordingContext(context)
+
+        PreferenceConfiguration.readPreferences(recording)
+
+        assertThat(recording.files).hasSize(4)
+    }
+
+    @Test
     fun `the video format reads each of its four strings`() {
         for ((stored, expected) in
             mapOf(
@@ -201,7 +210,7 @@ class PreferenceConfigurationReadTest {
     @Test
     fun `a resolution that is not a size reads as the default resolution and stays in the file`() {
         // Both sides fall back together: a good width beside a bad height is not kept.
-        for (stored in listOf("axb", "1920xabc", "abcx1080", "x720", "1920x", "1920xx")) {
+        for (stored in listOf("axb", "1920xabc", "abcx1080", "x720", "1920x", "1920xx", "x")) {
             preferences.edit().putString("list_resolution", stored).commit()
             val recording = RecordingContext(context)
 
@@ -215,6 +224,15 @@ class PreferenceConfigurationReadTest {
                 .that(preferences.getString("list_resolution", null))
                 .isEqualTo(stored)
         }
+    }
+
+    @Test
+    fun `a stored resolution with a part after the height reads as its width and height`() {
+        preferences.edit().putString("list_resolution", "1920x1080x1").commit()
+
+        val config = read()
+
+        assertThat(config.width to config.height).isEqualTo(1920 to 1080)
     }
 
     @Test

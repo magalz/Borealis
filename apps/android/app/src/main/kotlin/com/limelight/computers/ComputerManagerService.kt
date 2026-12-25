@@ -8,54 +8,46 @@ import android.content.ServiceConnection
 import android.database.sqlite.SQLiteException
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
 import com.limelight.LimeLog
 import com.limelight.binding.PlatformBinding
 import com.limelight.discovery.DiscoveryService
-import com.limelight.nvstream.NvConnection
 import com.limelight.nvstream.http.ComputerDetails
-import com.limelight.nvstream.http.MalformedAnswerException
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.http.PairingManager
 import com.limelight.nvstream.mdns.MdnsComputer
 import com.limelight.nvstream.mdns.MdnsDiscoveryListener
 import com.limelight.utils.CacheHelper
-import com.limelight.utils.NetHelper
 import com.limelight.utils.ServerHelper
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogTag
 import java.io.IOException
 import java.io.StringReader
 import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.UnknownHostException
 import java.util.LinkedList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.Lock
-import java.util.concurrent.locks.ReentrantLock
 import org.xmlpull.v1.XmlPullParserException
 
-// Converted as is from the inherited Java; the rest is for later sprints:
-// - TooManyFunctions: the service waits for its split (Sprint 18d backlog).
 // Kept (BORE-178): Object.wait and Object.notify are not members of Kotlin's Any; the casts are
 // the only call path.
-@Suppress("TooManyFunctions", "PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+@Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
 class ComputerManagerService : Service() {
     private val binder = ComputerManagerBinder()
 
-    private lateinit var dbManager: ComputerDatabaseManager
-    private val dbRefCount = AtomicInteger(0)
-
     private val pollingTuples = LinkedList<PollingTuple>()
     private var listener: ComputerManagerListener? = null
-    private val activePolls = AtomicInteger(0)
     @Volatile private var pollingActive = false
+
+    // Built with the service, which has no context yet: they keep the reference and use nothing of
+    // it until they are asked.
+    private val database = HostDatabase()
+    private val parallelPoll = ParallelPoll(this)
+    private val externalAddress = ExternalAddress(this)
+    private val hostPolls = HostPolls(database, parallelPoll, externalAddress) { listener }
 
     // pollingActive and the call into discovery that follows it are one step: the start that begins
     // polling, the stop that ends it and the restart that follows a removal never run together, so
@@ -63,7 +55,6 @@ class ComputerManagerService : Service() {
     // not keep two discovery threads apart: the discovery agent does that itself. Nothing under the
     // lock waits for a discovery thread, so the unbind on the main thread never waits behind it.
     private val discoveryLock = Any()
-    private val defaultNetworkLock: Lock = ReentrantLock()
 
     // The adds of the hosts that mDNS finds run one at a time on this executor, in the order they
     // came, and never on the thread of the discovery agent. Tests read it, to wait for the adds
@@ -95,146 +86,6 @@ class ComputerManagerService : Service() {
             }
         }
 
-    // How a poll ended, for the thread that counts the polls that failed in a row.
-    private enum class PollResult {
-        // The host answered, and the listener was told.
-        ONLINE,
-
-        // Enough polls failed in a row: the host is offline. The listener was told if that is a
-        // change, so a host that stays down is announced once.
-        OFFLINE,
-
-        // No verdict: too few polls failed yet, the host is not saved any more, or the database is
-        // closed. The listener was not told.
-        UNDECIDED,
-    }
-
-    // Polls the host once and tells the listener what it learned: an online host after every poll,
-    // so a change of its game, pair state, name or app list arrives; an offline host when its
-    // state changes.
-    @Throws(InterruptedException::class)
-    private fun runPoll(details: ComputerDetails, newPc: Boolean, offlineCount: Int): PollResult {
-        if (!getLocalDatabaseReference()) {
-            return PollResult.UNDECIDED
-        }
-
-        // The reference goes back on every way out, a throw of the database or of the listener
-        // included.
-        try {
-            return pollAndReport(details, newPc, offlineCount)
-        } finally {
-            releaseLocalDatabaseReference()
-        }
-    }
-
-    // Two things differ from the Java: runPoll gives the reference back (the Java kept it when the
-    // database or the listener threw), and a host that is offline already is not told again (the
-    // Java told it every fourth failed poll).
-    @Throws(InterruptedException::class)
-    private fun pollAndReport(
-        details: ComputerDetails,
-        newPc: Boolean,
-        offlineCount: Int,
-    ): PollResult {
-        val wasOffline = pollForVerdict(details, newPc, offlineCount) ?: return PollResult.UNDECIDED
-
-        // If it's online, update our persistent state
-        if (details.state == ComputerDetails.State.ONLINE && !saveOnlineComputer(details, newPc)) {
-            return PollResult.UNDECIDED
-        }
-
-        // Don't call the listener if this is a failed lookup of a new PC, or if the host was
-        // offline already: it was told, and its state did not change.
-        val online = details.state == ComputerDetails.State.ONLINE
-        if (online || (!newPc && !wasOffline)) {
-            listener?.notifyComputerUpdated(details)
-        }
-
-        return if (online) PollResult.ONLINE else PollResult.OFFLINE
-    }
-
-    // Polls the machine, and counts the poll as active while it runs and while it decides. A poll
-    // that found no host is a verdict only after enough of them failed in a row, or for a new host
-    // at once: then the host is offline, and the result says whether it was offline already (a host
-    // that answered was not). The result is null when there is no verdict yet; the host is left as
-    // it was.
-    @Throws(InterruptedException::class)
-    private fun pollForVerdict(
-        details: ComputerDetails,
-        newPc: Boolean,
-        offlineCount: Int,
-    ): Boolean? {
-        val pollTriesBeforeOffline =
-            if (details.state == ComputerDetails.State.UNKNOWN) {
-                INITIAL_POLL_TRIES
-            } else {
-                OFFLINE_POLL_TRIES
-            }
-
-        activePolls.incrementAndGet()
-
-        // Poll the machine
-        var wasOffline = false
-        try {
-            if (!pollComputer(details)) {
-                if (!newPc && offlineCount < pollTriesBeforeOffline) {
-                    // Return without calling the listener
-                    return null
-                }
-
-                wasOffline = details.state == ComputerDetails.State.OFFLINE
-                details.state = ComputerDetails.State.OFFLINE
-            }
-        } finally {
-            activePolls.decrementAndGet()
-        }
-
-        return wasOffline
-    }
-
-    // Saves a host that answered, and says whether it was saved: a host that is not new and is not
-    // in the database any more was removed after the poll was issued, and is left alone.
-    private fun saveOnlineComputer(details: ComputerDetails, newPc: Boolean): Boolean {
-        val existingComputer = dbManager.getComputerByUUID(details.uuid)
-
-        // Check if it's in the database because it could have been
-        // removed after this was issued
-        if (!newPc && existingComputer == null) {
-            // It's gone
-            return false
-        }
-
-        // If we already have an entry for this computer in the DB, we must
-        // combine the existing data with this new data (which may be partially available
-        // due to detecting the PC via mDNS) without the saved external address. If we
-        // write to the DB without doing this first, we can overwrite our existing data.
-        if (existingComputer != null) {
-            existingComputer.update(details)
-            dbManager.updateComputer(existingComputer)
-        } else {
-            populateExternalAddressOfSiteLocalHost(details)
-            dbManager.updateComputer(details)
-        }
-
-        return true
-    }
-
-    // If the active address is a site-local address (RFC 1918),
-    // then use STUN to populate the external address field if
-    // it's not set already.
-    private fun populateExternalAddressOfSiteLocalHost(details: ComputerDetails) {
-        try {
-            if (details.remoteAddress == null) {
-                // The Java dereferenced the active address here, so a host without one
-                // threw a NullPointerException.
-                val addr = InetAddress.getByName(checkNotNull(details.activeAddress).address)
-                if (addr.isSiteLocalAddress) {
-                    populateExternalAddress(details)
-                }
-            }
-        } catch (ignored: UnknownHostException) {}
-    }
-
     private fun createPollingThread(tuple: PollingTuple): Thread {
         val t =
             object : Thread() {
@@ -244,7 +95,7 @@ class ComputerManagerService : Service() {
                         try {
                             // Only allow one request to the machine at a time
                             synchronized(tuple.networkLock) {
-                                when (runPoll(tuple.computer, false, offlineCount)) {
+                                when (hostPolls.runPoll(tuple.computer, false, offlineCount)) {
                                     PollResult.ONLINE -> {
                                         // Only an answer keeps the polled state of the host from
                                         // timing out: an offline poll does not.
@@ -340,7 +191,7 @@ class ComputerManagerService : Service() {
         // was interrupted spun until the polls ended.
         @Throws(InterruptedException::class)
         fun waitForPollingStopped() {
-            while (activePolls.get() != 0) {
+            while (hostPolls.active() != 0) {
                 Thread.sleep(POLLING_STOPPED_WAIT_MS)
             }
         }
@@ -410,75 +261,6 @@ class ComputerManagerService : Service() {
         return false
     }
 
-    // The Java called getAllNetworks, which is deprecated since Android 12 and is still the call
-    // that finds the network under a VPN. It unlocked the network state without a finally, so a
-    // call that threw kept the lock for good, and the process bound to its network.
-    // Kept (BORE-178): getAllNetworks finds the network under a VPN; the replacement
-    // (registerDefaultNetworkCallback) reports a different set of networks and needs a device check
-    // under a VPN first (Sprint 19 or later). The nesting of the loop goes with that change.
-    @Suppress("DEPRECATION", "NestedBlockDepth")
-    private fun populateExternalAddress(details: ComputerDetails) {
-        val activeNetworkIsVpn = NetHelper.isActiveNetworkVpn(this)
-        val connMgr = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-        // Check if we're currently connected to a VPN which may send our
-        // STUN request from an unexpected interface
-        if (activeNetworkIsVpn) {
-            // Acquire the default network lock since we could be changing global process state
-            defaultNetworkLock.lock()
-            try {
-                var boundToNetwork = false
-                try {
-                    // On Lollipop or later, we can bind our process to the underlying interface
-                    // to ensure our STUN request goes out on that interface or not at all (which
-                    // is preferable to getting a VPN endpoint address back).
-                    val networks = connMgr.allNetworks
-                    for (net in networks) {
-                        val netCaps = connMgr.getNetworkCapabilities(net)
-                        if (netCaps != null) {
-                            if (
-                                !netCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                                    !netCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                            ) {
-                                // This network looks like an underlying multicast-capable
-                                // transport, so let's guess that it's probably where our mDNS
-                                // response came from.
-                                if (connMgr.bindProcessToNetwork(net)) {
-                                    boundToNetwork = true
-                                    break
-                                }
-                            }
-                        }
-                    }
-
-                    // Perform the STUN request if we bound to a network
-                    if (boundToNetwork) {
-                        val stunResolvedAddress =
-                            NvConnection.findExternalAddressForMdns(STUN_SERVER, STUN_PORT)
-                        if (stunResolvedAddress != null) {
-                            // We don't know for sure what the external port is, so we will have to
-                            // guess. When we contact the PC (if we haven't already), it will update
-                            // the port.
-                            details.remoteAddress =
-                                ComputerDetails.AddressTuple(
-                                    stunResolvedAddress,
-                                    details.guessExternalPort(),
-                                )
-                        }
-                    }
-                } finally {
-                    // Unbind from the network
-                    if (boundToNetwork) {
-                        connMgr.bindProcessToNetwork(null)
-                    }
-                }
-            } finally {
-                // Unlock the network state
-                defaultNetworkLock.unlock()
-            }
-        }
-    }
-
     private fun createDiscoveryListener(): MdnsDiscoveryListener =
         object : MdnsDiscoveryListener {
             // The discovery agent calls this on its own thread (on API 34 and later the one thread
@@ -532,7 +314,7 @@ class ComputerManagerService : Service() {
     private fun addDiscoveredComputer(details: ComputerDetails, findExternalAddress: Boolean) {
         try {
             if (findExternalAddress) {
-                populateExternalAddress(details)
+                externalAddress.populateExternalAddress(details)
             }
 
             // Kick off a blocking serverinfo poll on this machine
@@ -590,7 +372,7 @@ class ComputerManagerService : Service() {
 
         // We cannot use runPoll() here because it will attempt to persist the state of the machine
         // in the database, which would be bad because we don't have our pinned cert loaded yet.
-        val answered = pollComputer(fakeDetails)
+        val answered = parallelPoll.pollComputer(fakeDetails)
         if (answered) {
             // See if we have record of this PC to pull its pinned cert. The poll set the id of
             // fakeDetails, so a saved computer without one is not this PC.
@@ -605,7 +387,7 @@ class ComputerManagerService : Service() {
 
             // Poll again, possibly with the pinned cert, to get accurate pairing information.
             // This will insert the host into the database too.
-            runPoll(fakeDetails, true, 0)
+            hostPolls.runPoll(fakeDetails, true, 0)
         }
 
         // If a poll got an answer and the poll that saves the host did not find it offline, it was
@@ -623,14 +405,14 @@ class ComputerManagerService : Service() {
     }
 
     fun removeComputer(computer: ComputerDetails) {
-        if (!getLocalDatabaseReference()) {
+        if (!database.getLocalDatabaseReference()) {
             return
         }
 
         // The reference goes back on every way out, a throw of the database included.
         try {
             // Remove it from the database
-            dbManager.deleteComputer(computer)
+            database.dbManager.deleteComputer(computer)
 
             synchronized(pollingTuples) {
                 // Remove the computer from the computer list
@@ -664,184 +446,7 @@ class ComputerManagerService : Service() {
                 }
             }
         } finally {
-            releaseLocalDatabaseReference()
-        }
-    }
-
-    // The count is checked and raised in one step: a release that closes the database cannot come
-    // in between, so a reference is never handed out on a closed database.
-    private fun getLocalDatabaseReference(): Boolean {
-        while (true) {
-            val count = dbRefCount.get()
-            if (count == 0) {
-                return false
-            }
-
-            if (dbRefCount.compareAndSet(count, count + 1)) {
-                return true
-            }
-        }
-    }
-
-    private fun releaseLocalDatabaseReference() {
-        if (dbRefCount.decrementAndGet() == 0) {
-            dbManager.close()
-        }
-    }
-
-    private fun tryPollIp(
-        details: ComputerDetails,
-        address: ComputerDetails.AddressTuple,
-    ): ComputerDetails? =
-        try {
-            // If the current address's port number matches the active address's port number, we
-            // can also assume the HTTPS port will also match. This assumption is currently safe
-            // because Sunshine sets all ports as offsets from the base HTTP port and doesn't allow
-            // custom HttpsPort responses for WAN vs LAN.
-            val activeAddress = details.activeAddress
-            val portMatchesActiveAddress =
-                details.state == ComputerDetails.State.ONLINE &&
-                    activeAddress != null &&
-                    address.port == activeAddress.port
-
-            val http =
-                NvHTTP(
-                    address,
-                    if (portMatchesActiveAddress) details.httpsPort else 0,
-                    details.serverCert,
-                    PlatformBinding.getCryptoProvider(this@ComputerManagerService),
-                )
-
-            // If this PC is currently online at this address, extend the timeouts to allow more
-            // time for the PC to respond.
-            val isLikelyOnline =
-                details.state == ComputerDetails.State.ONLINE && address == details.activeAddress
-
-            val newDetails = http.getComputerDetails(isLikelyOnline)
-
-            // Check if this is the PC we expected
-            when {
-                details.uuid != null && details.uuid != newDetails.uuid -> {
-                    // details.uuid can be null on initial PC add
-                    // We got the wrong PC!
-                    LimeLog.info("Polling returned the wrong PC!")
-                    null
-                }
-                else -> newDetails
-            }
-        } catch (e: XmlPullParserException) {
-            BorealisLog.d(LogTag.HOST, "poll of a PC failed", "error" to e.javaClass.simpleName)
-            null
-        } catch (e: MalformedAnswerException) {
-            BorealisLog.d(LogTag.HOST, "poll of a PC failed", "error" to e.javaClass.simpleName)
-            null
-        } catch (ignored: IOException) {
-            null
-        }
-
-    private class ParallelPollTuple(
-        val address: ComputerDetails.AddressTuple?,
-        val existingDetails: ComputerDetails,
-    ) {
-        var complete = false
-        var pollingThread: Thread? = null
-        var returnedDetails: ComputerDetails? = null
-
-        fun interrupt() {
-            pollingThread?.interrupt()
-        }
-    }
-
-    private fun startParallelPollThread(
-        tuple: ParallelPollTuple,
-        uniqueAddresses: HashSet<ComputerDetails.AddressTuple>,
-    ) {
-        // Don't bother starting a polling thread for an address that doesn't exist
-        // or if the address has already been polled with an earlier tuple
-        val address = tuple.address
-        if (address == null || !uniqueAddresses.add(address)) {
-            tuple.complete = true
-            tuple.returnedDetails = null
-            return
-        }
-
-        val polling =
-            object : Thread() {
-                override fun run() {
-                    val details = tryPollIp(tuple.existingDetails, address)
-
-                    synchronized(tuple) {
-                        tuple.complete = true // Done
-                        tuple.returnedDetails = details // Polling result
-
-                        (tuple as Object).notify()
-                    }
-                }
-            }
-        tuple.pollingThread = polling
-        polling.name = "Parallel Poll - $address - ${tuple.existingDetails.name}"
-        polling.start()
-    }
-
-    // Waits until the poll of one address has ended. What it found is returned with the address
-    // that it was found at, or null when that address gave no answer.
-    @Throws(InterruptedException::class)
-    private fun awaitParallelPoll(tuple: ParallelPollTuple): ComputerDetails? =
-        synchronized(tuple) {
-            while (!tuple.complete) {
-                (tuple as Object).wait()
-            }
-
-            tuple.returnedDetails?.also { it.activeAddress = tuple.address }
-        }
-
-    @Throws(InterruptedException::class)
-    private fun parallelPollPc(details: ComputerDetails): ComputerDetails? {
-        val localInfo = ParallelPollTuple(details.localAddress, details)
-        val manualInfo = ParallelPollTuple(details.manualAddress, details)
-        val remoteInfo = ParallelPollTuple(details.remoteAddress, details)
-        val ipv6Info = ParallelPollTuple(details.ipv6Address, details)
-
-        // These must be started in order of precedence for the deduplication algorithm
-        // to result in the correct behavior.
-        val uniqueAddresses = HashSet<ComputerDetails.AddressTuple>()
-        startParallelPollThread(localInfo, uniqueAddresses)
-        startParallelPollThread(manualInfo, uniqueAddresses)
-        startParallelPollThread(remoteInfo, uniqueAddresses)
-        startParallelPollThread(ipv6Info, uniqueAddresses)
-
-        try {
-            // Check local first, then manual, then remote IPv4 and then global IPv6: the first
-            // that has an answer is the one, and the others are not waited for.
-            return awaitParallelPoll(localInfo)
-                ?: awaitParallelPoll(manualInfo)
-                ?: awaitParallelPoll(remoteInfo)
-                ?: awaitParallelPoll(ipv6Info)
-        } finally {
-            // Stop any further polling if we've found a working address or we've been
-            // interrupted by an attempt to stop polling.
-            localInfo.interrupt()
-            manualInfo.interrupt()
-            remoteInfo.interrupt()
-            ipv6Info.interrupt()
-        }
-    }
-
-    @Throws(InterruptedException::class)
-    private fun pollComputer(details: ComputerDetails): Boolean {
-        // Poll all addresses in parallel to speed up the process
-        LimeLog.info(
-            "Starting parallel poll for ${details.name} (${details.localAddress}, " +
-                "${details.remoteAddress}, ${details.manualAddress}, ${details.ipv6Address})"
-        )
-        val polledDetails = parallelPollPc(details)
-        LimeLog.info("Parallel poll for ${details.name} returned address: ${details.activeAddress}")
-
-        if (polledDetails != null) {
-            details.update(polledDetails)
-            return true
-        } else {
-            return false
+            database.releaseLocalDatabaseReference()
         }
     }
 
@@ -854,18 +459,17 @@ class ComputerManagerService : Service() {
         )
 
         // Initialize the DB
-        dbManager = ComputerDatabaseManager(this)
-        dbRefCount.set(1)
+        database.open(this)
 
         // Grab known machines into our computer list
-        if (!getLocalDatabaseReference()) {
+        if (!database.getLocalDatabaseReference()) {
             return
         }
 
         // A database that cannot be read must not stop the service: it starts with no hosts.
         val savedComputers =
             try {
-                dbManager.getAllComputers()
+                database.dbManager.getAllComputers()
             } catch (e: SQLiteException) {
                 LimeLog.severe("Could not read the saved hosts: ${e.message}")
                 emptyList()
@@ -876,7 +480,7 @@ class ComputerManagerService : Service() {
             addTuple(computer)
         }
 
-        releaseLocalDatabaseReference()
+        database.releaseLocalDatabaseReference()
 
         // Monitor for network changes to invalidate our PC state
         networkCallback =
@@ -920,7 +524,7 @@ class ComputerManagerService : Service() {
         // FIXME Should await termination here but we have timeout issues in HttpURLConnection
 
         // Remove the initial DB reference
-        releaseLocalDatabaseReference()
+        database.releaseLocalDatabaseReference()
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -1127,8 +731,6 @@ class ComputerManagerService : Service() {
         private const val APPLIST_POLLING_PERIOD_MS = 30000
         private const val APPLIST_FAILED_POLLING_RETRY_MS = 2000
         private const val MDNS_QUERY_PERIOD_MS = 1000
-        private const val OFFLINE_POLL_TRIES = 3
-        private const val INITIAL_POLL_TRIES = 2
         private const val EMPTY_LIST_THRESHOLD = 3
         private const val POLL_DATA_TTL_MS = 30000
 
@@ -1137,9 +739,6 @@ class ComputerManagerService : Service() {
         private const val POLLING_STOPPED_WAIT_MS = 250L
 
         private const val DISCOVERY_ADD_THREAD = "mDNS add thread"
-
-        private const val STUN_SERVER = "stun.moonlight-stream.org"
-        private const val STUN_PORT = 3478
     }
 }
 

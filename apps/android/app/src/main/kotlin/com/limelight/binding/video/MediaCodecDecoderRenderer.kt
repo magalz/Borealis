@@ -450,7 +450,7 @@ class MediaCodecDecoderRenderer(
 
     fun initializeDecoder(throwOnCodecError: Boolean): Int {
         val mimeType = activeMimeType()
-        val selectedDecoderInfo = mimeType?.let { decoders.decoderForStream(it) }
+        val selectedDecoderInfo = mimeType?.let { decoders.forMimeType(it) }
 
         return when {
             mimeType == null -> {

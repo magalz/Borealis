@@ -234,7 +234,7 @@ internal class StreamDecoders(
         return decoder?.name
     }
 
-    fun decoderForStream(mimeType: String): MediaCodecInfo? =
+    fun forMimeType(mimeType: String): MediaCodecInfo? =
         when (mimeType) {
             MIME_AVC -> avcDecoder
             MIME_HEVC -> hevcDecoder

@@ -1,18 +1,14 @@
 package io.github.magalz.borealis.support
 
 import android.app.Activity
-import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Looper
 import android.widget.Toast
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.limelight.Game
 import com.limelight.ShortcutTrampoline
-import com.limelight.computers.ComputerManagerService
-import com.limelight.discovery.DiscoveryService
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import com.limelight.nvstream.http.NvApp
@@ -61,20 +57,6 @@ class ServerHelperCharacterizationTest {
             it.activeAddress = address
             it.httpsPort = 47984
         }
-
-    // The real binder of the real service, which binds the discovery service when it is created.
-    private fun binder(): ComputerManagerService.ComputerManagerBinder {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val discovery = Robolectric.buildService(DiscoveryService::class.java).create().get()
-        shadowOf(app)
-            .setComponentNameAndServiceForBindService(
-                ComponentName(app, DiscoveryService::class.java),
-                discovery.onBind(Intent()),
-            )
-        val service = Robolectric.buildService(ComputerManagerService::class.java).create().get()
-        shadowOf(Looper.getMainLooper()).idle()
-        return service.onBind(Intent()) as ComputerManagerService.ComputerManagerBinder
-    }
 
     @Test
     fun `the connectivity test server is the one of Moonlight`() {
@@ -176,10 +158,8 @@ class ServerHelperCharacterizationTest {
     @Test
     fun `the start intent opens the game with everything that it needs to connect`() {
         val computer = computer().also { it.serverCert = testCertificate() }
-        val binder = binder()
 
-        val intent =
-            ServerHelper.createStartIntent(activity, NvApp("Hades II", 42, true), computer, binder)
+        val intent = ServerHelper.createStartIntent(activity, NvApp("Hades II", 42, true), computer)
 
         assertThat(intent.component).isEqualTo(ComponentName(activity, Game::class.java))
         assertThat(intent.action).isNull()
@@ -192,7 +172,6 @@ class ServerHelperCharacterizationTest {
                 "AppName",
                 "AppId",
                 "HDR",
-                "UniqueId",
                 "UUID",
                 "PcName",
                 "ServerCert",
@@ -205,7 +184,6 @@ class ServerHelperCharacterizationTest {
         assertThat(extras.get("AppName")).isEqualTo("Hades II")
         assertThat(extras.get("AppId")).isEqualTo(42)
         assertThat(extras.get("HDR")).isEqualTo(true)
-        assertThat(extras.get("UniqueId")).isEqualTo(binder.uniqueId)
         assertThat(extras.get("UUID")).isEqualTo("uuid-1")
         assertThat(extras.get("PcName")).isEqualTo("Den PC")
         assertThat(extras.getByteArray("ServerCert")).isEqualTo(testCertificate().encoded)
@@ -219,7 +197,6 @@ class ServerHelperCharacterizationTest {
                 activity,
                 NvApp("Hades II", 42, false),
                 computer(),
-                binder(),
                 resumeChosen = true,
             )
         val started =
@@ -227,7 +204,6 @@ class ServerHelperCharacterizationTest {
                 activity,
                 NvApp("Hades II", 42, false),
                 computer(),
-                binder(),
             )
 
         assertThat(chosen.getBooleanExtra(Game.EXTRA_RESUME_CHOSEN, false)).isTrue()
@@ -242,7 +218,6 @@ class ServerHelperCharacterizationTest {
                 activity,
                 NvApp("Hades II", 42, false),
                 computer().also { it.serverCert = testCertificate() },
-                binder(),
             )
 
         assertThat(intent.extras?.keySet())
@@ -253,7 +228,6 @@ class ServerHelperCharacterizationTest {
                 Game.EXTRA_APP_NAME,
                 Game.EXTRA_APP_ID,
                 Game.EXTRA_APP_HDR,
-                Game.EXTRA_UNIQUEID,
                 Game.EXTRA_PC_UUID,
                 Game.EXTRA_PC_NAME,
                 Game.EXTRA_SERVER_CERT,
@@ -263,22 +237,20 @@ class ServerHelperCharacterizationTest {
 
     @Test
     fun `the start intent has no certificate when the computer has none`() {
-        val intent =
-            ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer(), binder())
+        val intent = ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer())
 
         assertThat(intent.extras?.keySet()).doesNotContain("ServerCert")
-        assertThat(intent.extras?.keySet()).hasSize(10)
+        assertThat(intent.extras?.keySet()).hasSize(9)
     }
 
     @Test
     fun `the start intent has no certificate when the computer's cannot be encoded, and does not fail`() {
         val computer = computer().also { it.serverCert = UnencodableCertificate() }
 
-        val intent =
-            ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer, binder())
+        val intent = ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer)
 
         assertThat(intent.extras?.keySet()).doesNotContain("ServerCert")
-        assertThat(intent.extras?.keySet()).hasSize(10)
+        assertThat(intent.extras?.keySet()).hasSize(9)
         assertThat(intent.getStringExtra("Host")).isEqualTo("192.168.1.5")
         val record = log.records.single { it.tag == LogTag.APP }
         assertThat(record.level).isEqualTo(LogLevel.WARN)
@@ -291,8 +263,7 @@ class ServerHelperCharacterizationTest {
     fun `an IPv6 address is the host of the start intent without brackets`() {
         val computer = computer(address = AddressTuple("[fe80::1]", 47989))
 
-        val intent =
-            ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer, binder())
+        val intent = ServerHelper.createStartIntent(activity, NvApp("X", 1, false), computer)
 
         assertThat(intent.getStringExtra("Host")).isEqualTo("fe80::1")
     }
@@ -304,7 +275,6 @@ class ServerHelperCharacterizationTest {
                 activity,
                 NvApp("X", 1, false),
                 computer(name = null),
-                binder(),
             )
 
         assertThat(intent.extras?.keySet()).contains("PcName")
@@ -318,14 +288,13 @@ class ServerHelperCharacterizationTest {
                 activity,
                 NvApp("X", 1, false),
                 computer(address = null),
-                binder(),
             )
         }
     }
 
     @Test
     fun `starting a stream with the choice to resume puts it in the intent of the game`() {
-        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer(), binder(), true)
+        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer(), true)
 
         val started = shadowOf(activity).nextStartedActivity
         assertThat(started.getBooleanExtra("ResumeChosen", false)).isTrue()
@@ -333,7 +302,7 @@ class ServerHelperCharacterizationTest {
 
     @Test
     fun `starting a stream without the choice to resume says so in the intent of the game`() {
-        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer(), binder())
+        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer())
 
         val started = shadowOf(activity).nextStartedActivity
         assertThat(started.extras?.containsKey("ResumeChosen")).isTrue()
@@ -342,15 +311,12 @@ class ServerHelperCharacterizationTest {
 
     @Test
     fun `starting a stream opens the game`() {
-        val binder = binder()
-
-        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer(), binder)
+        ServerHelper.doStart(activity, NvApp("Hades II", 42, true), computer())
 
         val started = shadowOf(activity).nextStartedActivity
         assertThat(started.component?.className).isEqualTo(Game::class.java.name)
         assertThat(started.getStringExtra("Host")).isEqualTo("192.168.1.5")
         assertThat(started.getIntExtra("AppId", -1)).isEqualTo(42)
-        assertThat(started.getStringExtra("UniqueId")).isEqualTo(binder.uniqueId)
         assertThat(ShadowToast.getLatestToast()).isNull()
     }
 
@@ -360,9 +326,8 @@ class ServerHelperCharacterizationTest {
             activity,
             NvApp("X", 1, false),
             computer(state = ComputerDetails.State.UNKNOWN),
-            binder(),
         )
-        ServerHelper.doStart(activity, NvApp("X", 1, false), computer(state = null), binder())
+        ServerHelper.doStart(activity, NvApp("X", 1, false), computer(state = null))
 
         assertThat(shadowOf(activity).nextStartedActivity).isNotNull()
         assertThat(shadowOf(activity).nextStartedActivity).isNotNull()
@@ -374,7 +339,6 @@ class ServerHelperCharacterizationTest {
             activity,
             NvApp("X", 1, false),
             computer(state = ComputerDetails.State.OFFLINE),
-            binder(),
         )
 
         assertThat(shadowOf(activity).nextStartedActivity).isNull()
@@ -384,7 +348,7 @@ class ServerHelperCharacterizationTest {
 
     @Test
     fun `starting a stream on a computer without an active address shows the toast and starts nothing`() {
-        ServerHelper.doStart(activity, NvApp("X", 1, false), computer(address = null), binder())
+        ServerHelper.doStart(activity, NvApp("X", 1, false), computer(address = null))
 
         assertThat(shadowOf(activity).nextStartedActivity).isNull()
         assertThat(ShadowToast.getTextOfLatestToast()).isEqualTo("Computer is offline")

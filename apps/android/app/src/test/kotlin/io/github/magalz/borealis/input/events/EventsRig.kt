@@ -49,8 +49,7 @@ data class Touch(
  * packet and the whole touch event. [touchResult] is what the touch call answers; the real
  * connection answers [UNSUPPORTED] when the host has no controller touch.
  */
-class EventsConnection(activity: Activity) :
-    NvConnection(activity, null, 0, "test", null, null, null) {
+class EventsConnection(activity: Activity) : NvConnection(activity, null, 0, null, null, null) {
     val packets = mutableListOf<Sent>()
     val mouse = mutableListOf<String>()
     val touches = mutableListOf<Touch>()

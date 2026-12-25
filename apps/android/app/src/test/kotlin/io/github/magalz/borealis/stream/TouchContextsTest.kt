@@ -26,7 +26,7 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 class TouchContextsTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
-    private val connection = NvConnection(context, null, 0, "test", null, null, null)
+    private val connection = NvConnection(context, null, 0, null, null, null)
     private val view = View(context)
 
     private fun prefs(trackpad: Boolean, nativeTouch: Boolean = false) =

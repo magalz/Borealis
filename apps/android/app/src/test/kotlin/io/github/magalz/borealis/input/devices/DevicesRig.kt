@@ -84,8 +84,7 @@ data class Arrival(
 )
 
 /** Records what reaches the PC; the real connection would hand it to the native library. */
-class DevicesConnection(activity: Activity) :
-    NvConnection(activity, null, 0, "test", null, null, null) {
+class DevicesConnection(activity: Activity) : NvConnection(activity, null, 0, null, null, null) {
     val packets = CopyOnWriteArrayList<Sent>()
     val arrivals = CopyOnWriteArrayList<Arrival>()
 

@@ -10,8 +10,6 @@ import com.limelight.nvstream.http.NvApp
  * use. The seam keeps the real service out of the unit tests.
  */
 internal interface CmsBinder {
-    val uniqueId: String
-
     fun startPolling(listener: ComputerManagerListener)
 
     fun stopPolling()

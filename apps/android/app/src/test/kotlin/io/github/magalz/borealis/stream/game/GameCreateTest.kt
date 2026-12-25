@@ -130,15 +130,23 @@ internal class GameCreateTest : GameTestBase() {
     }
 
     @Test
-    fun `the host, the ports and the unique id of the extras reach the connection`() {
+    fun `the host and the ports of the extras reach the connection`() {
         rig.create()
 
         val address = checkNotNull(rig.connectionContext.serverAddress)
         assertThat(address.address).isEqualTo("192.168.1.5")
         assertThat(address.port).isEqualTo(47989)
         assertThat(rig.connectionContext.httpsPort).isEqualTo(47984)
-        assertThat(ReflectionHelpers.getField<String>(rig.connection, "uniqueId"))
-            .isEqualTo("0123456789ABCDEF")
+    }
+
+    @Test
+    fun `an intent of an older version, with its client id extra, builds the stream`() {
+        rig.create(GameIntent(oldClientId = "d4a53d64582eb640"))
+
+        assertThat(rig.game.isFinishing).isFalse()
+        val address = checkNotNull(rig.connectionContext.serverAddress)
+        assertThat(address.address).isEqualTo("192.168.1.5")
+        assertThat(rig.connectionContext.httpsPort).isEqualTo(47984)
     }
 
     @Test

@@ -42,7 +42,6 @@ class AddressLogTest {
             ApplicationProvider.getApplicationContext<Application>(),
             ComputerDetails.AddressTuple(host, port),
             port,
-            "id",
             rig.config(),
             providerOf(TestIdentities.clientRsa),
             TestIdentities.hostRsa.certificate,

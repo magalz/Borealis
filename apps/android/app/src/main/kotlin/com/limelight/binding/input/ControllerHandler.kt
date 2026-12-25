@@ -3664,7 +3664,7 @@ class ControllerHandler(
         fun hasAny() = snapshot.isNotEmpty()
     }
 
-    private open inner class GenericControllerContext {
+    internal open inner class GenericControllerContext {
         @JvmField var id = 0
         @JvmField var external = false
 
@@ -3884,7 +3884,7 @@ class ControllerHandler(
         }
     }
 
-    private inner class InputDeviceContext : GenericControllerContext() {
+    internal inner class InputDeviceContext : GenericControllerContext() {
         @JvmField var name: String? = null
         @JvmField var vibratorManager: VibratorManager? = null
         @JvmField var vibrator: Vibrator? = null
@@ -4348,7 +4348,7 @@ class ControllerHandler(
         }
     }
 
-    private inner class UsbDeviceContext : GenericControllerContext() {
+    internal inner class UsbDeviceContext : GenericControllerContext() {
         @JvmField var device: AbstractController? = null
 
         override fun destroy() {

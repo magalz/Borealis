@@ -24,7 +24,7 @@ Borealis code, so port the fix by hand into the Kotlin file. The converted code 
 - `com/limelight/LimeLog.java`, `PosterContentProvider.java`, `binding/PlatformBinding.java`
 - `binding/crypto/AndroidCryptoProvider.java`
 - `computers/ComputerDatabaseManager.java`, `ComputerManagerListener.java`,
-  `ComputerManagerService.java`, `IdentityManager.java`
+  `ComputerManagerService.java`, `IdentityManager.java` (removed later, in Sprint 18d)
 - `computers/LegacyDatabaseReader.java`, `LegacyDatabaseReader2.java`,
   `LegacyDatabaseReader3.java` (removed, not converted)
 - `discovery/DiscoveryService.java`

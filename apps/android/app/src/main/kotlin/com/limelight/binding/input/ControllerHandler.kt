@@ -1320,22 +1320,17 @@ class ControllerHandler(
         // evaluates the deadzone.
     }
 
-    // LongParameterList stays because the only caller, handleMotionEvent, passes the eight axis
-    // values as separate floats, and the class split reshapes the axis path (Sprint 18d backlog).
-    @Suppress("LongParameterList")
-    private fun handleAxisSet(
-        context: InputDeviceContext,
-        lsX: Float,
-        lsY: Float,
-        rsX: Float,
-        rsY: Float,
-        lt: Float,
-        rt: Float,
-        hatX: Float,
-        hatY: Float,
-    ) {
+    private fun handleAxisSet(context: InputDeviceContext, event: MotionEvent) {
+        // We purposefully ignore the historical values in the motion event as it makes
+        // the controller feel sluggish for some users.
+
         if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
-            val leftStickVector = populateCachedVector(context, lsX, lsY)
+            val leftStickVector =
+                populateCachedVector(
+                    context,
+                    event.getAxisValue(context.leftStickXAxis),
+                    event.getAxisValue(context.leftStickYAxis),
+                )
 
             handleDeadZone(leftStickVector, context.leftStickDeadzoneRadius)
 
@@ -1344,7 +1339,12 @@ class ControllerHandler(
         }
 
         if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
-            val rightStickVector = populateCachedVector(context, rsX, rsY)
+            val rightStickVector =
+                populateCachedVector(
+                    context,
+                    event.getAxisValue(context.rightStickXAxis),
+                    event.getAxisValue(context.rightStickYAxis),
+                )
 
             handleDeadZone(rightStickVector, context.rightStickDeadzoneRadius)
 
@@ -1353,14 +1353,20 @@ class ControllerHandler(
         }
 
         if (context.leftTriggerAxis != -1 && context.rightTriggerAxis != -1) {
-            setTriggerValues(context, lt, rt)
+            setTriggerValues(
+                context,
+                event.getAxisValue(context.leftTriggerAxis),
+                event.getAxisValue(context.rightTriggerAxis),
+            )
         }
 
         if (context.hatXAxis != -1 && context.hatYAxis != -1) {
-            setHatButtons(context, hatX, hatY)
+            setHatButtons(
+                context,
+                event.getAxisValue(MotionEvent.AXIS_HAT_X),
+                event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+            )
         }
-
-        sendControllerInputPacket(context)
     }
 
     private fun setTriggerValues(context: InputDeviceContext, lt: Float, rt: Float) {
@@ -1598,39 +1604,8 @@ class ControllerHandler(
     fun handleMotionEvent(event: MotionEvent): Boolean {
         val context = getContextForEvent(event) ?: return true
 
-        var lsX = 0f
-        var lsY = 0f
-        var rsX = 0f
-        var rsY = 0f
-        var rt = 0f
-        var lt = 0f
-        var hatX = 0f
-        var hatY = 0f
-
-        // We purposefully ignore the historical values in the motion event as it makes
-        // the controller feel sluggish for some users.
-
-        if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
-            lsX = event.getAxisValue(context.leftStickXAxis)
-            lsY = event.getAxisValue(context.leftStickYAxis)
-        }
-
-        if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
-            rsX = event.getAxisValue(context.rightStickXAxis)
-            rsY = event.getAxisValue(context.rightStickYAxis)
-        }
-
-        if (context.leftTriggerAxis != -1 && context.rightTriggerAxis != -1) {
-            lt = event.getAxisValue(context.leftTriggerAxis)
-            rt = event.getAxisValue(context.rightTriggerAxis)
-        }
-
-        if (context.hatXAxis != -1 && context.hatYAxis != -1) {
-            hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-            hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        }
-
-        handleAxisSet(context, lsX, lsY, rsX, rsY, lt, rt, hatX, hatY)
+        handleAxisSet(context, event)
+        sendControllerInputPacket(context)
 
         return true
     }

@@ -251,6 +251,9 @@ class HelperHandle(private val type: Class<*>) {
     fun findProbableSafeDecoder(mime: String, requiredProfile: Int) =
         call("findProbableSafeDecoder", mime, requiredProfile) as MediaCodecInfo?
 
+    fun findDecoderWhenAllThrow(mime: String) =
+        call("findDecoderWhenAllThrow", mime) as MediaCodecInfo?
+
     val bypassesSoftwareBlock: Boolean
         get() = flag("SHOULD_BYPASS_SOFTWARE_BLOCK")
 

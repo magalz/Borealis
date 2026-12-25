@@ -158,23 +158,29 @@ class MediaCodecHelperVendorOptionTest : MediaCodecHelperTestBase() {
     @Config(shadows = [ShadowRecordingVideoCodec::class])
     fun `the probe creates the codec of the decoder and tolerates that it cannot`() {
         ShadowRecordingVideoCodec.forgetEverything()
-        val helper = helper()
-        val rows = Rows()
+        try {
+            val helper = helper()
+            val rows = Rows()
 
-        rows.check("the codec that is created", listOf("c2.vendor.av1.decoder")) {
-            helper.refFrameInvalidationAv1(unlistedAv1())
-            ShadowRecordingVideoCodec.journal.filterIsInstance<CodecEvent.Created>().map { it.name }
-        }
-        rows.check("a codec that cannot be created", false) {
-            ShadowRecordingVideoCodec.failAfter(
-                CodecPoint.CREATE,
-                0,
-                ShadowRecordingVideoCodec.ioFailure(),
-            )
-            helper.refFrameInvalidationAv1(unlistedAv1())
-        }
+            rows.check("the codec that is created", listOf("c2.vendor.av1.decoder")) {
+                helper.refFrameInvalidationAv1(unlistedAv1())
+                ShadowRecordingVideoCodec.journal.filterIsInstance<CodecEvent.Created>().map {
+                    it.name
+                }
+            }
+            rows.check("a codec that cannot be created", false) {
+                ShadowRecordingVideoCodec.failAfter(
+                    CodecPoint.CREATE,
+                    0,
+                    ShadowRecordingVideoCodec.ioFailure(),
+                )
+                helper.refFrameInvalidationAv1(unlistedAv1())
+            }
 
-        rows.verify()
+            rows.verify()
+        } finally {
+            ShadowRecordingVideoCodec.forgetEverything()
+        }
     }
 
     @Test

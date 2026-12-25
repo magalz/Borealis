@@ -52,7 +52,6 @@ class ComputerManagerService : Service() {
     private lateinit var dbManager: ComputerDatabaseManager
     private val dbRefCount = AtomicInteger(0)
 
-    private lateinit var idManager: IdentityManager
     private val pollingTuples = LinkedList<PollingTuple>()
     private var listener: ComputerManagerListener? = null
     private val activePolls = AtomicInteger(0)
@@ -853,9 +852,6 @@ class ComputerManagerService : Service() {
             discoveryServiceConnection,
             Context.BIND_AUTO_CREATE,
         )
-
-        // Lookup or generate this device's UID
-        idManager = IdentityManager(this)
 
         // Initialize the DB
         dbManager = ComputerDatabaseManager(this)

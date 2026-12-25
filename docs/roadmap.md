@@ -2454,8 +2454,8 @@ Owner decisions of 2026-12-25:
 
 | Pull request | Content |
 | --- | --- |
-| 1. Base | The three bugs, BORE-186, ADR 0065 and the test wait of BORE-192 |
-| 2. Network | `NvConnection`, `NvHTTP`, `ComputerManagerService`, `PairingManager`, `PreferenceConfiguration`, `ShortcutHelper` and `NvConnectionListener` |
+| 1. Base | The three bugs, BORE-186, ADR 0065, and the test support of BORE-176 and BORE-192 |
+| 2. Network | `NvConnection`, `NvHTTP`, `ComputerManagerService`, `PairingManager`, `PreferenceConfiguration`, `ShortcutHelper`, `NvConnectionListener`, `MoonBridge` and `StreamConfiguration.Builder` |
 | 3. Pads | `ControllerHandler` without its core, the touch contexts and the on-screen controller |
 | 4. Video | `MediaCodecHelper`, and `MediaCodecDecoderRenderer` without its core |
 | 5. Stream screen | The separable parts of `Game`, then a short check on the S22 and the TV |
@@ -2486,12 +2486,9 @@ Owner decisions of 2026-12-25:
     these reach.
   - `handleAxisSet` (`LongParameterList`) is relabeled 18d by BORE-84 (decision D13): its caller
     passes the axis values as eight separate floats.
-  - **Note for BORE-186, the unused client id** (left open by 18c-2). `ComputerManagerService`
-    passes `IdentityManager.uniqueId` to the `NvHTTP` constructor, and `NvConnection` takes its own
-    `uniqueId` and passes it to `NvHTTP` too. `NvHTTP` never reads it: requests send the fixed id
-    `0123456789ABCDEF`, and the parameter is `Kept (BORE-100)`. BORE-186 removes it. The unique id
-    file of `IdentityManager` is not part of
-    [ADR 0063](adr/0063-save-the-client-identity-through-temporary-files.md).
+  - **The unused client id** (left open by 18c-2) is gone with BORE-186, and `IdentityManager` with
+    it. Requests send the fixed id `0123456789ABCDEF`, as before. The app no longer makes, reads or
+    changes the `uniqueid` file; one that an install already has stays where it is.
 - **Ends with a device round** on the S22 and the TV, after pull request 9.
 
 ### Sprint 19: SecOps
@@ -2550,6 +2547,7 @@ release. Sprint 19 is hardening and security testing.
   observation listed below.
   Settled in 18c-1 (`dc503f2a2`): the line reads `UID is ready` and holds no id, and
   `IdentityManagerCharacterizationTest` checks that no log line holds the generated or the loaded id.
+  Both are gone since Sprint 18d (BORE-186).
 - **Security observations from the Sprint 12 conversion.** Paths are under
   `apps/android/app/src/main/kotlin/`. Each one is a finding to audit, not a fix.
   - Pinning accepts any certificate the platform trusts; the pin only limits the
@@ -2564,7 +2562,10 @@ release. Sprint 19 is hardening and security testing.
   - The PIN hash is compared with `Arrays.equals`, which is not constant time
     (`com/limelight/nvstream/http/PairingManager.kt`).
   - `hexToBytes` is lenient (non-hex characters and Unicode digits), and a short host
-    answer is zero-padded (`com/limelight/nvstream/http/PairingManager.kt`).
+    answer is zero-padded (`com/limelight/nvstream/http/PairingManager.kt`). Since BORE-185
+    (Sprint 18d) text that is not hex and answers that are too short to read are refused. Digits of
+    other scripts are still read. A challenge answer can still be up to 16 bytes short: with SHA-256
+    the whole challenge of the PC is then zeros.
   - Every client sends the constant `uniqueid` `0123456789ABCDEF`
     (`com/limelight/nvstream/http/NvHTTP.kt`).
   - A failed HTTPS serverinfo for a pinned host falls back to plain HTTP
@@ -2602,7 +2603,9 @@ release. Sprint 19 is hardening and security testing.
   - ADR 0062, decision 4, keeps the HOST, PAIR and LAUNCH records to the class of the exception,
     because the message of a network exception can hold an address. When the `Redactor` masks public
     and Tailscale addresses (see "Addresses in the logs" below), decision 4 can be lifted.
-  - BORE-185 and BORE-187, left open by 18c-2, are candidates for this sprint.
+  - BORE-185 and BORE-187, left open by 18c-2, were fixed at the start of Sprint 18d: an answer that
+    cannot be read is a failed request.
+  - BORE-218: the id that a PC sends is used as a file name without a check.
 - **Addresses in the logs (owner, 2026-10-24).** Local addresses may stay in the logs;
   public addresses, and those of internet overlays such as Tailscale, may not. In every
   line and export, mask the addresses outside 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,

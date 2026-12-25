@@ -55,7 +55,6 @@ class NvHttpJavaApiTest {
             .containsExactly(
                 AddressTuple::class.java,
                 Int::class.javaPrimitiveType,
-                String::class.java,
                 X509Certificate::class.java,
                 LimelightCryptoProvider::class.java,
             )

@@ -162,10 +162,9 @@ constructor(
 
     /** The host may not answer or confirm; the host is removed from this device either way. */
     private suspend fun unpairBestEffort(details: ComputerDetails) {
-        val uniqueId = connection.binder().uniqueId
         withContext(io) {
             try {
-                clients.create(details, uniqueId).unpair()
+                clients.create(details).unpair()
             } catch (e: IOException) {
                 BorealisLog.w(LogTag.PAIR, "unpair not sent", "error" to e.javaClass.simpleName)
             }

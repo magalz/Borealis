@@ -122,7 +122,6 @@ class ConnectionTypeBranchesTest {
                 application,
                 ComputerDetails.AddressTuple(host, PORT),
                 HTTPS_PORT,
-                "id",
                 config,
                 providerOf(TestIdentities.clientRsa),
                 TestIdentities.hostRsa.certificate,

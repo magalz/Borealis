@@ -82,7 +82,7 @@ class UpstreamSeamsTest {
 
     @Test
     fun `a host client is built for a host with an active address`() {
-        val client = NvHostClientFactory(app).create(details(address = "192.168.1.5"), "unique")
+        val client = NvHostClientFactory(app).create(details(address = "192.168.1.5"))
 
         assertThat(client).isInstanceOf(NvHostClient::class.java)
     }
@@ -90,7 +90,7 @@ class UpstreamSeamsTest {
     @Test
     fun `a host client cannot be built for a host without an active address`() {
         try {
-            NvHostClientFactory(app).create(details(address = null), "unique")
+            NvHostClientFactory(app).create(details(address = null))
             throw AssertionError("a client was built without an address")
         } catch (expected: IOException) {
             assertThat(expected).hasMessageThat().contains("No active address")

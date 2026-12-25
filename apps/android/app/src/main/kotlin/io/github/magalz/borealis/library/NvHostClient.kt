@@ -35,12 +35,11 @@ internal class NvHostClient(private val http: NvHTTP) : HostClient {
 internal class NvHostClientFactory
 @Inject
 constructor(@ApplicationContext private val context: Context) : HostClientFactory {
-    override fun create(details: ComputerDetails, uniqueId: String): HostClient =
+    override fun create(details: ComputerDetails): HostClient =
         NvHostClient(
             NvHTTP(
                 ServerHelper.getCurrentAddressFromComputer(details),
                 details.httpsPort,
-                uniqueId,
                 details.serverCert,
                 PlatformBinding.getCryptoProvider(context),
             )

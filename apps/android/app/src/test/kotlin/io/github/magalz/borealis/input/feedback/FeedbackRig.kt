@@ -67,8 +67,7 @@ data class Motion(
  * Records what the handler reports to the PC; the real connection would hand it to the native
  * library.
  */
-class FeedbackConnection(activity: Activity) :
-    NvConnection(activity, null, 0, "test", null, null, null) {
+class FeedbackConnection(activity: Activity) : NvConnection(activity, null, 0, null, null, null) {
     val packets = CopyOnWriteArrayList<InputPacket>()
     val arrivals = CopyOnWriteArrayList<Arrival>()
     val motions = CopyOnWriteArrayList<Motion>()

@@ -45,7 +45,7 @@ Chosen option: "Write temporary files, rename the certificate and then the key, 
 * Bad, because an unreadable temporary key also blocks a save, when the two saved files give no pair.
 * Bad, because a missing or corrupt pair is still replaced without any signal to the user: nothing in this code reaches the user, and every host pairs again. The log has `LimeLog` lines for the steps (tag UPSTREAM).
 * Open, not decided here: the directory is not synced after the renames.
-* Neutral: the unique id file of `IdentityManager` is not part of this decision. Requests send a fixed id, and BORE-186 removes the unused one.
+* Neutral: the unique id file of `IdentityManager` is not part of this decision. Requests send a fixed id, and BORE-186 removed the unused one.
 
 ## Pros and Cons of the Options
 

@@ -65,7 +65,7 @@ private const val CR_FLAG_ALL =
 private const val EXCEPTION_REPORT_DELAY_MS = 3000
 private const val OUTPUT_BUFFER_QUEUE_LIMIT = 2
 
-private const val MAX_AVC_DIMENSION = 4096
+internal const val MAX_AVC_DIMENSION = 4096
 private const val HDR_STATIC_INFO_SIZE = 25
 private const val INPUT_BUFFER_TIMEOUT_US = 10000L
 private const val OUTPUT_BUFFER_TIMEOUT_US = 50000L
@@ -95,8 +95,8 @@ private const val ERROR_DECODER_UNAVAILABLE = -2
 private const val ERROR_UNKNOWN_FORMAT = -3
 private const val ERROR_CONFIGURATION_FAILED = -5
 
-private const val MIME_AVC = "video/avc"
-private const val MIME_HEVC = "video/hevc"
+internal const val MIME_AVC = "video/avc"
+internal const val MIME_HEVC = "video/hevc"
 private const val MIME_AV1 = "video/av01"
 
 // LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
@@ -111,14 +111,14 @@ class MediaCodecDecoderRenderer(
 ) : VideoDecoderRenderer(), Choreographer.FrameCallback {
     // BOREALIS: raised once, when the first output buffer is released for rendering
     @JvmField val firstFrameSignal = FirstFrameSignal()
-    // BOREALIS: logs the stream profile, never affects decoding
-    private val hevcSpsMonitor: HevcSpsMonitor
     // BOREALIS: set by setHdrMode, used once by the IDR CSD fetch
     private val hdrRestartReuse = HdrRestartReuse()
 
-    private var avcDecoder: MediaCodecInfo? = null
-    private var hevcDecoder: MediaCodecInfo? = null
-    private var av1Decoder: MediaCodecInfo? = null
+    private val decoders = StreamDecoders(prefs, requestedHdr, consecutiveCrashCount)
+    // BOREALIS: logs the stream profile, never affects decoding
+    // BOREALIS: HEVC SPS diagnostics
+    private val hevcSpsMonitor =
+        HevcSpsMonitor.forDecoder(decoders.hevcDecoder, requestedHdr, BuildConfig.DEBUG)
 
     private val vpsBuffers = ArrayList<ByteArray>()
     private val spsBuffers = ArrayList<ByteArray>()
@@ -135,13 +135,8 @@ class MediaCodecDecoderRenderer(
     @Volatile private var videoDecoder: MediaCodec? = null
     private var rendererThread: Thread? = null
     private var adaptivePlayback = false
-    private var directSubmit = false
     private var fusedIdrFrame = false
     private var constrainedHighProfile = false
-    private var refFrameInvalidationAvc = false
-    private var refFrameInvalidationHevc = false
-    private var refFrameInvalidationAv1 = false
-    private var optimalSlicesPerFrame: Byte = 0
     private var refFrameInvalidationActive = false
     private var initialWidth = 0
     private var initialHeight = 0
@@ -206,302 +201,25 @@ class MediaCodecDecoderRenderer(
     private var numFramesIn = 0
     private var numFramesOut = 0
 
-    init {
-        val avc = findAvcDecoder()
-        avcDecoder = avc
-        if (avc != null) {
-            LimeLog.info("Selected AVC decoder: " + avc.name)
-        } else {
-            LimeLog.warning("No AVC decoder found")
-        }
-
-        val hevc = findHevcDecoder(prefs, requestedHdr)
-        hevcDecoder = hevc
-        if (hevc != null) {
-            LimeLog.info("Selected HEVC decoder: " + hevc.name)
-        } else {
-            LimeLog.info("No HEVC decoder found")
-        }
-        // BOREALIS: HEVC SPS diagnostics
-        hevcSpsMonitor = HevcSpsMonitor.forDecoder(hevc, requestedHdr, BuildConfig.DEBUG)
-
-        val av1 = findAv1Decoder(prefs)
-        av1Decoder = av1
-        if (av1 != null) {
-            LimeLog.info("Selected AV1 decoder: " + av1.name)
-        } else {
-            LimeLog.info("No AV1 decoder found")
-        }
-
-        // Set attributes that are queried in getCapabilities(). This must be done here
-        // because getCapabilities() may be called before setup() in current versions of the common
-        // library. The limitation of this is that we don't know whether we're using HEVC or AVC.
-        var avcOptimalSlicesPerFrame = 0
-        var hevcOptimalSlicesPerFrame = 0
-        if (avc != null) {
-            directSubmit = MediaCodecHelper.decoderCanDirectSubmit(avc.name)
-            refFrameInvalidationAvc =
-                MediaCodecHelper.decoderSupportsRefFrameInvalidationAvc(avc.name, prefs.height)
-            avcOptimalSlicesPerFrame =
-                MediaCodecHelper.getDecoderOptimalSlicesPerFrame(avc.name).toInt()
-
-            if (directSubmit) {
-                LimeLog.info("Decoder " + avc.name + " will use direct submit")
-            }
-            if (refFrameInvalidationAvc) {
-                LimeLog.info(
-                    "Decoder " + avc.name + " will use reference frame invalidation for AVC"
-                )
-            }
-            LimeLog.info(
-                "Decoder " + avc.name + " wants " + avcOptimalSlicesPerFrame + " slices per frame"
-            )
-        }
-
-        if (hevc != null) {
-            refFrameInvalidationHevc =
-                MediaCodecHelper.decoderSupportsRefFrameInvalidationHevc(hevc)
-            hevcOptimalSlicesPerFrame =
-                MediaCodecHelper.getDecoderOptimalSlicesPerFrame(hevc.name).toInt()
-
-            if (refFrameInvalidationHevc) {
-                LimeLog.info(
-                    "Decoder " + hevc.name + " will use reference frame invalidation for HEVC"
-                )
-            }
-
-            LimeLog.info(
-                "Decoder " + hevc.name + " wants " + hevcOptimalSlicesPerFrame + " slices per frame"
-            )
-        }
-
-        if (av1 != null) {
-            refFrameInvalidationAv1 = MediaCodecHelper.decoderSupportsRefFrameInvalidationAv1(av1)
-
-            if (refFrameInvalidationAv1) {
-                LimeLog.info(
-                    "Decoder " + av1.name + " will use reference frame invalidation for AV1"
-                )
-            }
-        }
-
-        // Use the larger of the two slices per frame preferences
-        optimalSlicesPerFrame = maxOf(avcOptimalSlicesPerFrame, hevcOptimalSlicesPerFrame).toByte()
-        LimeLog.info("Requesting $optimalSlicesPerFrame slices per frame")
-
-        if (consecutiveCrashCount % 2 == 1) {
-            refFrameInvalidationAvc = false
-            refFrameInvalidationHevc = false
-            LimeLog.warning("Disabling RFI due to previous crash")
-        }
-    }
-
     // The inherited Java used these without a check, so a call before the field was set failed
     // with a NullPointerException at that point. Keep the exception.
     private fun requireDecoder(): MediaCodec = videoDecoder.orNpe("The video decoder")
 
     private fun requireInputBuffer(): ByteBuffer = nextInputBuffer.orNpe("The input buffer")
 
-    private fun findAvcDecoder(): MediaCodecInfo? =
-        MediaCodecHelper.findProbableSafeDecoder(
-            "video/avc",
-            MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
-        ) ?: MediaCodecHelper.findFirstDecoder("video/avc")
-
-    private fun decoderCanMeetPerformancePoint(
-        caps: MediaCodecInfo.VideoCapabilities,
-        prefs: PreferenceConfiguration,
-    ): Boolean =
-        meetsPerformancePoints(caps, prefs)
-            ?: meetsAchievableFrameRates(caps, prefs)
-            // As a last resort, we will use areSizeAndRateSupported() which is explicitly NOT a
-            // performance metric, but it can work at least for the purpose of determining if
-            // the codec is going to die when given a stream with the specified settings.
-            ?: caps.areSizeAndRateSupported(prefs.width, prefs.height, prefs.fps.toDouble())
-
-    // The answer of the performance points (Android 10 and later), or null when there is no
-    // performance point data to go by.
-    private fun meetsPerformancePoints(
-        caps: MediaCodecInfo.VideoCapabilities,
-        prefs: PreferenceConfiguration,
-    ): Boolean? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return null
-        }
-        val targetPerfPoint =
-            MediaCodecInfo.VideoCapabilities.PerformancePoint(prefs.width, prefs.height, prefs.fps)
-        val perfPoints = caps.supportedPerformancePoints ?: return null
-
-        // If we find a performance point that covers our target, we're good to go. With
-        // performance point data and none that covers it, the specified streaming settings are
-        // not met.
-        return perfPoints.any { it.covers(targetPerfPoint) }
-    }
-
-    // The answer of the achievable frame rates, or null when the decoder has none for this size.
-    private fun meetsAchievableFrameRates(
-        caps: MediaCodecInfo.VideoCapabilities,
-        prefs: PreferenceConfiguration,
-    ): Boolean? =
-        try {
-            // We'll ask the decoder what it can do for us at this resolution and see if our
-            // requested frame rate falls below or inside the range of achievable frame rates.
-            val fpsRange: Range<Double>? =
-                caps.getAchievableFrameRatesFor(prefs.width, prefs.height)
-            fpsRange?.let { prefs.fps <= it.upper }
-        } catch (ignored: IllegalArgumentException) {
-            // Video size not supported at any frame rate
-            false
-        }
-
-    // BOREALIS: HEVC and AV1 may use a decoder that throws for its capabilities, as AVC may, and
-    // that decoder has no capabilities to ask about (what the Main10 answers and the crash text
-    // do), so a read that throws gives null.
-    @Suppress("TooGenericExceptionCaught", "SwallowedException")
-    private fun capabilitiesOrNull(
-        decoder: MediaCodecInfo,
-        mimeType: String,
-    ): MediaCodecInfo.CodecCapabilities? =
-        try {
-            decoder.getCapabilitiesForType(mimeType)
-        } catch (e: Exception) {
-            null
-        }
-
-    private fun decoderCanMeetPerformancePointWithHevcAndNotAvc(
-        hevcDecoderInfo: MediaCodecInfo,
-        avcDecoderInfo: MediaCodecInfo,
-        prefs: PreferenceConfiguration,
-    ): Boolean {
-        // BOREALIS: a decoder taken because it throws for its capabilities has none to read, so it
-        // cannot be shown to meet the point
-        val avcCapabilities = capabilitiesOrNull(avcDecoderInfo, "video/avc")
-        val hevcCapabilities = capabilitiesOrNull(hevcDecoderInfo, "video/hevc")
-        if (avcCapabilities == null || hevcCapabilities == null) {
-            return false
-        }
-        val avcCaps = avcCapabilities.videoCapabilities
-        val hevcCaps = hevcCapabilities.videoCapabilities
-
-        // The Java passed the capabilities on and failed with a NullPointerException where it
-        // used them, so the HEVC ones are checked only when the AVC decoder cannot meet the point.
-        if (decoderCanMeetPerformancePoint(avcCaps.orNpe("The AVC video capabilities"), prefs)) {
-            return false
-        }
-        return decoderCanMeetPerformancePoint(hevcCaps.orNpe("The HEVC video capabilities"), prefs)
-    }
-
-    private fun findHevcDecoder(
-        prefs: PreferenceConfiguration,
-        requestedHdr: Boolean,
-    ): MediaCodecInfo? {
-        // Don't return anything if H.264 is forced
-        if (prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_H264) {
-            return null
-        }
-
-        // We don't try the first HEVC decoder. We'd rather fall back to hardware accelerated AVC
-        // instead
-        //
-        // BOREALIS: except when every HEVC decoder throws for its capabilities, so that the search
-        // skipped them all: AVC has taken the first decoder in that case, and so does HEVC now.
-        //
-        // We need HEVC Main profile, so we could pass that constant to findProbableSafeDecoder,
-        // however some decoders (at least Qualcomm's Snapdragon 805) don't properly report support
-        // for even required levels of HEVC.
-        val hevcDecoderInfo =
-            MediaCodecHelper.findProbableSafeDecoder("video/hevc", -1)
-                ?: MediaCodecHelper.findDecoderWhenAllThrow("video/hevc")
-        if (hevcDecoderInfo != null) {
-            if (!MediaCodecHelper.decoderIsWhitelistedForHevc(hevcDecoderInfo)) {
-                LimeLog.info(
-                    "Found HEVC decoder, but it's not whitelisted - " + hevcDecoderInfo.name
-                )
-
-                val avc = avcDecoder
-                if (prefs.videoFormat == PreferenceConfiguration.FormatOption.FORCE_HEVC) {
-                    // Force HEVC enabled if the user asked for it
-                    LimeLog.info("Forcing HEVC enabled despite non-whitelisted decoder")
-                } else if (requestedHdr) {
-                    // HDR implies HEVC forced on, since HEVCMain10HDR10 is required for HDR.
-                    LimeLog.info("Forcing HEVC enabled for HDR streaming")
-                } else if (prefs.width > MAX_AVC_DIMENSION || prefs.height > MAX_AVC_DIMENSION) {
-                    // > 4K streaming also requires HEVC, so force it on there too.
-                    LimeLog.info("Forcing HEVC enabled for over 4K streaming")
-                } else if (
-                    avc != null &&
-                        decoderCanMeetPerformancePointWithHevcAndNotAvc(hevcDecoderInfo, avc, prefs)
-                ) {
-                    // Use HEVC if the H.264 decoder is unable to meet the performance point
-                    LimeLog.info("Using non-whitelisted HEVC decoder to meet performance point")
-                } else {
-                    return null
-                }
-            }
-        }
-
-        return hevcDecoderInfo
-    }
-
-    private fun findAv1Decoder(prefs: PreferenceConfiguration): MediaCodecInfo? {
-        // For now, don't use AV1 unless explicitly requested
-        if (prefs.videoFormat != PreferenceConfiguration.FormatOption.FORCE_AV1) {
-            return null
-        }
-
-        // BOREALIS: or the first AV1 decoder when every one of them throws for its capabilities
-        val decoderInfo =
-            MediaCodecHelper.findProbableSafeDecoder("video/av01", -1)
-                ?: MediaCodecHelper.findDecoderWhenAllThrow("video/av01")
-        if (decoderInfo != null) {
-            if (!MediaCodecHelper.isDecoderWhitelistedForAv1(decoderInfo)) {
-                LimeLog.info("Found AV1 decoder, but it's not whitelisted - " + decoderInfo.name)
-
-                // The user asked for AV1 (checked above), so it is enabled anyway
-                LimeLog.info("Forcing AV1 enabled despite non-whitelisted decoder")
-            }
-        }
-
-        return decoderInfo
-    }
-
     fun setRenderTarget(renderTarget: SurfaceHolder?) {
         this.renderTarget = renderTarget
     }
 
-    fun isHevcSupported(): Boolean = hevcDecoder != null
+    fun isHevcSupported(): Boolean = decoders.hevcDecoder != null
 
-    fun isAvcSupported(): Boolean = avcDecoder != null
+    fun isAvcSupported(): Boolean = decoders.avcDecoder != null
 
-    fun isHevcMain10Hdr10Supported(): Boolean {
-        val decoder = hevcDecoder ?: return false
-        val capabilities = capabilitiesOrNull(decoder, "video/hevc")
+    fun isHevcMain10Hdr10Supported(): Boolean = decoders.isHevcMain10Hdr10Supported()
 
-        for (profileLevel in capabilities?.profileLevels.orEmpty()) {
-            if (profileLevel.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10) {
-                LimeLog.info("HEVC decoder " + decoder.name + " supports HEVC Main10 HDR10")
-                return true
-            }
-        }
+    fun isAv1Supported(): Boolean = decoders.av1Decoder != null
 
-        return false
-    }
-
-    fun isAv1Supported(): Boolean = av1Decoder != null
-
-    fun isAv1Main10Supported(): Boolean {
-        val decoder = av1Decoder ?: return false
-        val capabilities = capabilitiesOrNull(decoder, "video/av01")
-
-        for (profileLevel in capabilities?.profileLevels.orEmpty()) {
-            if (profileLevel.profile == MediaCodecInfo.CodecProfileLevel.AV1ProfileMain10HDR10) {
-                LimeLog.info("AV1 decoder " + decoder.name + " supports AV1 Main 10 HDR10")
-                return true
-            }
-        }
-
-        return false
-    }
+    fun isAv1Main10Supported(): Boolean = decoders.isAv1Main10Supported()
 
     // Game and the tests call this as a function, as they did in Java.
     fun getPreferredColorSpace(): Int {
@@ -534,17 +252,7 @@ class MediaCodecDecoderRenderer(
     }
 
     // BOREALIS: the name of the decoder of the active video format, for Session info (stream.perf)
-    fun getDecoderName(): String? {
-        var decoder: MediaCodecInfo? = null
-        if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
-            decoder = avcDecoder
-        } else if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
-            decoder = hevcDecoder
-        } else if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
-            decoder = av1Decoder
-        }
-        return decoder?.name
-    }
+    fun getDecoderName(): String? = decoders.nameFor(videoFormat)
 
     // BOREALIS: the source belongs to the stream activity and runs on the native video submit
     // thread: one that throws has no delay to show, and its failure is logged once, not thrown into
@@ -742,7 +450,7 @@ class MediaCodecDecoderRenderer(
 
     fun initializeDecoder(throwOnCodecError: Boolean): Int {
         val mimeType = activeMimeType()
-        val selectedDecoderInfo = mimeType?.let { decoderForStream(it) }
+        val selectedDecoderInfo = mimeType?.let { decoders.forMimeType(it) }
 
         return when {
             mimeType == null -> {
@@ -775,13 +483,6 @@ class MediaCodecDecoderRenderer(
             (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H265) != 0 -> MIME_HEVC
             (videoFormat and MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0 -> MIME_AV1
             else -> null
-        }
-
-    private fun decoderForStream(mimeType: String): MediaCodecInfo? =
-        when (mimeType) {
-            MIME_AVC -> avcDecoder
-            MIME_HEVC -> hevcDecoder
-            else -> av1Decoder
         }
 
     private fun unavailableError(mimeType: String): Int =
@@ -817,10 +518,9 @@ class MediaCodecDecoderRenderer(
                     )
                 }
 
-                refFrameInvalidationActive = refFrameInvalidationAvc
+                refFrameInvalidationActive = decoders.refFrameInvalidationFor(mimeType)
             }
-            MIME_HEVC -> refFrameInvalidationActive = refFrameInvalidationHevc
-            else -> refFrameInvalidationActive = refFrameInvalidationAv1
+            else -> refFrameInvalidationActive = decoders.refFrameInvalidationFor(mimeType)
         }
     }
 
@@ -2156,30 +1856,7 @@ class MediaCodecDecoderRenderer(
         return true
     }
 
-    override fun getCapabilities(): Int {
-        var capabilities = 0
-
-        // Request the optimal number of slices per frame for this decoder
-        capabilities = capabilities or MoonBridge.capabilitySlicesPerFrame(optimalSlicesPerFrame)
-
-        // Enable reference frame invalidation on supported hardware
-        if (refFrameInvalidationAvc) {
-            capabilities = capabilities or MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC
-        }
-        if (refFrameInvalidationHevc) {
-            capabilities = capabilities or MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC
-        }
-        if (refFrameInvalidationAv1) {
-            capabilities = capabilities or MoonBridge.CAPABILITY_REFERENCE_FRAME_INVALIDATION_AV1
-        }
-
-        // Enable direct submit on supported hardware
-        if (directSubmit) {
-            capabilities = capabilities or MoonBridge.CAPABILITY_DIRECT_SUBMIT
-        }
-
-        return capabilities
-    }
+    override fun getCapabilities(): Int = decoders.getCapabilities()
 
     fun getAverageEndToEndLatency(): Int {
         if (globalVideoStats.totalFramesReceived == 0) {
@@ -2224,9 +1901,9 @@ class MediaCodecDecoderRenderer(
         ): String {
             var str = errorStage(renderer)
 
-            val avcDecoder = renderer.avcDecoder
-            val hevcDecoder = renderer.hevcDecoder
-            val av1Decoder = renderer.av1Decoder
+            val avcDecoder = renderer.decoders.avcDecoder
+            val hevcDecoder = renderer.decoders.hevcDecoder
+            val av1Decoder = renderer.decoders.av1Decoder
 
             str += "Format: " + "%x".format(Locale.ROOT, renderer.videoFormat) + DELIMITER
             str += "AVC Decoder: " + (avcDecoder?.name ?: "(none)") + DELIMITER
@@ -2294,7 +1971,7 @@ class MediaCodecDecoderRenderer(
                 return ""
             }
             val capabilities =
-                renderer.capabilitiesOrNull(decoder, mimeType)
+                capabilitiesOrNull(decoder, mimeType)
                     ?: return "$label capabilities: UNREADABLE!$DELIMITER"
             val caps = capabilities.videoCapabilities.orNpe("The $label video capabilities")
             return rangeLines(label, caps, renderer)
@@ -2359,5 +2036,5 @@ class MediaCodecDecoderRenderer(
     }
 }
 
-private fun <T : Any> T?.orNpe(what: String): T =
+internal fun <T : Any> T?.orNpe(what: String): T =
     this ?: throw NullPointerException("$what is not available")

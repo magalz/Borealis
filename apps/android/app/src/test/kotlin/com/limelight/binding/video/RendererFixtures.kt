@@ -3,6 +3,8 @@ package com.limelight.binding.video
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import com.limelight.nvstream.jni.MoonBridge
+import java.lang.reflect.Member
+import java.lang.reflect.Modifier
 import java.util.Locale
 import org.robolectric.util.ReflectionHelpers
 
@@ -140,3 +142,54 @@ internal fun codecException(
 internal const val ACTION_NONE = 0
 internal const val ACTION_TRANSIENT = 1
 internal const val ACTION_RECOVERABLE = 2
+
+private const val PACKAGE = "com.limelight.binding.video"
+
+/** A private member of the renderer, wherever it lives: see [onlyOwner]. */
+internal fun <T> Any.readMember(name: String): T =
+    ReflectionHelpers.getField(onlyOwner("field", name, Class<*>::getDeclaredFields), name)
+
+internal fun Any.writeMember(name: String, value: Any?) =
+    ReflectionHelpers.setField(
+        onlyOwner("field", name, Class<*>::getDeclaredFields),
+        name,
+        value,
+    )
+
+internal fun <T> Any.callMember(name: String): T =
+    ReflectionHelpers.callInstanceMethod(
+        onlyOwner("method", name, Class<*>::getDeclaredMethods),
+        name,
+    )
+
+/**
+ * The object that declares the member [name]: this one, or an object of this package that one of
+ * its fields holds. It fails when none or more than one object declares it, so that no test reads
+ * the first one that was found.
+ */
+private fun Any.onlyOwner(
+    kind: String,
+    name: String,
+    members: (Class<*>) -> Array<out Member>,
+): Any {
+    val held =
+        javaClass.declaredFields
+            .filterNot { Modifier.isStatic(it.modifiers) }
+            .mapNotNull { it.apply { isAccessible = true }.get(this) }
+            .filter {
+                it.javaClass.name.substringBeforeLast('.') == PACKAGE
+            }
+    val owners =
+        (listOf(this) + held)
+            .fold(listOf<Any>()) { seen, next ->
+                if (seen.any { it === next }) seen else seen + next
+            }
+            .filter { owner ->
+                generateSequence<Class<*>>(owner.javaClass) { it.superclass }
+                    .any { type -> members(type).any { it.name == name } }
+            }
+    check(owners.size == 1) {
+        "Expected one object with a $kind $name, found " + owners.map { it.javaClass.simpleName }
+    }
+    return owners.single()
+}

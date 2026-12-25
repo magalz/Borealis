@@ -336,11 +336,10 @@ class RendererOutputTest : RendererTestBase() {
         ShadowRecordingVideoCodec.awaitParked()
     }
 
-    private fun MediaCodecDecoderRenderer.framesOut() =
-        ReflectionHelpers.getField<Int>(this, "numFramesOut")
+    private fun MediaCodecDecoderRenderer.framesOut() = readMember<Int>("numFramesOut")
 
     private fun MediaCodecDecoderRenderer.waitingForFrameTime() =
-        ReflectionHelpers.getField<LinkedBlockingQueue<Int>>(this, "outputBufferQueue").toList()
+        readMember<LinkedBlockingQueue<Int>>("outputBufferQueue").toList()
 
     @Test
     fun `a pass counts the frame it takes and each one it takes after it`() {
@@ -413,10 +412,10 @@ class RendererOutputTest : RendererTestBase() {
         step()
 
         assertThat(log.lines()).doesNotContain("INFO: Output format changed")
-        assertThat(ReflectionHelpers.getField<Any?>(renderer, "outputFormat")).isNull()
+        assertThat(renderer.readMember<Any?>("outputFormat")).isNull()
         step()
         assertThat(log.lines().filter { it == "INFO: Output format changed" }).hasSize(1)
-        assertThat(ReflectionHelpers.getField<Any?>(renderer, "outputFormat")).isNotNull()
+        assertThat(renderer.readMember<Any?>("outputFormat")).isNotNull()
     }
 
     /** Makes the default display report [nanos] as the offset of the vsync that the app gets. */

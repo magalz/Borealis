@@ -236,14 +236,13 @@ class RendererSetupTest : RendererTestBase() {
         install(avc())
         val renderer = renderer()
         renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
-        ReflectionHelpers.setField(renderer, "needsBaselineSpsHack", true)
-        ReflectionHelpers.setField(renderer, "constrainedHighProfile", true)
+        renderer.writeMember("needsBaselineSpsHack", true)
+        renderer.writeMember("constrainedHighProfile", true)
 
         assertThat(renderer.initializeDecoder(false)).isEqualTo(0)
 
-        assertThat(ReflectionHelpers.getField<Boolean>(renderer, "needsBaselineSpsHack")).isFalse()
-        assertThat(ReflectionHelpers.getField<Boolean>(renderer, "constrainedHighProfile"))
-            .isFalse()
+        assertThat(renderer.readMember<Boolean>("needsBaselineSpsHack")).isFalse()
+        assertThat(renderer.readMember<Boolean>("constrainedHighProfile")).isFalse()
     }
 
     @Test
@@ -251,19 +250,19 @@ class RendererSetupTest : RendererTestBase() {
         install(avc())
         val renderer = renderer()
         renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
-        for (field in QUIRK_FIELDS) ReflectionHelpers.setField(renderer, field, true)
+        for (field in QUIRK_FIELDS) renderer.writeMember(field, true)
 
         assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264, width = 4097)).isEqualTo(-1)
 
         for (field in QUIRK_FIELDS) {
-            assertThat(ReflectionHelpers.getField<Boolean>(renderer, field)).isTrue()
+            assertThat(renderer.readMember<Boolean>(field)).isTrue()
         }
     }
 
     // The reference frame invalidation of the stream, from the decoder of its codec
 
     private fun invalidationActive(renderer: MediaCodecDecoderRenderer): Boolean =
-        ReflectionHelpers.getField(renderer, "refFrameInvalidationActive")
+        renderer.readMember("refFrameInvalidationActive")
 
     @Test
     fun `the reference frame invalidation of an H264 stream is the one of the AVC decoder`() {

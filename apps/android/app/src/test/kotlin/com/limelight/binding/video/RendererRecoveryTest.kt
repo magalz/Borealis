@@ -1099,8 +1099,7 @@ class RendererRecoveryTest : RendererTestBase() {
     @Test
     fun `a recovery forgets the output buffers that were waiting for the codec it replaces`() {
         val renderer = prepared()
-        val queue =
-            ReflectionHelpers.getField<LinkedBlockingQueue<Int>>(renderer, "outputBufferQueue")
+        val queue = renderer.readMember<LinkedBlockingQueue<Int>>("outputBufferQueue")
         queue += listOf(3, 4)
 
         renderer.recoverAsLastThread(RECOVERY_RESTART)
@@ -1112,7 +1111,7 @@ class RendererRecoveryTest : RendererTestBase() {
     @Test
     fun `a recovery forgets the frames that were queued to the codec it replaces`() {
         val renderer = prepared()
-        val tracker = ReflectionHelpers.getField<DecodeTimeTracker>(renderer, "decodeTimeTracker")
+        val tracker = renderer.readMember<DecodeTimeTracker>("decodeTimeTracker")
         synchronized(tracker) { tracker.onInput(FRAME_US, 0) }
 
         renderer.recoverAsLastThread(RECOVERY_RESTART)
@@ -1130,8 +1129,7 @@ class RendererRecoveryTest : RendererTestBase() {
         // thread of a stop does while the last thread is on its way to the monitor. The case
         // relies on the buffers being dropped before the attempt is counted, the order of the
         // recovery: the stop arrives while the output queue is cleared.
-        ReflectionHelpers.setField(
-            renderer,
+        renderer.writeMember(
             "outputBufferQueue",
             QueueThatMeetsAStop { renderer.recoveryType().set(RECOVERY_NONE) },
         )

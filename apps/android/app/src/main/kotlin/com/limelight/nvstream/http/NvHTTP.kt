@@ -934,8 +934,6 @@ constructor(
 
         private val hexArray = "0123456789ABCDEF".toCharArray()
 
-        // OkHttp reads some headers itself: a Retry-After that does not fit in an Int comes out of
-        // execute() as a NumberFormatException.
         private val unreadableHeaders = Interceptor { chain ->
             try {
                 chain.proceed(chain.request())
@@ -1013,8 +1011,7 @@ constructor(
         internal fun getXmlString(str: String, tagname: String, throwIfMissing: Boolean): String? =
             getXmlString(StringReader(str), tagname, throwIfMissing)
 
-        // The parser throws a bare RuntimeException for some documents, among them one with an
-        // undefined prefix.
+        // Kept (BORE-187): the parser throws a bare RuntimeException for an undefined prefix.
         @Suppress("TooGenericExceptionCaught")
         @Throws(XmlPullParserException::class, IOException::class)
         private fun XmlPullParser.nextFromHost(): Int =
@@ -1069,7 +1066,6 @@ constructor(
             if (address == null) {
                 return null
             }
-            // Only an ExternalPort can be 0: the other port is the one of this connection.
             if (port == 0) {
                 throw malformedValue("ExternalPort")
             }

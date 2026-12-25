@@ -108,6 +108,18 @@ class MalformedAnswerTest {
     }
 
     @Test
+    fun `a header that the HTTP client cannot read fails the request, and unpair says no`() {
+        NvFakeHost().use { host ->
+            host.answer("/serverinfo", HostReply.raw(UNREADABLE_RETRY_AFTER))
+            host.answer("/unpair", HostReply.raw(UNREADABLE_RETRY_AFTER))
+            val client = clientOf(host)
+
+            refused("serverinfo") { client.getServerInfo(true) }
+            assertThat(client.unpair()).isFalse()
+        }
+    }
+
+    @Test
     fun `a document that the XML parser cannot take ends as a result or a failed request`() {
         val app = "<App><ID>1</ID></App>"
         for (body in

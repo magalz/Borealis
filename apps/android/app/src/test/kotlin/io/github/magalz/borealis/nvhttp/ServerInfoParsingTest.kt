@@ -341,7 +341,7 @@ class ServerInfoParsingTest {
                         }
                         .message
                 )
-                .isEqualTo("Malformed server version field: $text")
+                .isEqualTo("Malformed value in host response: appversion")
         }
         assertThrows(IOException::class.java) {
             http.getServerAppVersionQuad(serverInfoWith("appversion", "7.1.x.0"))

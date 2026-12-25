@@ -200,7 +200,7 @@ class PairingFlowTest {
                 rig.pair("""<root status_code="200"><appversion>7.1</appversion></root>""")
             }
 
-        assertThat(error).hasMessageThat().isEqualTo("Malformed server version field: 7.1")
+        assertThat(error).hasMessageThat().isEqualTo("Malformed value in host response: appversion")
         assertThat(rig.seen).isEmpty()
     }
 

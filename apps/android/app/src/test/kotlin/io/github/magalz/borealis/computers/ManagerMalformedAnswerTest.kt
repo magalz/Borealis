@@ -5,6 +5,8 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.nvstream.http.ComputerDetails
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogTag
+import io.github.magalz.borealis.nvhttp.HostReply
+import io.github.magalz.borealis.nvhttp.UNREADABLE_RETRY_AFTER
 import io.github.magalz.borealis.testing.lines
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
@@ -95,6 +97,19 @@ class ManagerMalformedAnswerTest {
             assertWithMessage("$field: records").that(failedPolls()).containsExactly(FAILED_POLL)
             awaitUntil("the poll threads to end") { liveThreads(PARALLEL_THREAD).isEmpty() }
         }
+    }
+
+    @Test
+    fun `a header that the HTTP client cannot read is no answer too`() {
+        rig.start()
+        val host = rig.host()
+        host.answer("/serverinfo", HostReply.raw(UNREADABLE_RETRY_AFTER))
+
+        val verdict = verdictOf(saved(UUID_1, manual = host.address))
+
+        assertThat(uncaught).isEmpty()
+        assertThat(verdict).isFalse()
+        assertThat(failedPolls()).containsExactly(FAILED_POLL)
     }
 
     @Test

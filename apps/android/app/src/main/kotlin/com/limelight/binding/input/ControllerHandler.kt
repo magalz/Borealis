@@ -1,9 +1,7 @@
 package com.limelight.binding.input
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
-import android.hardware.BatteryState
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -58,9 +56,6 @@ import io.github.magalz.borealis.stream.input.UsbChromeInput
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
-import org.cgutman.shieldcontrollerextensions.SceChargingState
-import org.cgutman.shieldcontrollerextensions.SceConnectionType
 import org.cgutman.shieldcontrollerextensions.SceManager
 
 // Converted as is from the inherited Java; LargeClass and TooManyFunctions stay because the class
@@ -96,6 +91,7 @@ class ControllerHandler(
     private val backgroundThreadHandler: Handler
     private val padSetup: PadDeviceSetup
     private val padArrival: PadArrival
+    private val padBattery: PadBattery
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -114,11 +110,6 @@ class ControllerHandler(
 
     private var currentControllers: Short = 0
     private var initialControllers: Short = 0
-
-    // Whether the last battery report that went to the host for each controller number said that
-    // no battery is present: the host keeps one battery per number, whichever pad it came from, and
-    // the pads on the number come and go. Only the background thread reads and writes it.
-    private val numberHasNoBattery = BooleanArray(MAX_GAMEPADS.toInt())
 
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -165,6 +156,7 @@ class ControllerHandler(
                 deviceVibratorManager,
             )
         padArrival = PadArrival(activityContext, conn, sceManager) { getActiveControllerMask() }
+        padBattery = PadBattery(conn, sceManager, inputDeviceContexts)
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -341,7 +333,7 @@ class ControllerHandler(
             (context as? InputDeviceContext)?.retired = true
             // A pad can go after the stop, when the thread has quit; no new pad reads the flag then
             if (!stopped) {
-                backgroundThreadHandler.post { numberHasNoBattery[freedNumber] = false }
+                backgroundThreadHandler.post { padBattery.numberFreed(freedNumber) }
             }
 
             // The PC drops the controller with the zeroed packet below, so it has no input to
@@ -658,175 +650,6 @@ class ControllerHandler(
             // Only Player 1 is active with multi-controller disabled
             1
         }
-    }
-
-    // This must not be called on the main thread due to risk of ANRs!
-    private fun sendControllerBatteryPacket(context: InputDeviceContext) {
-        val reading = readBattery(context)
-        if (reading == null) {
-            reportNoBattery(context)
-            return
-        }
-        reportBatteryChange(context, reading)
-    }
-
-    // What a battery says: a BatteryState status and a capacity from 0 to 1, NaN when unknown
-    private class BatteryReading(val status: Int, val capacity: Float)
-
-    // The battery of the pad, or null when it has none to read
-    private fun readBattery(context: InputDeviceContext): BatteryReading? {
-        val device = context.inputDevice
-
-        // Use the BatteryState object introduced in Android S, if it's available and present.
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                checkNotNull(device).batteryState.isPresent
-        ) {
-            return BatteryReading(device.batteryState.status, device.batteryState.capacity)
-        }
-        return if (sceManager.isRecognizedDevice(device)) readSceBattery(device) else null
-    }
-
-    // On the SHIELD Android TV, we can use a proprietary API to access battery/charge state. We
-    // convert it to the same form used by BatteryState to share code.
-    private fun readSceBattery(device: InputDevice?): BatteryReading {
-        val batteryPercentage = sceManager.getBatteryPercentage(device)
-        val capacity =
-            if (batteryPercentage < 0) {
-                Float.NaN
-            } else {
-                batteryPercentage / PERCENT.toFloat()
-            }
-
-        val connectionType = sceManager.getConnectionType(device)
-        val chargingState = sceManager.getChargingState(device)
-        return BatteryReading(
-            sceBatteryStatus(batteryPercentage, connectionType, chargingState),
-            capacity,
-        )
-    }
-
-    // We can make some assumptions about charge state based on the connection type. The arguments
-    // are nullable because the service is Java: a null is compared like any other answer.
-    //
-    // Kept (BORE-181): below Android 12 the BatteryState statuses are constants inlined at build.
-    @SuppressLint("InlinedApi")
-    private fun sceBatteryStatus(
-        batteryPercentage: Int,
-        connectionType: SceConnectionType?,
-        chargingState: SceChargingState?,
-    ): Int {
-        val wired =
-            connectionType == SceConnectionType.WIRED || connectionType == SceConnectionType.BOTH
-        return when {
-            wired && batteryPercentage == PERCENT -> BatteryState.STATUS_FULL
-            wired && chargingState == SceChargingState.NOT_CHARGING ->
-                BatteryState.STATUS_NOT_CHARGING
-            wired -> BatteryState.STATUS_CHARGING
-            connectionType == SceConnectionType.WIRELESS ->
-                if (chargingState == SceChargingState.CHARGING) {
-                    BatteryState.STATUS_CHARGING
-                } else {
-                    BatteryState.STATUS_DISCHARGING
-                }
-            // If connection type is unknown, just use the charge state
-            batteryPercentage == PERCENT -> BatteryState.STATUS_FULL
-            chargingState == SceChargingState.NOT_CHARGING -> BatteryState.STATUS_DISCHARGING
-            chargingState == SceChargingState.CHARGING -> BatteryState.STATUS_CHARGING
-            else -> BatteryState.STATUS_UNKNOWN
-        }
-    }
-
-    // The pad has no battery to read. From Android S the system says whether the pad has a
-    // battery: tell the host that its number has none, once, if the pad claimed a battery in its
-    // arrival (an external pad, see sendControllerArrival): the host has nothing to correct for a
-    // pad that did not. The same goes for a device without joystick axes, the touchpad of a pad: it
-    // takes the number of its joystick, which owns the battery. With a single controller pads that
-    // claimed one share the number, and the host keeps one battery for it: the pad that has none
-    // stays silent while another one on the number has reported a battery, or it would wipe it and
-    // the poll sends only a change. What the host holds is the number's state, not the pad's: the
-    // first pad polled speaks for the number, a pad without a battery speaks again when the pad
-    // that had one leaves, and not when it takes the number of a pad that said none. Before S we
-    // cannot know, and the pad claims no battery.
-    private fun reportNoBattery(context: InputDeviceContext) {
-        val speaksForNumber = claimsBattery(context) && !sharesNumberWithBattery(context)
-        val number = context.controllerNumber.toInt()
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                speaksForNumber &&
-                !numberHasNoBattery[number]
-        ) {
-            conn.sendControllerBatteryEvent(
-                number.toByte(),
-                MoonBridge.LI_BATTERY_STATE_NOT_PRESENT,
-                MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN,
-            )
-            numberHasNoBattery[number] = true
-
-            // A battery that comes back with the status it had is a change to the host
-            context.lastReportedBatteryStatus = BATTERY_STATUS_NOT_PRESENT
-        }
-    }
-
-    // The host hears of a battery only when its status or its capacity changed since the last
-    // report, and only of a status it has a state for
-    private fun reportBatteryChange(context: InputDeviceContext, reading: BatteryReading) {
-        if (
-            reading.status == context.lastReportedBatteryStatus &&
-                areBatteryCapacitiesEqual(reading.capacity, context.lastReportedBatteryCapacity)
-        ) {
-            return
-        }
-
-        val state = batteryStateOf(reading.status) ?: return
-        val percentage =
-            if (reading.capacity.isNaN()) {
-                MoonBridge.LI_BATTERY_PERCENTAGE_UNKNOWN
-            } else {
-                (reading.capacity * PERCENT).roundToInt().coerceIn(0, PERCENT).toByte()
-            }
-
-        conn.sendControllerBatteryEvent(context.controllerNumber.toByte(), state, percentage)
-
-        numberHasNoBattery[context.controllerNumber.toInt()] = false
-        context.lastReportedBatteryStatus = reading.status
-        context.lastReportedBatteryCapacity = reading.capacity
-    }
-
-    // The state of the host for a BatteryState status, or null for a status it has none for.
-    //
-    // Kept (BORE-181): the BatteryState statuses are inlined constants, as in sceBatteryStatus.
-    @SuppressLint("InlinedApi")
-    private fun batteryStateOf(status: Int): Byte? =
-        when (status) {
-            BatteryState.STATUS_UNKNOWN -> MoonBridge.LI_BATTERY_STATE_UNKNOWN
-            BatteryState.STATUS_CHARGING -> MoonBridge.LI_BATTERY_STATE_CHARGING
-            BatteryState.STATUS_DISCHARGING -> MoonBridge.LI_BATTERY_STATE_DISCHARGING
-            BatteryState.STATUS_NOT_CHARGING -> MoonBridge.LI_BATTERY_STATE_NOT_CHARGING
-            BatteryState.STATUS_FULL -> MoonBridge.LI_BATTERY_STATE_FULL
-            else -> null
-        }
-
-    // The pad claimed a battery in its arrival: an external one, not the touchpad of a pad
-    private fun claimsBattery(context: InputDeviceContext) =
-        context.external && context.hasJoystickAxes
-
-    // Another pad on the controller number of the context that claimed a battery and reported one:
-    // its status is a BatteryState value, from 1; 0 is no report yet, and
-    // BATTERY_STATUS_NOT_PRESENT is the report that none is present
-    private fun sharesNumberWithBattery(context: InputDeviceContext): Boolean {
-        fun isOtherOnItsNumber(other: InputDeviceContext) =
-            other !== context &&
-                other.assignedControllerNumber &&
-                other.controllerNumber == context.controllerNumber
-
-        var shared = false
-        inputDeviceContexts.forEachValue {
-            if (isOtherOnItsNumber(it) && claimsBattery(it) && it.lastReportedBatteryStatus > 0) {
-                shared = true
-            }
-        }
-        return shared
     }
 
     private fun sendControllerInputPacket(context: GenericControllerContext) {
@@ -3042,7 +2865,7 @@ class ControllerHandler(
                     if (retired) {
                         return
                     }
-                    sendControllerBatteryPacket(this@InputDeviceContext)
+                    padBattery.report(this@InputDeviceContext)
 
                     // Requeue the callback
                     backgroundThreadHandler.postDelayed(
@@ -3287,7 +3110,7 @@ class ControllerHandler(
         private const val EMULATING_SELECT = 0x2
         private const val EMULATING_TOUCHPAD = 0x4
 
-        private const val MAX_GAMEPADS: Short = 16 // Limited by bits in activeGamepadMask
+        internal const val MAX_GAMEPADS: Short = 16 // Limited by bits in activeGamepadMask
 
         private const val MOUSE_BUTTON_FLAGS = ControllerPacket.A_FLAG or ControllerPacket.B_FLAG
 
@@ -3301,9 +3124,6 @@ class ControllerHandler(
         // that time out, so a pad that does not answer does not take the pads after it with it. The
         // pad started last still makes its writes: the stop takes this time and that pad's.
         private const val USB_ZERO_BUDGET_MS = 2L * AbstractController.USB_WRITE_TIMEOUT_MS
-
-        // Not a BatteryState status: marks a pad that reported that it has no battery
-        private const val BATTERY_STATUS_NOT_PRESENT = -1
 
         private const val SENSOR_ENABLE_DELAY_MS = 1000L
         private const val MAX_SENSOR_RATE_HZ = 200
@@ -3336,17 +3156,6 @@ class ControllerHandler(
                 context,
                 PreferenceConfiguration.readPreferences(context),
             )
-        }
-
-        private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {
-            // With no NaNs involved, it is a simple equality comparison.
-            if (!first.isNaN() && !second.isNaN()) {
-                return first == second
-            } else {
-                // If we have a NaN in one or both positions, compare NaN-ness instead.
-                // Equality comparisons will always return false for NaN.
-                return first.isNaN() == second.isNaN()
-            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.limelight.binding.video
 
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import io.github.magalz.borealis.testing.LimeLogCapture
@@ -7,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Pins what `MediaCodecHelper` does before `initialize` has run: every public decision throws
@@ -218,7 +220,7 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
     }
 
     @Test
-    fun `no search logs a line or reads a capability before initialize`() {
+    fun `no search logs, lists the codecs or reads a capability before initialize`() {
         val helper = fresh()
         val rows = Rows()
         val reads = AtomicInteger()
@@ -242,6 +244,10 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
             }
         rows.check("the lines logged", emptyList<String>()) { logged }
         rows.check("the reads of the capabilities", 0) { reads.get() }
+        // The framework keeps the list that it read first, and installCodecs forgets it.
+        rows.check<Any?>("the list of the codecs was not read", null) {
+            ReflectionHelpers.getStaticField(MediaCodecList::class.java, "sRegularCodecInfos")
+        }
 
         rows.verify()
     }

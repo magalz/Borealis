@@ -27,9 +27,6 @@ class MotionListenersTest : FeedbackTestBase() {
     private fun FeedbackRig.wakeWith(manager: SensorManager, id: Int): Pad =
         connectPad(id = id, features = DeviceFeatures(sensorManager = manager)).also { wake(it) }
 
-    private fun FeedbackRig.field(context: Any, name: String): Any? =
-        ReflectionHelpers.getField(context, name)
-
     @Test
     fun `the first pad that borrows the phone's sensors keeps them when the second goes away`() {
         val rig = rig { gamepadMotionSensorsFallbackToDevice = true }
@@ -86,8 +83,8 @@ class MotionListenersTest : FeedbackTestBase() {
 
         rig.handler.onInputDeviceRemoved(pad.id)
 
-        assertThat(rig.field(context, "gyroListener")).isNull()
-        assertThat(rig.field(context, "accelListener")).isNull()
+        assertThat(ReflectionHelpers.getField<Any?>(context, "gyroListener")).isNull()
+        assertThat(ReflectionHelpers.getField<Any?>(context, "accelListener")).isNull()
     }
 
     @Test

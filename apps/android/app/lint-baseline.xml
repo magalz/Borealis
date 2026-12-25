@@ -172,8 +172,8 @@
         errorLine1="            object : X509TrustManager {"
         errorLine2="            ~~~~~~">
         <location
-            file="src/main/kotlin/com/limelight/nvstream/http/NvHTTP.kt"
-            line="133"
+            file="src/main/kotlin/com/limelight/nvstream/http/HostTls.kt"
+            line="78"
             column="13"/>
     </issue>
 

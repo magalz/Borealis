@@ -12,16 +12,11 @@ import android.hardware.input.InputManager
 import android.hardware.lights.LightState
 import android.hardware.lights.LightsManager
 import android.hardware.lights.LightsRequest
-import android.hardware.usb.UsbManager
-import android.media.AudioAttributes
 import android.os.Build
-import android.os.CombinedVibration
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.InputDevice
@@ -37,14 +32,12 @@ import com.limelight.LimeLog
 import com.limelight.R
 import com.limelight.binding.input.driver.AbstractController
 import com.limelight.binding.input.driver.UsbDriverListener
-import com.limelight.binding.input.driver.UsbDriverService
 import com.limelight.nvstream.NvConnection
 import com.limelight.nvstream.input.ControllerPacket
 import com.limelight.nvstream.input.MouseButtonPacket
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
 import com.limelight.utils.Vector2d
-import io.github.magalz.borealis.designsystem.adaptive.hasControllerJoystickAxes
 import io.github.magalz.borealis.designsystem.adaptive.isStreamControllerDevice
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
@@ -63,7 +56,6 @@ import io.github.magalz.borealis.stream.input.PointerSpeed
 import io.github.magalz.borealis.stream.input.QuitCombo
 import io.github.magalz.borealis.stream.input.StartHold
 import io.github.magalz.borealis.stream.input.UsbChromeInput
-import java.lang.reflect.InvocationTargetException
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -1867,40 +1859,6 @@ class ControllerHandler(
         return switchPro || horipad
     }
 
-    // The face buttons, the bumpers and the triggers, then the buttons in the middle
-    private fun switchButton(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_SOUTH -> KeyEvent.KEYCODE_BUTTON_A
-            BTN_EAST -> KeyEvent.KEYCODE_BUTTON_B
-            BTN_C -> KeyEvent.KEYCODE_BUTTON_X
-            BTN_NORTH -> KeyEvent.KEYCODE_BUTTON_Y
-            BTN_WEST -> KeyEvent.KEYCODE_BUTTON_L1
-            BTN_Z -> KeyEvent.KEYCODE_BUTTON_R1
-            BTN_TL -> KeyEvent.KEYCODE_BUTTON_L2
-            BTN_TR -> KeyEvent.KEYCODE_BUTTON_R2
-            else -> switchCenterButton(scanCode)
-        }
-
-    private fun switchCenterButton(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_TL2 -> KeyEvent.KEYCODE_BUTTON_SELECT
-            BTN_TR2 -> KeyEvent.KEYCODE_BUTTON_START
-            BTN_SELECT -> KeyEvent.KEYCODE_BUTTON_THUMBL
-            BTN_START -> KeyEvent.KEYCODE_BUTTON_THUMBR
-            BTN_THUMBL -> KeyEvent.KEYCODE_BUTTON_MODE
-            else -> REMAP_NONE
-        }
-
-    // Android's Generic.kl swaps BTN_NORTH and BTN_WEST
-    private fun linuxFaceButton(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_SOUTH -> KeyEvent.KEYCODE_BUTTON_A
-            BTN_EAST -> KeyEvent.KEYCODE_BUTTON_B
-            BTN_NORTH -> KeyEvent.KEYCODE_BUTTON_Y
-            BTN_WEST -> KeyEvent.KEYCODE_BUTTON_X
-            else -> REMAP_NONE
-        }
-
     // At most one quirk applies to a pad, the first that fits, and a quirk whose table has no
     // answer ends the chain: the quirks after it are not tried
     private fun remapQuirkyPad(context: InputDeviceContext, event: KeyEvent): Int =
@@ -1916,75 +1874,10 @@ class ControllerHandler(
             else -> REMAP_NONE
         }
 
-    private fun dualShock4Button(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_SOUTH -> KeyEvent.KEYCODE_BUTTON_X
-            BTN_EAST -> KeyEvent.KEYCODE_BUTTON_A
-            BTN_C -> KeyEvent.KEYCODE_BUTTON_B
-            BTN_NORTH -> KeyEvent.KEYCODE_BUTTON_Y
-            BTN_WEST -> KeyEvent.KEYCODE_BUTTON_L1
-            BTN_Z -> KeyEvent.KEYCODE_BUTTON_R1
-            /*
-            **** Using analog triggers instead ****
-            case 310:
-                return KeyEvent.KEYCODE_BUTTON_L2;
-            case 311:
-                return KeyEvent.KEYCODE_BUTTON_R2;
-            */
-            BTN_TL2 -> KeyEvent.KEYCODE_BUTTON_SELECT
-            BTN_TR2 -> KeyEvent.KEYCODE_BUTTON_START
-            BTN_SELECT -> KeyEvent.KEYCODE_BUTTON_THUMBL
-            BTN_START -> KeyEvent.KEYCODE_BUTTON_THUMBR
-            BTN_MODE -> KeyEvent.KEYCODE_BUTTON_MODE
-            else -> REMAP_CONSUME
-        }
-
-    private fun servalButton(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_SELECT -> KeyEvent.KEYCODE_BUTTON_SELECT
-            BTN_START -> KeyEvent.KEYCODE_BUTTON_START
-            else -> REMAP_NONE
-        }
-
-    private fun xboxBluetoothButton(event: KeyEvent): Int {
-        // The buttons that are not here are mapped correctly
-        val keyCode =
-            when (event.scanCode) {
-                BTN_C -> KeyEvent.KEYCODE_BUTTON_X
-                BTN_NORTH -> KeyEvent.KEYCODE_BUTTON_Y
-                BTN_WEST -> KeyEvent.KEYCODE_BUTTON_L1
-                BTN_Z -> KeyEvent.KEYCODE_BUTTON_R1
-                BTN_TL -> KeyEvent.KEYCODE_BUTTON_SELECT
-                BTN_TR -> KeyEvent.KEYCODE_BUTTON_START
-                BTN_TL2 -> KeyEvent.KEYCODE_BUTTON_THUMBL
-                BTN_TR2 -> KeyEvent.KEYCODE_BUTTON_THUMBR
-                KEY_MENU -> KeyEvent.KEYCODE_BUTTON_MODE
-                else -> REMAP_NONE
-            }
-
-        // The Xbox button is sent as MENU
-        if (keyCode == REMAP_NONE && event.keyCode == KeyEvent.KEYCODE_MENU) {
-            return KeyEvent.KEYCODE_BUTTON_MODE
-        }
-        return keyCode
-    }
-
     private fun isAsusKunai(context: InputDeviceContext) =
         context.vendorId == VENDOR_ASUS && // ASUS
             (context.productId == PRODUCT_KUNAI_USB || // Kunai - USB
                 context.productId == PRODUCT_KUNAI_BLUETOOTH) // Kunai - Bluetooth
-
-    // ROG Kunai has special M1-M4 buttons that are accessible via the
-    // joycon-style detachable controllers that we should map to Start
-    // and Select.
-    private fun kunaiButton(scanCode: Int): Int =
-        when (scanCode) {
-            KUNAI_START_1,
-            KUNAI_START_2 -> KeyEvent.KEYCODE_BUTTON_START
-            KUNAI_SELECT_1,
-            KUNAI_SELECT_2 -> KeyEvent.KEYCODE_BUTTON_SELECT
-            else -> REMAP_NONE
-        }
 
     /* FIXME There's no good way to know for sure if xpad is bound
     to this device, so we won't use the name to validate if these
@@ -2045,16 +1938,6 @@ class ControllerHandler(
         event.keyCode == KeyEvent.KEYCODE_BACK &&
             !event.hasNoModifiers() &&
             (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0
-
-    private fun handleFlipFaceButtons(keyCode: Int): Int {
-        return when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_BUTTON_B
-            KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BUTTON_A
-            KeyEvent.KEYCODE_BUTTON_X -> KeyEvent.KEYCODE_BUTTON_Y
-            KeyEvent.KEYCODE_BUTTON_Y -> KeyEvent.KEYCODE_BUTTON_X
-            else -> keyCode
-        }
-    }
 
     // What a key event can change of what a pad sends: its buttons and its two digital triggers
     private fun keyState(context: GenericControllerContext) =
@@ -2450,232 +2333,6 @@ class ControllerHandler(
         }
         if (delta.x != 0) {
             conn.sendMouseHighResHScroll(delta.x.toShort())
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun hasDualAmplitudeControlledRumbleVibrators(vm: VibratorManager): Boolean {
-        val vibratorIds = vm.vibratorIds
-
-        // There must be exactly 2 vibrators on this device
-        if (vibratorIds.size != 2) {
-            return false
-        }
-
-        // Both vibrators must have amplitude control
-        for (vid in vibratorIds) {
-            if (!vm.getVibrator(vid).hasAmplitudeControl()) {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    // The amplitude (0-255) for a motor value: its high byte, but never 0 for a motor that is not
-    // zero, so a weak rumble is not lost and only a real zero cancels the vibration.
-    private fun motorAmplitude(motor: Short): Int {
-        if (motor.toInt() == 0) {
-            return 0
-        }
-        val highByte = (motor.toInt() shr 8) and 0xFF
-        return highByte.coerceAtLeast(1)
-    }
-
-    // This must only be called if hasDualAmplitudeControlledRumbleVibrators() is true!
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun rumbleDualVibrators(
-        vm: VibratorManager,
-        lowFreqMotor: Short,
-        highFreqMotor: Short,
-    ) {
-        // Normalize motor values to 0-255 amplitudes for VibrationManager
-        val highFreqAmplitude = motorAmplitude(highFreqMotor)
-        val lowFreqAmplitude = motorAmplitude(lowFreqMotor)
-
-        // If they're both zero, we can just call cancel().
-        if (lowFreqAmplitude == 0 && highFreqAmplitude == 0) {
-            vm.cancel()
-            return
-        }
-
-        // There's no documentation that states that vibrators for FF_RUMBLE input devices will
-        // always be enumerated in this order, but it seems consistent between Xbox Series X (USB),
-        // PS3 (USB), and PS4 (USB+BT) controllers on Android 12 Beta 3.
-        val vibratorIds = vm.vibratorIds
-        val vibratorAmplitudes = intArrayOf(highFreqAmplitude, lowFreqAmplitude)
-
-        val combo = CombinedVibration.startParallel()
-
-        for (i in vibratorIds.indices) {
-            // It's illegal to create a VibrationEffect with an amplitude of 0.
-            // Simply excluding that vibrator from our ParallelCombination will turn it off.
-            if (vibratorAmplitudes[i] != 0) {
-                combo.addVibrator(
-                    vibratorIds[i],
-                    VibrationEffect.createOneShot(RUMBLE_DURATION_MS, vibratorAmplitudes[i]),
-                )
-            }
-        }
-
-        val vibrationAttributes = VibrationAttributes.Builder()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrationAttributes.setUsage(VibrationAttributes.USAGE_MEDIA)
-        }
-
-        vm.vibrate(combo.combine(), vibrationAttributes.build())
-    }
-
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun hasQuadAmplitudeControlledRumbleVibrators(vm: VibratorManager): Boolean {
-        val vibratorIds = vm.vibratorIds
-
-        // There must be exactly 4 vibrators on this device
-        if (vibratorIds.size != QUAD_VIBRATOR_COUNT) {
-            return false
-        }
-
-        // All vibrators must have amplitude control
-        for (vid in vibratorIds) {
-            if (!vm.getVibrator(vid).hasAmplitudeControl()) {
-                return false
-            }
-        }
-
-        return true
-    }
-
-    // This must only be called if hasQuadAmplitudeControlledRumbleVibrators() is true!
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun rumbleQuadVibrators(
-        vm: VibratorManager,
-        lowFreqMotor: Short,
-        highFreqMotor: Short,
-        leftTrigger: Short,
-        rightTrigger: Short,
-    ) {
-        // Normalize motor values to 0-255 amplitudes for VibrationManager
-        val highFreqAmplitude = motorAmplitude(highFreqMotor)
-        val lowFreqAmplitude = motorAmplitude(lowFreqMotor)
-        val leftTriggerAmplitude = motorAmplitude(leftTrigger)
-        val rightTriggerAmplitude = motorAmplitude(rightTrigger)
-
-        // If they're all zero, we can just call cancel().
-        val motorsOff = lowFreqAmplitude == 0 && highFreqAmplitude == 0
-        val triggersOff = leftTriggerAmplitude == 0 && rightTriggerAmplitude == 0
-        if (motorsOff && triggersOff) {
-            vm.cancel()
-            return
-        }
-
-        // This is a guess based upon the behavior of FF_RUMBLE, but untested due to lack of Linux
-        // support for trigger rumble!
-        val vibratorIds = vm.vibratorIds
-        val vibratorAmplitudes =
-            intArrayOf(
-                highFreqAmplitude,
-                lowFreqAmplitude,
-                leftTriggerAmplitude,
-                rightTriggerAmplitude,
-            )
-
-        val combo = CombinedVibration.startParallel()
-
-        for (i in vibratorIds.indices) {
-            // It's illegal to create a VibrationEffect with an amplitude of 0.
-            // Simply excluding that vibrator from our ParallelCombination will turn it off.
-            if (vibratorAmplitudes[i] != 0) {
-                combo.addVibrator(
-                    vibratorIds[i],
-                    VibrationEffect.createOneShot(RUMBLE_DURATION_MS, vibratorAmplitudes[i]),
-                )
-            }
-        }
-
-        val vibrationAttributes = VibrationAttributes.Builder()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            vibrationAttributes.setUsage(VibrationAttributes.USAGE_MEDIA)
-        }
-
-        vm.vibrate(combo.combine(), vibrationAttributes.build())
-    }
-
-    // We cast the unsigned short value to a signed int before multiplying by the preferred
-    // strength. The resulting value is capped at 65534 before we cast it back to a short so it
-    // doesn't go above 100%. A motor that is not zero stays at 1 at least, so a weak rumble is not
-    // scaled to nothing and cancelled; a strength of 0 still turns the vibration off.
-    private fun scaledFallbackMotor(motor: Short, strength: Int): Short {
-        val unsigned = motor.toInt() and UNSIGNED_SHORT_MASK
-        val scaled = min((unsigned * strength) / PERCENT, Short.MAX_VALUE * 2)
-        return if (unsigned != 0 && strength > 0) max(1, scaled).toShort() else scaled.toShort()
-    }
-
-    private fun rumbleSingleVibrator(
-        vibrator: Vibrator,
-        lowFreqMotor: Short,
-        highFreqMotor: Short,
-    ) {
-        // Since we can only use a single amplitude value, compute the desired amplitude
-        // by taking 80% of the big motor and 33% of the small motor, then capping to 255.
-        // NB: This value is now 0-255 as required by VibrationEffect.
-        val lowFreqMotorMSB = (lowFreqMotor.toInt() shr 8) and 0xFF
-        val highFreqMotorMSB = (highFreqMotor.toInt() shr 8) and 0xFF
-        val weightedAmplitude =
-            min(255, ((lowFreqMotorMSB * 0.80) + (highFreqMotorMSB * 0.33)).toInt())
-
-        // The weighted amplitude can be 0 even though the inputs are not (ex: lowFreqMotor == 0 &&
-        // highFreqMotor == 1). A motor that is not zero never drops to nothing: only a real zero
-        // cancels.
-        val simulatedAmplitude =
-            if (lowFreqMotor.toInt() == 0 && highFreqMotor.toInt() == 0) {
-                0
-            } else {
-                max(1, weightedAmplitude)
-            }
-
-        if (simulatedAmplitude == 0) {
-            // This case is easy - just cancel the current effect and get out.
-            vibrator.cancel()
-            return
-        }
-
-        // Attempt to use amplitude-based control if we're on Oreo and the device
-        // supports amplitude-based vibration control.
-        if (vibrator.hasAmplitudeControl()) {
-            val effect = VibrationEffect.createOneShot(RUMBLE_DURATION_MS, simulatedAmplitude)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val vibrationAttributes =
-                    VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build()
-                vibrator.vibrate(effect, vibrationAttributes)
-            } else {
-                val audioAttributes =
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
-                // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
-                @Suppress("DEPRECATION") vibrator.vibrate(effect, audioAttributes)
-            }
-            return
-        }
-
-        // If we reach this point, we don't have amplitude controls available, so
-        // we must emulate it by PWMing the vibration. Ick.
-        val pwmPeriod = 20L
-        val onTime = ((simulatedAmplitude / 255.0) * pwmPeriod).toLong()
-        val offTime = pwmPeriod - onTime
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val vibrationAttributes =
-                VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build()
-            vibrator.vibrate(
-                VibrationEffect.createWaveform(longArrayOf(0, onTime, offTime), 0),
-                vibrationAttributes,
-            )
-        } else {
-            val audioAttributes =
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).build()
-            // Kept (BORE-181): below Android 13 vibrate takes no VibrationAttributes.
-            @Suppress("DEPRECATION")
-            vibrator.vibrate(longArrayOf(0, onTime, offTime), 0, audioAttributes)
         }
     }
 
@@ -3274,10 +2931,6 @@ class ControllerHandler(
         return KeyStep.APPLIED
     }
 
-    private fun setButtons(context: InputDeviceContext, flags: Int, down: Boolean) {
-        context.inputMap = if (down) context.inputMap or flags else context.inputMap and flags.inv()
-    }
-
     // Paddles aren't mapped in any of the Android key layout files, so we need to handle the evdev
     // key codes directly. Another scan code is no paddle: it is ignored and the event goes on.
     private fun setPaddle(context: InputDeviceContext, scanCode: Int, down: Boolean): KeyStep {
@@ -3413,77 +3066,6 @@ class ControllerHandler(
             }
         }
     }
-
-    // The buttons of a key code that is one button or two D-pad directions, 0 for the other keys:
-    // the face buttons, the bumpers and the stick clicks here, the buttons in the middle of the pad
-    // and the D-pad in the next two
-    private fun buttonFlag(keyCode: Int): Int =
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_B -> ControllerPacket.B_FLAG
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_BUTTON_A -> ControllerPacket.A_FLAG
-            KeyEvent.KEYCODE_BUTTON_X -> ControllerPacket.X_FLAG
-            KeyEvent.KEYCODE_BUTTON_Y -> ControllerPacket.Y_FLAG
-            KeyEvent.KEYCODE_BUTTON_L1 -> ControllerPacket.LB_FLAG
-            KeyEvent.KEYCODE_BUTTON_R1 -> ControllerPacket.RB_FLAG
-            KeyEvent.KEYCODE_BUTTON_THUMBL -> ControllerPacket.LS_CLK_FLAG
-            KeyEvent.KEYCODE_BUTTON_THUMBR -> ControllerPacket.RS_CLK_FLAG
-            else -> centerButtonFlag(keyCode)
-        }
-
-    private fun centerButtonFlag(keyCode: Int): Int =
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_MODE -> ControllerPacket.SPECIAL_BUTTON_FLAG
-            KeyEvent.KEYCODE_BUTTON_START,
-            KeyEvent.KEYCODE_MENU -> ControllerPacket.PLAY_FLAG
-            KeyEvent.KEYCODE_BACK,
-            KeyEvent.KEYCODE_BUTTON_SELECT -> ControllerPacket.BACK_FLAG
-            // Xbox Series X Share button
-            KeyEvent.KEYCODE_MEDIA_RECORD -> ControllerPacket.MISC_FLAG
-            // PS4/PS5 touchpad button (prior to 4.10)
-            KeyEvent.KEYCODE_BUTTON_1 -> ControllerPacket.TOUCHPAD_FLAG
-            else -> dpadFlag(keyCode)
-        }
-
-    private fun dpadFlag(keyCode: Int): Int =
-        when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> ControllerPacket.LEFT_FLAG
-            KeyEvent.KEYCODE_DPAD_RIGHT -> ControllerPacket.RIGHT_FLAG
-            KeyEvent.KEYCODE_DPAD_UP -> ControllerPacket.UP_FLAG
-            KeyEvent.KEYCODE_DPAD_DOWN -> ControllerPacket.DOWN_FLAG
-            KeyEvent.KEYCODE_DPAD_UP_LEFT -> ControllerPacket.UP_FLAG or ControllerPacket.LEFT_FLAG
-            KeyEvent.KEYCODE_DPAD_UP_RIGHT ->
-                ControllerPacket.UP_FLAG or ControllerPacket.RIGHT_FLAG
-            KeyEvent.KEYCODE_DPAD_DOWN_LEFT ->
-                ControllerPacket.DOWN_FLAG or ControllerPacket.LEFT_FLAG
-            KeyEvent.KEYCODE_DPAD_DOWN_RIGHT ->
-                ControllerPacket.DOWN_FLAG or ControllerPacket.RIGHT_FLAG
-            else -> 0
-        }
-
-    // Whether the hat of the pad already reports the direction of a D-pad key: the key is a
-    // duplicate of it
-    private fun hatReports(context: InputDeviceContext, keyCode: Int): Boolean =
-        when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            KeyEvent.KEYCODE_DPAD_RIGHT -> context.hatXAxisUsed
-            KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN -> context.hatYAxisUsed
-            KeyEvent.KEYCODE_DPAD_UP_LEFT,
-            KeyEvent.KEYCODE_DPAD_UP_RIGHT,
-            KeyEvent.KEYCODE_DPAD_DOWN_LEFT,
-            KeyEvent.KEYCODE_DPAD_DOWN_RIGHT -> context.hatXAxisUsed && context.hatYAxisUsed
-            else -> false
-        }
-
-    private fun paddleFlag(scanCode: Int): Int =
-        when (scanCode) {
-            BTN_TRIGGER_HAPPY5 -> ControllerPacket.PADDLE1_FLAG
-            BTN_TRIGGER_HAPPY6 -> ControllerPacket.PADDLE2_FLAG
-            BTN_TRIGGER_HAPPY7 -> ControllerPacket.PADDLE3_FLAG
-            BTN_TRIGGER_HAPPY8 -> ControllerPacket.PADDLE4_FLAG
-            else -> 0
-        }
 
     // Kept (BORE-181): the on-screen controller hands over the values of one controller packet.
     @Suppress("LongParameterList")
@@ -4339,20 +3921,12 @@ class ControllerHandler(
         // Not a BatteryState status: marks a pad that reported that it has no battery
         private const val BATTERY_STATUS_NOT_PRESENT = -1
 
-        private const val REMAP_IGNORE = -1
-        private const val REMAP_CONSUME = -2
-
-        // Not a key code: a step of handleRemapping that has no answer for the key
-        private const val REMAP_NONE = -3
-
         private const val SENSOR_ENABLE_DELAY_MS = 1000L
         private const val MAX_SENSOR_RATE_HZ = 200
         private const val MICROSECONDS_PER_SECOND = 1000000
-        private const val RUMBLE_DURATION_MS = 60000L
         private const val RAD_TO_DEG = 57.2957795f
         private const val PERCENT = 100
         private const val UNSIGNED_SHORT_MASK = 0xFFFF
-        private const val QUAD_VIBRATOR_COUNT = 4
         private const val RED_SHIFT = 16
         private const val RED_MASK = 0xFF0000
         private const val GREEN_SHIFT = 8
@@ -4364,54 +3938,6 @@ class ControllerHandler(
         private const val HAT_THRESHOLD = 0.5
         private const val DEFAULT_TRIGGER_DEADZONE = 0.13f
         private const val MAX_TRIGGER_DEADZONE = 0.30f
-
-        private const val VENDOR_MICROSOFT = 0x045e
-        private const val VENDOR_SONY = 0x054c
-        private const val VENDOR_NINTENDO = 0x057e
-        private const val VENDOR_8BITDO = 0x2dc8
-        private const val VENDOR_HORI = 0x0f0d
-        private const val VENDOR_ASUS = 0x0b05
-        private const val VENDOR_GOOGLE = 0x18d1
-        private const val VENDOR_THRUSTMASTER = 0x044f
-
-        private const val PRODUCT_SWITCH_PRO = 0x2009
-        private const val PRODUCT_HORIPAD_SWITCH = 0x00c1
-        private const val PRODUCT_KUNAI_USB = 0x7900
-        private const val PRODUCT_KUNAI_BLUETOOTH = 0x7902
-        private const val PRODUCT_ADT1 = 0x2c40
-        private const val PRODUCT_SCORE_A = 0xb328
-
-        // Linux evdev codes (linux/input-event-codes.h): the scan codes of the key events
-        private const val KEY_RECORD = 167
-        private const val KEY_MENU = 139
-        private const val BTN_SOUTH = 0x130
-        private const val BTN_EAST = 0x131
-        private const val BTN_C = 0x132
-        private const val BTN_NORTH = 0x133
-        private const val BTN_WEST = 0x134
-        private const val BTN_Z = 0x135
-        private const val BTN_TL = 0x136
-        private const val BTN_TR = 0x137
-        private const val BTN_TL2 = 0x138
-        private const val BTN_TR2 = 0x139
-        private const val BTN_SELECT = 0x13A
-        private const val BTN_START = 0x13B
-        private const val BTN_MODE = 0x13C
-        private const val BTN_THUMBL = 0x13D
-        private const val BTN_TRIGGER_HAPPY1 = 0x2C0
-        private const val BTN_TRIGGER_HAPPY2 = 0x2C1
-        private const val BTN_TRIGGER_HAPPY3 = 0x2C2
-        private const val BTN_TRIGGER_HAPPY4 = 0x2C3
-        private const val BTN_TRIGGER_HAPPY5 = 0x2C4
-        private const val BTN_TRIGGER_HAPPY6 = 0x2C5
-        private const val BTN_TRIGGER_HAPPY7 = 0x2C6
-        private const val BTN_TRIGGER_HAPPY8 = 0x2C7
-
-        // The special buttons of the ASUS ROG Kunai that map to Start and Select
-        private const val KUNAI_START_1 = 264
-        private const val KUNAI_SELECT_1 = 265
-        private const val KUNAI_START_2 = 266
-        private const val KUNAI_SELECT_2 = 267
 
         private val ANDROID_TO_LI_BUTTON_MAP =
             mapOf(
@@ -4458,29 +3984,6 @@ class ControllerHandler(
         internal fun waitBeforeReleaseMs(heldMs: Long): Long =
             MINIMUM_BUTTON_DOWN_TIME_MS - heldMs.coerceIn(0L, MINIMUM_BUTTON_DOWN_TIME_MS.toLong())
 
-        private fun getMotionRangeForJoystickAxis(
-            dev: InputDevice,
-            axis: Int,
-        ): InputDevice.MotionRange? {
-            // First get the axis for SOURCE_JOYSTICK
-            var range = dev.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK)
-            if (range == null) {
-                // Now try the axis for SOURCE_GAMEPAD
-                range = dev.getMotionRange(axis, InputDevice.SOURCE_GAMEPAD)
-            }
-
-            return range
-        }
-
-        private fun hasJoystickAxes(device: InputDevice): Boolean {
-            // The rule is in Kotlin: an alphabetic keyboard with joystick axes is no pad.
-            return device.hasControllerJoystickAxes()
-        }
-
-        private fun hasGamepadButtons(device: InputDevice): Boolean {
-            return (device.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-        }
-
         // The stream's rule lives with the layout's, in :borealis:designsystem.
         @JvmStatic
         fun isGameControllerDevice(device: InputDevice?): Boolean = isStreamControllerDevice(device)
@@ -4493,56 +3996,6 @@ class ControllerHandler(
             )
         }
 
-        private fun getAttachedControllerMask(
-            context: Context,
-            prefConfig: PreferenceConfiguration,
-        ): Short {
-            var count = 0
-            var mask: Short = 0
-
-            // Count all input devices that are gamepads
-            val im = context.getSystemService(Context.INPUT_SERVICE) as InputManager
-            for (id in im.inputDeviceIds) {
-                val dev = im.getInputDevice(id)
-                if (dev == null) {
-                    continue
-                }
-
-                if (hasJoystickAxes(dev)) {
-                    LimeLog.info("Counting InputDevice: ${dev.name}")
-                    mask = (mask.toInt() or (1 shl count)).toShort()
-                    count++
-                }
-            }
-
-            // Count all USB devices that match our drivers
-            if (prefConfig.usbDriver) {
-                val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager?
-                if (usbManager != null) {
-                    for (dev in usbManager.deviceList.values) {
-                        // We explicitly check not to claim devices that appear as InputDevices
-                        // otherwise we will double count them.
-                        if (
-                            UsbDriverService.shouldClaimDevice(dev, false) &&
-                                !UsbDriverService.isRecognizedInputDevice(dev)
-                        ) {
-                            LimeLog.info("Counting UsbDevice: ${dev.deviceName}")
-                            mask = (mask.toInt() or (1 shl count)).toShort()
-                            count++
-                        }
-                    }
-                }
-            }
-
-            if (prefConfig.onscreenController) {
-                LimeLog.info("Counting OSC gamepad")
-                mask = (mask.toInt() or 1).toShort()
-            }
-
-            LimeLog.info("Enumerated $count gamepads")
-            return mask
-        }
-
         private fun hasButtonUnderTouchpad(dev: InputDevice, type: Byte): Boolean {
             // It has to have a touchpad to have a button under it
             if ((dev.sources and InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) {
@@ -4553,74 +4006,6 @@ class ControllerHandler(
             // We can't use the platform API, so we'll have to just guess based on the gamepad type.
             // If this is a PlayStation controller with a touchpad, we know it has a clickpad.
             return type == MoonBridge.LI_CTYPE_PS
-        }
-
-        // The names of keys that are part of the device itself, whatever the framework says
-        private fun isInternalKeyName(deviceName: String): Boolean =
-            // This is the back button on Shield portable consoles
-            deviceName.contains("gpio", true) ||
-                // These are the gamepad buttons on the Archos Gamepad 2
-                deviceName.contains("joy_key", true) ||
-                // These are gamepad buttons on the XPERIA Play
-                deviceName.contains("keypad", true)
-
-        // The names of gamepads that are part of the device itself, whatever the framework says
-        private fun isInternalGamepadName(deviceName: String): Boolean =
-            // Gamepad on Shield Portable
-            deviceName.equals("NVIDIA Corporation NVIDIA Controller v01.01", true) ||
-                // Gamepad on Shield Portable (?)
-                deviceName.equals("NVIDIA Corporation NVIDIA Controller v01.02", true) ||
-                // Gamepad on Logitech G Cloud
-                deviceName.equals("GR0006", true)
-
-        private fun isExternal(dev: InputDevice): Boolean {
-            // The ASUS Tinker Board inaccurately reports Bluetooth gamepads as internal,
-            // causing shouldIgnoreBack() to believe it should pass through back as a
-            // navigation event for any attached gamepads.
-            if (Build.MODEL == "Tinker Board") {
-                return true
-            }
-
-            val deviceName = dev.name
-            if (isInternalKeyName(deviceName) || isInternalGamepadName(deviceName)) {
-                LimeLog.info("${dev.name} is internal by hardcoded mapping")
-                return false
-            }
-
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // Landroid/view/InputDevice;->isExternal()Z is officially public on Android Q
-                dev.isExternal
-            } else {
-                externalByReflection(dev)
-            }
-        }
-
-        // Android 9 has isExternal only as a hidden method, on the light graylist. A test hands
-        // this classes of its own, for the failures that InputDevice cannot be made to have.
-        @VisibleForTesting
-        internal fun externalByReflection(device: Any): Boolean {
-            // Answer true if we don't know
-            var external = true
-            try {
-                external = device.javaClass.getMethod("isExternal").invoke(device) as Boolean
-            } catch (e: NoSuchMethodException) {
-                warnExternalUnknown(e)
-            } catch (e: IllegalAccessException) {
-                warnExternalUnknown(e)
-            } catch (e: InvocationTargetException) {
-                warnExternalUnknown(e)
-            } catch (e: ClassCastException) {
-                warnExternalUnknown(e)
-            }
-            return external
-        }
-
-        private fun warnExternalUnknown(e: Exception) {
-            BorealisLog.w(
-                LogTag.INPUT,
-                "Could not ask whether a device is external, taking it as external",
-                e,
-            )
         }
 
         private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {

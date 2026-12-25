@@ -1,7 +1,7 @@
 package com.limelight.binding.input.reflection
 
 import com.google.common.truth.Truth.assertThat
-import com.limelight.binding.input.ControllerHandler
+import com.limelight.binding.input.externalByReflection
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
@@ -38,7 +38,7 @@ class ReflectedExternalTest {
     }
 
     private fun assertCountsAsExternal(device: Any, exception: String) {
-        assertThat(ControllerHandler.externalByReflection(device)).isTrue()
+        assertThat(externalByReflection(device)).isTrue()
 
         val record = log.records.single()
         assertThat(record.tag).isEqualTo(LogTag.INPUT)
@@ -48,7 +48,7 @@ class ReflectedExternalTest {
 
     @Test
     fun `an answer is taken as it is, and nothing is logged`() {
-        assertThat(ControllerHandler.externalByReflection(Answering(false))).isFalse()
+        assertThat(externalByReflection(Answering(false))).isFalse()
         assertThat(log.records).isEmpty()
     }
 

@@ -96,6 +96,7 @@ class ControllerHandler(
     private val backgroundHandlerThread: HandlerThread
     private val backgroundThreadHandler: Handler
     private val padSetup: PadDeviceSetup
+    private val padArrival: PadArrival
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -164,6 +165,7 @@ class ControllerHandler(
                 deviceVibrator,
                 deviceVibratorManager,
             )
+        padArrival = PadArrival(activityContext, conn, sceManager) { getActiveControllerMask() }
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -3147,165 +3149,10 @@ class ControllerHandler(
         // The arrival is told to the host before the pad's first packet: its type, the buttons it
         // has and what it can do. The battery poll starts after it.
         override fun sendControllerArrival() {
-            val device = checkNotNull(inputDevice)
-            val type = controllerTypeOf(device)
-            val supportedButtonFlags = supportedButtonsOf(device, type)
-            val capabilities = capabilitiesOf(device)
-            val reportedType = reportedTypeOf(type)
-
-            conn.sendControllerArrivalEvent(
-                controllerNumber.toByte(),
-                getActiveControllerMask(),
-                reportedType,
-                supportedButtonFlags,
-                capabilities.toShort(),
-            )
+            padArrival.report(this)
 
             // After reporting arrival to the host, send initial battery state and begin monitoring
             backgroundThreadHandler.post(batteryStateUpdateRunnable)
-        }
-
-        private fun controllerTypeOf(device: InputDevice): Byte =
-            when (device.vendorId) {
-                VENDOR_MICROSOFT -> MoonBridge.LI_CTYPE_XBOX // Microsoft
-                VENDOR_SONY -> MoonBridge.LI_CTYPE_PS // Sony
-                VENDOR_NINTENDO -> MoonBridge.LI_CTYPE_NINTENDO // Nintendo
-                // Consult SDL's controller type list to see if it knows
-                else -> MoonBridge.guessControllerType(device.vendorId, device.productId)
-            }
-
-        private fun supportedButtonsOf(device: InputDevice, type: Byte): Int {
-            var supportedButtonFlags = 0
-            for (entry in ANDROID_TO_LI_BUTTON_MAP.entries) {
-                if (device.hasKeys(entry.key)[0]) {
-                    supportedButtonFlags = supportedButtonFlags or entry.value
-                }
-            }
-
-            // Add non-standard button flags that may not be mapped in the Android kl file
-            if (hasPaddles) {
-                supportedButtonFlags =
-                    supportedButtonFlags or
-                        ControllerPacket.PADDLE1_FLAG or
-                        ControllerPacket.PADDLE2_FLAG or
-                        ControllerPacket.PADDLE3_FLAG or
-                        ControllerPacket.PADDLE4_FLAG
-            }
-            if (hasShare) {
-                supportedButtonFlags = supportedButtonFlags or ControllerPacket.MISC_FLAG
-            }
-
-            if (getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_HAT_X) != null) {
-                supportedButtonFlags =
-                    supportedButtonFlags or
-                        ControllerPacket.LEFT_FLAG or
-                        ControllerPacket.RIGHT_FLAG
-            }
-            if (getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_HAT_Y) != null) {
-                supportedButtonFlags =
-                    supportedButtonFlags or ControllerPacket.UP_FLAG or ControllerPacket.DOWN_FLAG
-            }
-
-            // Use the platform API or internal heuristics to determine if this has a clickpad: a
-            // device without a touchpad has none
-            if (hasButtonUnderTouchpad(device, type)) {
-                supportedButtonFlags = supportedButtonFlags or ControllerPacket.TOUCHPAD_FLAG
-            }
-
-            return supportedButtonFlags
-        }
-
-        // The LI_CCAP_ bits as an Int: the host takes them as a Short
-        private fun capabilitiesOf(device: InputDevice): Int {
-            var capabilities = feedbackCapabilitiesOf(device)
-
-            // Report analog triggers if we have at least one trigger axis
-            if (leftTriggerAxis != -1 || rightTriggerAxis != -1) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_ANALOG_TRIGGERS.toInt()
-            }
-
-            // Report sensors if the input device has them or we're using built-in sensors for a
-            // built-in controller
-            if (sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_ACCEL.toInt()
-            }
-            if (sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_GYRO.toInt()
-            }
-
-            if ((device.sources and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_TOUCHPAD.toInt()
-            }
-
-            return capabilities
-        }
-
-        // What the host can send to the pad: rumble, and the battery and LED it can report on
-        private fun feedbackCapabilitiesOf(device: InputDevice): Int {
-            var capabilities = 0
-
-            // Most of the advanced InputDevice capabilities came in Android S
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (quadVibrators) {
-                    capabilities =
-                        capabilities or
-                            MoonBridge.LI_CCAP_RUMBLE.toInt() or
-                            MoonBridge.LI_CCAP_TRIGGER_RUMBLE.toInt()
-                } else if (vibratorManager != null || vibrator != null) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_RUMBLE.toInt()
-                }
-
-                // Calling InputDevice.getBatteryState() to see if a battery is present
-                // performs a Binder transaction that can cause ANRs on some devices.
-                // To avoid this, we will just claim we can report battery state for all
-                // external gamepad devices on Android S. If it turns out that no battery
-                // is actually present, we'll just report that no battery is present.
-                if (external) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_BATTERY_STATE.toInt()
-                }
-
-                if (hasRgbLed) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_RGB_LED.toInt()
-                }
-            }
-
-            // We can perform basic rumble with any vibrator
-            if (vibrator != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_RUMBLE.toInt()
-            }
-
-            // Shield controllers use special APIs for rumble and battery state
-            if (sceManager.isRecognizedDevice(device)) {
-                capabilities =
-                    capabilities or
-                        MoonBridge.LI_CCAP_RUMBLE.toInt() or
-                        MoonBridge.LI_CCAP_BATTERY_STATE.toInt()
-            }
-
-            return capabilities
-        }
-
-        // What the host is told the type is: an Xbox pad whose motion sensors are emulated is not
-        // one
-        private fun reportedTypeOf(type: Byte): Byte {
-            if (type != MoonBridge.LI_CTYPE_PS && sensorManager != null) {
-                // Override the detected controller type if we're emulating motion sensors on an
-                // Xbox controller
-                Toast.makeText(
-                        activityContext,
-                        activityContext.resources.getText(R.string.toast_controller_type_changed),
-                        Toast.LENGTH_LONG,
-                    )
-                    .show()
-
-                // Remember that we should enable the clickpad emulation combo (Select+LB) for this
-                // device
-                needsClickpadEmulation = true
-                return MoonBridge.LI_CTYPE_UNKNOWN
-            }
-
-            // Report the true type to the host PC if we're not emulating motion sensors
-            return type
         }
 
         fun migrateContext(oldContext: InputDeviceContext) {
@@ -3475,46 +3322,6 @@ class ControllerHandler(
         private const val TRIGGER_MAX = 0xFF
         private const val HAT_THRESHOLD = 0.5
 
-        private val ANDROID_TO_LI_BUTTON_MAP =
-            mapOf(
-                KeyEvent.KEYCODE_BUTTON_A to ControllerPacket.A_FLAG,
-                KeyEvent.KEYCODE_BUTTON_B to ControllerPacket.B_FLAG,
-                KeyEvent.KEYCODE_BUTTON_X to ControllerPacket.X_FLAG,
-                KeyEvent.KEYCODE_BUTTON_Y to ControllerPacket.Y_FLAG,
-                KeyEvent.KEYCODE_DPAD_UP to ControllerPacket.UP_FLAG,
-                KeyEvent.KEYCODE_DPAD_DOWN to ControllerPacket.DOWN_FLAG,
-                KeyEvent.KEYCODE_DPAD_LEFT to ControllerPacket.LEFT_FLAG,
-                KeyEvent.KEYCODE_DPAD_RIGHT to ControllerPacket.RIGHT_FLAG,
-                KeyEvent.KEYCODE_DPAD_UP_LEFT to
-                    (ControllerPacket.UP_FLAG or ControllerPacket.LEFT_FLAG),
-                KeyEvent.KEYCODE_DPAD_UP_RIGHT to
-                    (ControllerPacket.UP_FLAG or ControllerPacket.RIGHT_FLAG),
-                KeyEvent.KEYCODE_DPAD_DOWN_LEFT to
-                    (ControllerPacket.DOWN_FLAG or ControllerPacket.LEFT_FLAG),
-                KeyEvent.KEYCODE_DPAD_DOWN_RIGHT to
-                    (ControllerPacket.DOWN_FLAG or ControllerPacket.RIGHT_FLAG),
-                KeyEvent.KEYCODE_BUTTON_L1 to ControllerPacket.LB_FLAG,
-                KeyEvent.KEYCODE_BUTTON_R1 to ControllerPacket.RB_FLAG,
-                KeyEvent.KEYCODE_BUTTON_THUMBL to ControllerPacket.LS_CLK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_THUMBR to ControllerPacket.RS_CLK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_START to ControllerPacket.PLAY_FLAG,
-                KeyEvent.KEYCODE_MENU to ControllerPacket.PLAY_FLAG,
-                KeyEvent.KEYCODE_BUTTON_SELECT to ControllerPacket.BACK_FLAG,
-                KeyEvent.KEYCODE_BACK to ControllerPacket.BACK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_MODE to ControllerPacket.SPECIAL_BUTTON_FLAG,
-
-                // This is the Xbox Series X Share button
-                KeyEvent.KEYCODE_MEDIA_RECORD to ControllerPacket.MISC_FLAG,
-
-                // This is a weird one, but it's what Android does prior to 4.10 kernels
-                // where DualShock/DualSense touchpads weren't mapped as separate devices.
-                // https://android.googlesource.com/platform/frameworks/base/+/master/data/keyboards/Vendor_054c_Product_0ce6_fallback.kl
-                // https://android.googlesource.com/platform/frameworks/base/+/master/data/keyboards/Vendor_054c_Product_09cc.kl
-                KeyEvent.KEYCODE_BUTTON_1 to ControllerPacket.TOUCHPAD_FLAG,
-
-                // FIXME Paddles?
-            )
-
         // How long a key held for heldMs still waits before its release goes out: what is missing
         // of 25 ms, whatever the times of the event say (a key can come up before it went down)
         internal fun waitBeforeReleaseMs(heldMs: Long): Long =
@@ -3530,18 +3337,6 @@ class ControllerHandler(
                 context,
                 PreferenceConfiguration.readPreferences(context),
             )
-        }
-
-        private fun hasButtonUnderTouchpad(dev: InputDevice, type: Byte): Boolean {
-            // It has to have a touchpad to have a button under it
-            if ((dev.sources and InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) {
-                return false
-            }
-
-            // Landroid/view/InputDevice;->hasButtonUnderPad()Z is blocked after O
-            // We can't use the platform API, so we'll have to just guess based on the gamepad type.
-            // If this is a PlayStation controller with a touchpad, we know it has a clickpad.
-            return type == MoonBridge.LI_CTYPE_PS
         }
 
         private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {

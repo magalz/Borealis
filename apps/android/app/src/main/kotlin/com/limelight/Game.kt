@@ -308,6 +308,8 @@ class Game :
         // asks instead); absent, as in an older shortcut, it is false (stream)
         const val EXTRA_RESUME_CHOSEN = "ResumeChosen"
 
+        internal const val STOP_THREAD_NAME = "Borealis stream stop"
+
         // The modifiers that start the chords of the client: Ctrl, Alt and Shift
         private const val CHORD_MODIFIERS =
             KeyboardPacket.MODIFIER_CTRL.toInt() or
@@ -3418,7 +3420,7 @@ class Game :
         // thread to keep things smooth for the UI. Inside moonlight-common,
         // we prevent another thread from starting a connection before and
         // during the process of stopping this one.
-        object : Thread() {
+        object : Thread(STOP_THREAD_NAME) {
                 override fun run() {
                     try {
                         val stopStarted = System.nanoTime() // BOREALIS: leave log

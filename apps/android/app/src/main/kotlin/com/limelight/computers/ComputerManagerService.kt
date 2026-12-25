@@ -17,6 +17,7 @@ import com.limelight.binding.PlatformBinding
 import com.limelight.discovery.DiscoveryService
 import com.limelight.nvstream.NvConnection
 import com.limelight.nvstream.http.ComputerDetails
+import com.limelight.nvstream.http.MalformedAnswerException
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.http.PairingManager
 import com.limelight.nvstream.mdns.MdnsComputer
@@ -734,6 +735,9 @@ class ComputerManagerService : Service() {
                 else -> newDetails
             }
         } catch (e: XmlPullParserException) {
+            BorealisLog.d(LogTag.HOST, "poll of a PC failed", "error" to e.javaClass.simpleName)
+            null
+        } catch (e: MalformedAnswerException) {
             BorealisLog.d(LogTag.HOST, "poll of a PC failed", "error" to e.javaClass.simpleName)
             null
         } catch (ignored: IOException) {

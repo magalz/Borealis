@@ -3,6 +3,7 @@ package io.github.magalz.borealis.library
 import android.os.Build
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.HostHttpResponseException
+import com.limelight.nvstream.http.MalformedAnswerException
 import com.limelight.nvstream.http.PairingManager
 import com.limelight.nvstream.http.PairingManager.PairState
 import io.github.magalz.borealis.host.launch.HostError
@@ -121,6 +122,14 @@ constructor(
                 BorealisLog.i(LogTag.PAIR, "pairing ended", "state" to result.state.name)
                 outcomeOf(result, details)
             }
+        } catch (e: MalformedAnswerException) {
+            currentCoroutineContext().ensureActive()
+            BorealisLog.w(
+                LogTag.PAIR,
+                "unreadable answer to the pairing",
+                "error" to e.javaClass.simpleName,
+            )
+            failure(e, restarted, host)
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
             failure(e, restarted, host)

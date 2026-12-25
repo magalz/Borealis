@@ -196,11 +196,11 @@ class PairingFlowTest {
         val rig = PairingRig(host)
 
         val error =
-            assertThrows(IllegalArgumentException::class.java) {
+            assertThrows(IOException::class.java) {
                 rig.pair("""<root status_code="200"><appversion>7.1</appversion></root>""")
             }
 
-        assertThat(error).hasMessageThat().isEqualTo("Malformed server version field: 7.1")
+        assertThat(error).hasMessageThat().isEqualTo("Malformed value in host response: appversion")
         assertThat(rig.seen).isEmpty()
     }
 

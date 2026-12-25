@@ -14,6 +14,10 @@ internal const val UNIQUE_ID = "0123456789ABCDEF"
 /** The port of the plain HTTP server of a host. */
 internal const val HTTP_PORT = 47989
 
+/** A 503 whose Retry-After is a number that does not fit: the HTTP client reads it itself. */
+internal val UNREADABLE_RETRY_AFTER =
+    "HTTP/1.1 503 Busy\r\nRetry-After: 99999999999\r\nContent-Length: 0\r\n\r\n".toByteArray()
+
 /** The captures of real hosts in `core/tests/fixtures/luminalshine`. */
 internal object LuminalFixtures {
     val VERSIONS = listOf("26.09.1", "26.10.0-beta.1")

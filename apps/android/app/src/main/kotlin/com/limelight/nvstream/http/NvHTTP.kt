@@ -509,14 +509,14 @@ constructor(
     fun getMaxLumaPixelsH264(serverInfo: String): Long {
         // MaxLumaPixelsH264 wasn't present on old GFE versions
         val str = getXmlString(serverInfo, "MaxLumaPixelsH264", false)
-        return str?.toLong() ?: 0
+        return str?.let { hostLong("MaxLumaPixelsH264", it) } ?: 0
     }
 
     @Throws(XmlPullParserException::class, IOException::class)
     fun getMaxLumaPixelsHEVC(serverInfo: String): Long {
         // MaxLumaPixelsHEVC wasn't present on old GFE versions
         val str = getXmlString(serverInfo, "MaxLumaPixelsHEVC", false)
-        return str?.toLong() ?: 0
+        return str?.let { hostLong("MaxLumaPixelsHEVC", it) } ?: 0
     }
 
     // Possible meaning of bits
@@ -531,7 +531,7 @@ constructor(
     fun getServerCodecModeSupport(serverInfo: String): Long {
         // ServerCodecModeSupport wasn't present on old GFE versions
         val str = getXmlString(serverInfo, "ServerCodecModeSupport", false)
-        return str?.toLong() ?: 0
+        return str?.let { hostLong("ServerCodecModeSupport", it) } ?: 0
     }
 
     @Throws(XmlPullParserException::class, IOException::class)
@@ -566,7 +566,7 @@ constructor(
         // as possible, we'll force the current game to zero if the server isn't in a streaming
         // session.
         return if (requireXmlString(serverInfo, "state").endsWith("_SERVER_BUSY")) {
-            requireXmlString(serverInfo, "currentgame").toInt()
+            hostInt("currentgame", requireXmlString(serverInfo, "currentgame"))
         } else {
             0
         }
@@ -574,7 +574,9 @@ constructor(
 
     fun getHttpsPort(serverInfo: String): Int =
         try {
-            requireXmlString(serverInfo, "HttpsPort").toInt()
+            hostInt("HttpsPort", requireXmlString(serverInfo, "HttpsPort"), 1..MAX_PORT)
+        } catch (e: MalformedAnswerException) {
+            throw e
         } catch (e: XmlPullParserException) {
             BorealisLog.d(
                 LogTag.HOST,
@@ -595,10 +597,12 @@ constructor(
         // This is an extension which is not present in GFE. It is present for Sunshine to be able
         // to support dynamic HTTP WAN ports without requiring the user to manually enter the port.
         try {
-            requireXmlString(serverInfo, "ExternalPort").toInt()
+            hostInt("ExternalPort", requireXmlString(serverInfo, "ExternalPort"), 0..MAX_PORT)
         } catch (expected: XmlPullParserException) {
             // Expected on non-Sunshine servers
             baseUrlHttp.port
+        } catch (e: MalformedAnswerException) {
+            throw e
         } catch (e: IOException) {
             BorealisLog.d(
                 LogTag.HOST,
@@ -719,14 +723,13 @@ constructor(
         val serverVersion = getServerVersion(serverInfo)
         // Java's String.split drops the empty strings at the end; Kotlin's keeps them.
         val serverVersionSplit = serverVersion.split(".").dropLastWhile { it.isEmpty() }
-        require(serverVersionSplit.size == SERVER_VERSION_PARTS) {
-            "Malformed server version field: $serverVersion"
+        val numbers = serverVersionSplit.mapNotNull { it.toIntOrNull() }
+        if (
+            serverVersionSplit.size != SERVER_VERSION_PARTS || numbers.size != SERVER_VERSION_PARTS
+        ) {
+            throw MalformedAnswerException("Malformed server version field: $serverVersion")
         }
-        val ret = IntArray(serverVersionSplit.size)
-        for (i in ret.indices) {
-            ret[i] = serverVersionSplit[i].toInt()
-        }
-        return ret
+        return numbers.toIntArray()
     }
 
     @Throws(IOException::class, XmlPullParserException::class)
@@ -890,6 +893,7 @@ constructor(
 
     private fun isHostAnswer(e: IOException): Boolean =
         e is HostHttpResponseException ||
+            e is MalformedAnswerException ||
             e is CertificateMismatchException ||
             e is FileNotFoundException
 
@@ -909,6 +913,7 @@ constructor(
         private const val STATUS_OK = 200
         private const val STATUS_AUDIO_CAPTURE_ERROR = 418
         private const val SERVER_VERSION_PARTS = 4
+        private const val MAX_PORT = 65535
         private const val RESOLUTION_720P = 1280 * 720
         private const val RESOLUTION_1080P = 1920 * 1080
         private const val RESOLUTION_4K = 3840 * 2160
@@ -974,7 +979,7 @@ constructor(
                         }
                     }
                 }
-                eventType = xpp.next()
+                eventType = xpp.nextFromHost()
             }
 
             if (throwIfMissing) {
@@ -996,25 +1001,45 @@ constructor(
         internal fun getXmlString(str: String, tagname: String, throwIfMissing: Boolean): String? =
             getXmlString(StringReader(str), tagname, throwIfMissing)
 
+        // The parser throws a bare RuntimeException for some documents, among them one with an
+        // undefined prefix.
+        @Suppress("TooGenericExceptionCaught")
+        @Throws(XmlPullParserException::class, IOException::class)
+        private fun XmlPullParser.nextFromHost(): Int =
+            try {
+                next()
+            } catch (e: RuntimeException) {
+                throw MalformedAnswerException("Malformed XML in host response", e)
+            }
+
+        private fun malformedValue(field: String) =
+            MalformedAnswerException("Malformed value in host response: $field")
+
+        private fun hostLong(field: String, text: String): Long =
+            text.toLongOrNull() ?: throw malformedValue(field)
+
+        private fun hostInt(
+            field: String,
+            text: String,
+            range: IntRange = Int.MIN_VALUE..Int.MAX_VALUE,
+        ): Int = text.toIntOrNull()?.takeIf { it in range } ?: throw malformedValue(field)
+
         /** A field that the host must send: [getXmlString] with `throwIfMissing` set. */
         @Throws(XmlPullParserException::class, IOException::class)
         private fun requireXmlString(str: String, tagname: String): String =
             checkNotNull(getXmlString(str, tagname, true))
 
-        @Throws(HostHttpResponseException::class)
+        @Throws(IOException::class)
         private fun verifyResponseStatus(xpp: XmlPullParser) {
             // We use Long.parseLong() because in rare cases GFE can send back a status code of
             // 0xFFFFFFFF, which will cause Integer.parseInt() to throw a NumberFormatException due
             // to exceeding Integer.MAX_VALUE. We'll get the desired error code of -1 by just
             // casting
-            // the resulting long into an int.
-            // The attribute can be missing: that is a NumberFormatException, as it is in the Java.
-            val statusAttribute: String? =
-                xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_code")
+            // the resulting long into an int. A missing attribute fails the request too.
             var statusCode =
-                (statusAttribute ?: throw NumberFormatException("Cannot parse null string"))
-                    .toLong()
-                    .toInt()
+                xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_code")
+                    ?.toLongOrNull()
+                    ?.toInt() ?: throw malformedValue("status_code")
             if (statusCode != STATUS_OK) {
                 var statusMsg: String? =
                     xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_message")
@@ -1031,6 +1056,10 @@ constructor(
         private fun makeTuple(address: String?, port: Int): AddressTuple? {
             if (address == null) {
                 return null
+            }
+            // Only an ExternalPort can be 0: the other port is the one of this connection.
+            if (port == 0) {
+                throw malformedValue("ExternalPort")
             }
 
             return AddressTuple(address, port)
@@ -1080,7 +1109,7 @@ constructor(
                     XmlPullParser.TEXT ->
                         appList.lastOrNull()?.let { readAppText(it, currentTag.peek(), xpp.text) }
                 }
-                eventType = xpp.next()
+                eventType = xpp.nextFromHost()
             }
 
             // Throw a malformed XML exception if we've not seen the root tag ended

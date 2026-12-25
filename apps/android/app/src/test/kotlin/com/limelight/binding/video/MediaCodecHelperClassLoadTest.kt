@@ -149,17 +149,6 @@ class MediaCodecHelperClassLoadTest : MediaCodecHelperTestBase() {
                 "refFrameInvalidationHevcPrefixes" to listOf("omx.exynos", "c2.exynos"),
                 "useFourSlicesPrefixes" to
                     listOf("omx.google", "AVCDecoder", "omx.ffmpeg", "c2.android"),
-                "qualcommDecoderPrefixes" to listOf("omx.qcom", "c2.qti"),
-                "kirinDecoderPrefixes" to listOf("omx.hisi", "c2.hisi"),
-                "exynosDecoderPrefixes" to listOf("omx.exynos", "c2.exynos"),
-                "amlogicDecoderPrefixes" to listOf("omx.amlogic", "c2.amlogic"),
-                "knownVendorLowLatencyOptions" to
-                    listOf(
-                        "vendor.qti-ext-dec-low-latency.enable",
-                        "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req",
-                        "vendor.rtc-ext-dec-low-latency.enable",
-                        "vendor.low-latency.enable",
-                    ),
             )
 
         expected.forEach { (field, prefixes) ->

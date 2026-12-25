@@ -1664,6 +1664,13 @@ class MediaCodecDecoderRenderer(
         }
     }
 
+    /** Forgets the held VPS, SPS and PPS. */
+    private fun clear() {
+        vpsBuffers.clear()
+        spsBuffers.clear()
+        ppsBuffers.clear()
+    }
+
     /** Replays the real SPS if the decoder got the baseline one; false when the replay failed. */
     private fun finishBaselineHack(): Boolean {
         if (!needsBaselineSpsHack) {
@@ -1701,9 +1708,7 @@ class MediaCodecDecoderRenderer(
 
         // Reset CSD data for each IDR frame
         if (lastFrameNumber != frameNumber && frameType == MoonBridge.FRAME_TYPE_IDR) {
-            vpsBuffers.clear()
-            spsBuffers.clear()
-            ppsBuffers.clear()
+            clear()
         }
 
         lastFrameNumber = frameNumber

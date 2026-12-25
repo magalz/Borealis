@@ -17,7 +17,7 @@ import io.github.magalz.borealis.logging.NativeLogForwarder
  * the `INSTANCE` that the initializer never set. The private state needs no annotation: it is a
  * static field that only this class reads.
  */
-// Kept (BORE-213): the C code finds each native and each callback by its name in this class.
+// Kept (BORE-213): JNI binds the natives and the callbacks by their names in this class.
 @Suppress("TooManyFunctions")
 object MoonBridge {
     /* See documentation in Limelight.h for information about these functions and constants */

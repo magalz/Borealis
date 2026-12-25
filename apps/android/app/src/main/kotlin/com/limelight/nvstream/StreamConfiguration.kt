@@ -64,7 +64,7 @@ class StreamConfiguration private constructor() {
     var resumeChosen = false
         private set
 
-    // Kept (BORE-213): one setter for each setting of the stream.
+    // Kept (BORE-213): each setter fills a part of the one configuration that build() returns.
     @Suppress("TooManyFunctions")
     class Builder {
         private val config = StreamConfiguration()

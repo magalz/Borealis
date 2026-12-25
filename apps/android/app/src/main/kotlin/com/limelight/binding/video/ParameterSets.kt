@@ -82,7 +82,7 @@ internal class ParameterSets(
             (!submittedCsd || !fusedIdrFrame)
 
     /** Puts the held VPS, SPS and PPS, in that order, into the input buffer. */
-    fun putCsd(buffer: ByteBuffer) {
+    fun putInto(buffer: ByteBuffer) {
         for (vpsBuffer in vpsBuffers) {
             buffer.put(vpsBuffer)
         }

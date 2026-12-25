@@ -1369,7 +1369,7 @@ class MediaCodecDecoderRenderer(
     private fun idrCodecFlags(csdAlone: Boolean): Int {
         // If we are using fused IDR frames, submit the CSD with each IDR frame
         if (fusedIdrFrame && !csdAlone) {
-            parameterSets.putCsd(requireInputBuffer())
+            parameterSets.putInto(requireInputBuffer())
         }
 
         return MediaCodec.BUFFER_FLAG_KEY_FRAME
@@ -1420,7 +1420,7 @@ class MediaCodecDecoderRenderer(
         }
 
         // Submit all CSD when we receive the first non-CSD blob in an IDR frame
-        parameterSets.putCsd(requireInputBuffer())
+        parameterSets.putInto(requireInputBuffer())
 
         if (!queueNextInputBuffer(0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG)) {
             return false

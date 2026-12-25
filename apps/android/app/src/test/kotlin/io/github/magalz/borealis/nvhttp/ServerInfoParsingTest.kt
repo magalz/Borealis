@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import com.limelight.nvstream.http.PairingManager.PairState
+import java.io.IOException
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,13 +107,13 @@ class ServerInfoParsingTest {
     }
 
     @Test
-    fun `an absent codec mode support is 0 and an unreadable one is a NumberFormatException`() {
+    fun `an absent codec mode support is 0 and an unreadable one is a failed request`() {
         assertThat(http.getServerCodecModeSupport(serverInfoWithout("ServerCodecModeSupport")))
             .isEqualTo(0L)
         for (text in listOf("abc", " 5", "0x10", "1.5", "18446744073709551616")) {
             assertWithMessage(text)
                 .that(
-                    assertThrows(NumberFormatException::class.java) {
+                    assertThrows(IOException::class.java) {
                         http.getServerCodecModeSupport(
                             serverInfoWith("ServerCodecModeSupport", text)
                         )
@@ -145,10 +146,10 @@ class ServerInfoParsingTest {
         assertThat(http.getMaxLumaPixelsH264(serverInfo)).isEqualTo(4294967296L)
         assertThat(http.getMaxLumaPixelsHEVC(serverInfoWithout("MaxLumaPixelsHEVC"))).isEqualTo(0L)
         assertThat(http.getMaxLumaPixelsH264(serverInfoWithout("MaxLumaPixelsH264"))).isEqualTo(0L)
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getMaxLumaPixelsHEVC(serverInfoWith("MaxLumaPixelsHEVC", "many"))
         }
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getMaxLumaPixelsH264(
                 serverInfoWith("MaxLumaPixelsHEVC", "1")
                     .replace(
@@ -184,10 +185,10 @@ class ServerInfoParsingTest {
             )
             .isEqualTo("Missing mandatory field in host response: currentgame")
         // currentgame is an int: an id above Integer.MAX_VALUE does not fit.
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getCurrentGame(busy.replace("<currentgame>5<", "<currentgame>4294967295<"))
         }
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getCurrentGame(busy.replace("<currentgame>5<", "<currentgame>x<"))
         }
         assertThat(
@@ -241,7 +242,7 @@ class ServerInfoParsingTest {
             .isEqualTo(47984)
         assertThat(http.getHttpsPort("<root status_code=")).isEqualTo(47984)
         assertThat(http.getHttpsPort("")).isEqualTo(47984)
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getHttpsPort(serverInfoWith("HttpsPort", "https"))
         }
     }
@@ -252,7 +253,7 @@ class ServerInfoParsingTest {
         assertThat(http.getExternalPort(serverInfoWithout("ExternalPort"))).isEqualTo(PORT)
         assertThat(http.getExternalPort("""<root status_code="401"/>""")).isEqualTo(PORT)
         assertThat(http.getExternalPort("")).isEqualTo(PORT)
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getExternalPort(serverInfoWith("ExternalPort", "none"))
         }
     }
@@ -275,7 +276,7 @@ class ServerInfoParsingTest {
         assertThat(withoutPort.externalPort).isEqualTo(PORT)
         assertThat(withoutPort.remoteAddress).isEqualTo(AddressTuple("203.0.113.5", PORT))
         // An address tuple does not take port 0.
-        assertThrows(IllegalArgumentException::class.java) {
+        assertThrows(IOException::class.java) {
             details(
                 serverInfoWith("ExternalPort", "0")
                     .replace("<currentgame>", "<ExternalIP>203.0.113.5</ExternalIP><currentgame>")
@@ -335,14 +336,14 @@ class ServerInfoParsingTest {
         for (text in listOf("7.1.431", "7.1.431.", "7.1.431.0.1", "7")) {
             assertWithMessage(text)
                 .that(
-                    assertThrows(IllegalArgumentException::class.java) {
+                    assertThrows(IOException::class.java) {
                             http.getServerAppVersionQuad(serverInfoWith("appversion", text))
                         }
                         .message
                 )
-                .isEqualTo("Malformed server version field: $text")
+                .isEqualTo("Malformed value in host response: appversion")
         }
-        assertThrows(NumberFormatException::class.java) {
+        assertThrows(IOException::class.java) {
             http.getServerAppVersionQuad(serverInfoWith("appversion", "7.1.x.0"))
         }
         assertThat(http.getServerMajorVersion(serverInfoWith("appversion", "6.1.431.0")))

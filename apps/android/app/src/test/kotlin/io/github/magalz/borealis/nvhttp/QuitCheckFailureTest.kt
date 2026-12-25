@@ -299,6 +299,23 @@ class QuitCheckFailureTest {
         assertNoWarning()
     }
 
+    @Test
+    fun `a check answer with a game that is not a number is an error, not a network failure`() {
+        val host = host()
+        host.answer(
+            "/serverinfo",
+            HostReply.xml(
+                serverInfoBody("SUNSHINE_SERVER_BUSY", currentGame = 1)
+                    .replace("<currentgame>1<", "<currentgame>x<")
+            ),
+            "https",
+        )
+
+        assertThrows(IOException::class.java) { client(host).quitApp() }
+
+        assertNoWarning()
+    }
+
     private companion object {
         const val READ_TIMEOUT_MS = 200L
     }

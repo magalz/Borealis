@@ -66,15 +66,14 @@ import org.xmlpull.v1.XmlPullParserException
 // BOREALIS: LuminalShine launch retries (host.launch)
 
 // What is left of the inherited Java's suppressions waits for later sprints:
-// - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split, and until
-//   then the constructor has the seven parameters of the Java (Sprint 18d backlog).
+// - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split
+//   (Sprint 18d backlog).
 @Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
 open class NvConnection(
     // Context parameters
     private val appContext: Context,
     host: ComputerDetails.AddressTuple?,
     httpsPort: Int,
-    private val uniqueId: String?,
     config: StreamConfiguration?,
     private val cryptoProvider: LimelightCryptoProvider?,
     serverCert: X509Certificate?,
@@ -501,7 +500,6 @@ open class NvConnection(
             NvHTTP(
                 checkNotNull(context.serverAddress),
                 context.httpsPort,
-                uniqueId,
                 context.serverCert,
                 checkNotNull(cryptoProvider),
             )

@@ -132,12 +132,11 @@ class NvPairingMalformedAnswerTest {
             val service =
                 NvPairingService(
                     connection = ComputerManagerConnection(FakeCmsConnector(binder), io),
-                    clients = { _, _ ->
+                    clients = { _ ->
                         NvHostClient(
                             NvHTTP(
                                 AddressTuple("127.0.0.1", host.httpPort),
                                 host.httpsPort,
-                                "id",
                                 null,
                                 providerOf(TestIdentities.clientRsa),
                             )

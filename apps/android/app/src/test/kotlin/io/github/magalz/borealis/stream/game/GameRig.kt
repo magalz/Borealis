@@ -53,7 +53,7 @@ internal data class GameIntent(
     val httpsPort: Int? = HTTPS_PORT,
     val appName: String? = APP_NAME,
     val appId: Int? = APP_ID,
-    val uniqueId: String? = UNIQUE_ID,
+    val oldClientId: String? = null,
     val uuid: String? = PC_UUID,
     val pcName: String? = PC_NAME,
     val hdr: Boolean? = false,
@@ -67,7 +67,7 @@ internal data class GameIntent(
             httpsPort?.let { intent.putExtra("HttpsPort", it) }
             appName?.let { intent.putExtra("AppName", it) }
             appId?.let { intent.putExtra("AppId", it) }
-            uniqueId?.let { intent.putExtra("UniqueId", it) }
+            oldClientId?.let { intent.putExtra("UniqueId", it) }
             uuid?.let { intent.putExtra("UUID", it) }
             pcName?.let { intent.putExtra("PcName", it) }
             hdr?.let { intent.putExtra("HDR", it) }
@@ -81,7 +81,6 @@ internal data class GameIntent(
         const val HTTPS_PORT = 47984
         const val APP_NAME = "Desktop"
         const val APP_ID = 881448767
-        const val UNIQUE_ID = "0123456789ABCDEF"
         const val PC_UUID = "pc-uuid-1"
         const val PC_NAME = "Den PC"
 

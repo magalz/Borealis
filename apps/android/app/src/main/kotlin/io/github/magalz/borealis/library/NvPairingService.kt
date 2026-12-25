@@ -82,7 +82,7 @@ constructor(
     ): PairingOutcome = coroutineScope {
         val client =
             try {
-                clients.create(details, connection.binder().uniqueId)
+                clients.create(details)
             } catch (e: IOException) {
                 return@coroutineScope failure(e, restarted, host)
             }

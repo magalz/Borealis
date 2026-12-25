@@ -361,9 +361,6 @@ class ComputerManagerService : Service() {
 
         fun createAppListPoller(computer: ComputerDetails): ApplistPoller = ApplistPoller(computer)
 
-        val uniqueId: String
-            get() = idManager.uniqueId
-
         fun getComputer(uuid: String): ComputerDetails? {
             synchronized(pollingTuples) {
                 for (tuple in pollingTuples) {
@@ -712,7 +709,6 @@ class ComputerManagerService : Service() {
                 NvHTTP(
                     address,
                     if (portMatchesActiveAddress) details.httpsPort else 0,
-                    idManager.uniqueId,
                     details.serverCert,
                     PlatformBinding.getCryptoProvider(this@ComputerManagerService),
                 )
@@ -1026,7 +1022,6 @@ class ComputerManagerService : Service() {
                 NvHTTP(
                     ServerHelper.getCurrentAddressFromComputer(computer),
                     computer.httpsPort,
-                    idManager.uniqueId,
                     computer.serverCert,
                     PlatformBinding.getCryptoProvider(this@ComputerManagerService),
                 )

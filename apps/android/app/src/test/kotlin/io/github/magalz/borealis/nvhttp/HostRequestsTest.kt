@@ -59,14 +59,13 @@ class HostRequestsTest {
     }
 
     @Test
-    fun `the unique id of every request is the shared one, not the one the caller passes`() {
+    fun `the unique id of every request is the fixed one`() {
         val host = host()
         host.answer("/serverinfo", HostReply.xml(serverInfoBody()), "http")
         val http =
             NvHTTP(
                 AddressTuple("127.0.0.1", host.httpPort),
                 0,
-                "FEDCBA9876543210",
                 null,
                 providerOf(TestIdentities.clientRsa),
             )
@@ -316,7 +315,6 @@ class HostRequestsTest {
             NvHTTP(
                 AddressTuple("::ffff:192.0.2.5", HTTP_PORT),
                 47984,
-                "id",
                 null,
                 providerOf(null, null, null),
             )
@@ -330,7 +328,6 @@ class HostRequestsTest {
             NvHTTP(
                     AddressTuple(address, HTTP_PORT),
                     47984,
-                    "id",
                     null,
                     providerOf(null, null, null),
                 )
@@ -353,7 +350,6 @@ class HostRequestsTest {
                     NvHTTP(
                         AddressTuple(address, HTTP_PORT),
                         0,
-                        "id",
                         null,
                         providerOf(null, null, null),
                     )

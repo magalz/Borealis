@@ -105,9 +105,6 @@ constructor(@ApplicationContext private val context: Context) : CryptoWarmUp {
 
 /** [CmsBinder] over the upstream binder. */
 internal class ServiceCmsBinder(private val binder: ComputerManagerBinder) : CmsBinder {
-    override val uniqueId: String
-        get() = binder.uniqueId
-
     override fun startPolling(listener: ComputerManagerListener) = binder.startPolling(listener)
 
     override fun stopPolling() = binder.stopPolling()
@@ -137,5 +134,5 @@ internal class ServiceCmsBinder(private val binder: ComputerManagerBinder) : Cms
         app: NvApp,
         computer: ComputerDetails,
         resumeChosen: Boolean,
-    ) = ServerHelper.doStart(activity, app, computer, binder, resumeChosen)
+    ) = ServerHelper.doStart(activity, app, computer, resumeChosen)
 }

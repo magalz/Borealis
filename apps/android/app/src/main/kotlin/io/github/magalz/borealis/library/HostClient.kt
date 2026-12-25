@@ -36,5 +36,5 @@ internal interface HostClient {
 
 internal fun interface HostClientFactory {
     /** Throws `IOException` when [details] has no active address. */
-    fun create(details: ComputerDetails, uniqueId: String): HostClient
+    fun create(details: ComputerDetails): HostClient
 }

@@ -1,29 +1,24 @@
 package com.limelight.nvstream.http
 
 import com.limelight.LimeLog
+import com.limelight.nvstream.http.PairingCrypto.concatBytes
+import com.limelight.nvstream.http.PairingCrypto.decryptAes
+import com.limelight.nvstream.http.PairingCrypto.encryptAes
+import com.limelight.nvstream.http.PairingCrypto.generateAesKey
+import com.limelight.nvstream.http.PairingCrypto.saltPin
+import com.limelight.nvstream.http.PairingCrypto.signData
+import com.limelight.nvstream.http.PairingCrypto.verifySignature
 import java.io.ByteArrayInputStream
 import java.io.IOException
-import java.security.GeneralSecurityException
-import java.security.Key
-import java.security.MessageDigest
-import java.security.NoSuchAlgorithmException
 import java.security.PrivateKey
 import java.security.SecureRandom
-import java.security.Signature
-import java.security.cert.Certificate
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Arrays
 import java.util.Locale
-import org.bouncycastle.crypto.BlockCipher
-import org.bouncycastle.crypto.engines.AESLightEngine
-import org.bouncycastle.crypto.params.KeyParameter
 import org.xmlpull.v1.XmlPullParserException
 
-// Converted as is from the inherited Java; the rest is for later sprints:
-// - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
-@Suppress("TooManyFunctions")
 class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoProvider) {
     private val cert: X509Certificate? = cryptoProvider.clientCertificate
     private val pemCertBytes: ByteArray? = cryptoProvider.pemEncodedClientCertificate
@@ -41,7 +36,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
 
     private fun extractPlainCert(text: String): X509Certificate? {
         // Plaincert may be null if another client is already trying to pair
-        val certText = NvHTTP.getXmlString(text, "plaincert", false)
+        val certText = HostXml.getXmlString(text, "plaincert", false)
         if (certText != null) {
             val certBytes = hexToBytes(certText)
 
@@ -112,7 +107,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
     }
 
     private fun isPaired(response: String): Boolean =
-        NvHTTP.getXmlString(response, "paired", true) == "1"
+        HostXml.getXmlString(response, "paired", true) == "1"
 
     // Send the salt and get the server cert. This doesn't have a read timeout
     // because the user must enter the PIN before the server responds
@@ -173,7 +168,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
 
         // Decode the server's response and subsequent challenge
         val encServerChallengeResponse =
-            hexToBytes(checkNotNull(NvHTTP.getXmlString(challengeResp, "challengeresponse", true)))
+            hexToBytes(checkNotNull(HostXml.getXmlString(challengeResp, "challengeresponse", true)))
         val decServerChallengeResponse = decryptAes(encServerChallengeResponse, aesKey)
 
         if (decServerChallengeResponse.size < hashAlgo.hashLength) {
@@ -219,7 +214,7 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
 
         // Get the server's signed secret
         val serverSecretResp =
-            hexToBytes(checkNotNull(NvHTTP.getXmlString(secretResp, "pairingsecret", true)))
+            hexToBytes(checkNotNull(HostXml.getXmlString(secretResp, "pairingsecret", true)))
         if (serverSecretResp.size < SECRET_LENGTH) {
             throw MalformedAnswerException("Short pairing secret in host response")
         }
@@ -281,164 +276,12 @@ class PairingManager(private val http: NvHTTP, cryptoProvider: LimelightCryptoPr
         return PairState.PAIRED
     }
 
-    private interface PairingHashAlgorithm {
-        val hashLength: Int
-
-        fun hashData(data: ByteArray): ByteArray
-    }
-
-    private class Sha1PairingHash : PairingHashAlgorithm {
-        override val hashLength: Int
-            get() = SHA1_LENGTH
-
-        override fun hashData(data: ByteArray): ByteArray {
-            val md = MessageDigest.getInstance("SHA-1")
-            return md.digest(data)
-        }
-    }
-
-    private class Sha256PairingHash : PairingHashAlgorithm {
-        override val hashLength: Int
-            get() = SHA256_LENGTH
-
-        override fun hashData(data: ByteArray): ByteArray {
-            val md = MessageDigest.getInstance("SHA-256")
-            return md.digest(data)
-        }
-    }
-
     companion object {
         private const val GEN7 = 7
-        private const val SHA1_LENGTH = 20
-        private const val SHA256_LENGTH = 32
         private const val SALT_LENGTH = 16
         private const val CHALLENGE_LENGTH = 16
         private const val SECRET_LENGTH = 16
-        private const val AES_KEY_LENGTH = 16
         private const val PIN_DIGIT_VALUES = 10
-        private const val HEX_RADIX = 16
-        private const val NIBBLE_BITS = 4
-        private const val BYTE_MASK = 0xFF
-        private const val NIBBLE_MASK = 0x0F
-
-        private const val HEX_DIGITS = "0123456789ABCDEF"
-
-        private fun bytesToHex(bytes: ByteArray): String {
-            val hexChars = CharArray(bytes.size * 2)
-            for (j in bytes.indices) {
-                val v = bytes[j].toInt() and BYTE_MASK
-                hexChars[j * 2] = HEX_DIGITS[v ushr NIBBLE_BITS]
-                hexChars[j * 2 + 1] = HEX_DIGITS[v and NIBBLE_MASK]
-            }
-            return String(hexChars)
-        }
-
-        private fun hexToBytes(s: String): ByteArray {
-            val len = s.length
-            if (len % 2 != 0) {
-                throw MalformedAnswerException("Illegal string length: $len")
-            }
-
-            val data = ByteArray(len / 2)
-            for (i in 0 until len step 2) {
-                data[i / 2] = ((hexDigit(s[i]) shl NIBBLE_BITS) + hexDigit(s[i + 1])).toByte()
-            }
-            return data
-        }
-
-        private fun hexDigit(digit: Char): Int {
-            val value = Character.digit(digit, HEX_RADIX)
-            if (value < 0) {
-                throw MalformedAnswerException("Malformed hex text in host response")
-            }
-            return value
-        }
-
-        private fun saltPin(salt: ByteArray, pin: String): ByteArray {
-            val saltedPin = ByteArray(salt.size + pin.length)
-            System.arraycopy(salt, 0, saltedPin, 0, salt.size)
-            System.arraycopy(pin.toByteArray(Charsets.UTF_8), 0, saltedPin, salt.size, pin.length)
-            return saltedPin
-        }
-
-        @Throws(NoSuchAlgorithmException::class)
-        private fun getSha256SignatureInstanceForKey(key: Key): Signature =
-            when (checkNotNull(key.algorithm)) {
-                "RSA" -> Signature.getInstance("SHA256withRSA")
-                "EC" -> Signature.getInstance("SHA256withECDSA")
-                else -> throw NoSuchAlgorithmException("Unhandled key algorithm: " + key.algorithm)
-            }
-
-        // The three exceptions that the Java caught together are all GeneralSecurityExceptions.
-        private fun verifySignature(
-            data: ByteArray,
-            signature: ByteArray,
-            cert: Certificate,
-        ): Boolean {
-            try {
-                val sig = getSha256SignatureInstanceForKey(cert.publicKey)
-                sig.initVerify(cert.publicKey)
-                sig.update(data)
-                return sig.verify(signature)
-            } catch (e: GeneralSecurityException) {
-                throw MalformedAnswerException("Unreadable signature or key in host response", e)
-            }
-        }
-
-        // Kept (BORE-178): the wrapped failure of the client's own key stays until a caller handles
-        // it.
-        @Suppress("TooGenericExceptionThrown")
-        private fun signData(data: ByteArray, key: PrivateKey): ByteArray {
-            try {
-                val sig = getSha256SignatureInstanceForKey(key)
-                sig.initSign(key)
-                sig.update(data)
-                return sig.sign()
-            } catch (e: GeneralSecurityException) {
-                throw RuntimeException(e)
-            }
-        }
-
-        private fun performBlockCipher(blockCipher: BlockCipher, input: ByteArray): ByteArray {
-            val blockSize = blockCipher.blockSize
-            val blockRoundedSize = (input.size + (blockSize - 1)) and (blockSize - 1).inv()
-
-            val blockRoundedInputData = Arrays.copyOf(input, blockRoundedSize)
-            val blockRoundedOutputData = ByteArray(blockRoundedSize)
-
-            for (offset in 0 until blockRoundedSize step blockSize) {
-                blockCipher.processBlock(
-                    blockRoundedInputData,
-                    offset,
-                    blockRoundedOutputData,
-                    offset,
-                )
-            }
-
-            return blockRoundedOutputData
-        }
-
-        private fun decryptAes(encryptedData: ByteArray, aesKey: ByteArray): ByteArray {
-            val aesEngine: BlockCipher = AESLightEngine()
-            aesEngine.init(false, KeyParameter(aesKey))
-            return performBlockCipher(aesEngine, encryptedData)
-        }
-
-        private fun encryptAes(plaintextData: ByteArray, aesKey: ByteArray): ByteArray {
-            val aesEngine: BlockCipher = AESLightEngine()
-            aesEngine.init(true, KeyParameter(aesKey))
-            return performBlockCipher(aesEngine, plaintextData)
-        }
-
-        private fun generateAesKey(hashAlgo: PairingHashAlgorithm, keyData: ByteArray): ByteArray =
-            Arrays.copyOf(hashAlgo.hashData(keyData), AES_KEY_LENGTH)
-
-        private fun concatBytes(a: ByteArray, b: ByteArray): ByteArray {
-            val c = ByteArray(a.size + b.size)
-            System.arraycopy(a, 0, c, 0, a.size)
-            System.arraycopy(b, 0, c, a.size, b.size)
-            return c
-        }
 
         @JvmStatic
         fun generatePinString(): String {

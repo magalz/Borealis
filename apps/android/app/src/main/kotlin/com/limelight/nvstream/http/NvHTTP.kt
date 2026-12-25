@@ -5,6 +5,11 @@ import com.limelight.LimeLog
 import com.limelight.nvstream.ConnectionContext
 import com.limelight.nvstream.StreamConfiguration
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
+import com.limelight.nvstream.http.HostXml.getXmlString
+import com.limelight.nvstream.http.HostXml.hostInt
+import com.limelight.nvstream.http.HostXml.hostLong
+import com.limelight.nvstream.http.HostXml.malformedValue
+import com.limelight.nvstream.http.HostXml.requireXmlString
 import com.limelight.nvstream.http.PairingManager.PairState
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.host.caps.HostInfoReader
@@ -32,7 +37,6 @@ import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.LinkedList
-import java.util.Stack
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
@@ -52,9 +56,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
-import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
-import org.xmlpull.v1.XmlPullParserFactory
 
 // Converted as is from the inherited Java; the rest is for later sprints:
 // - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
@@ -909,16 +911,11 @@ constructor(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_NOT_FOUND = 404
         private const val HTTP_SYNTHETIC_OTHER_CLIENT = 599
-        private const val STATUS_OK = 200
-        private const val STATUS_AUDIO_CAPTURE_ERROR = 418
         private const val SERVER_VERSION_PARTS = 4
         private const val MAX_PORT = 65535
         private const val RESOLUTION_720P = 1280 * 720
         private const val RESOLUTION_1080P = 1920 * 1080
         private const val RESOLUTION_4K = 3840 * 2160
-        private const val NIBBLE_BITS = 4
-        private const val BYTE_MASK = 0xFF
-        private const val NIBBLE_MASK = 0x0F
 
         private const val HDR_QUERY =
             "&hdrMode=1&clientHdrCapVersion=0&clientHdrCapSupportedFlagsInUint32=0" +
@@ -928,8 +925,6 @@ constructor(
         // Print URL and content to logcat on debug builds.
         // Kept (BORE-100): HttpFailureTest switches this field by reflection; it must stay a var.
         @Suppress("VarCouldBeVal") private var verbose = BuildConfig.DEBUG
-
-        private val hexArray = "0123456789ABCDEF".toCharArray()
 
         private val unreadableHeaders = Interceptor { chain ->
             try {
@@ -958,107 +953,6 @@ constructor(
             error("No X509 trust manager found")
         }
 
-        @JvmStatic
-        @Throws(XmlPullParserException::class, IOException::class)
-        internal fun getXmlString(r: Reader, tagname: String, throwIfMissing: Boolean): String? {
-            val factory = XmlPullParserFactory.newInstance()
-            factory.isNamespaceAware = true
-            val xpp = factory.newPullParser()
-
-            xpp.setInput(r)
-            var eventType = xpp.eventType
-            val currentTag = Stack<String>()
-
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                when (eventType) {
-                    XmlPullParser.START_TAG -> {
-                        if (xpp.name == "root") {
-                            verifyResponseStatus(xpp)
-                        }
-                        currentTag.push(xpp.name)
-                    }
-                    XmlPullParser.END_TAG -> {
-                        currentTag.pop()
-                    }
-                    XmlPullParser.TEXT -> {
-                        if (currentTag.peek() == tagname) {
-                            return xpp.text
-                        }
-                    }
-                }
-                eventType = xpp.nextFromHost()
-            }
-
-            if (throwIfMissing) {
-                // We throw an XmlPullParserException here for ease of handling in all the various
-                // callers.
-                // We could also throw an IOException, but some callers expect those in cases where
-                // the
-                // host may not be reachable. We want to distinguish unreachable hosts vs. hosts
-                // that
-                // are returning garbage XML to us, so we use XmlPullParserException instead.
-                throw XmlPullParserException("Missing mandatory field in host response: $tagname")
-            }
-
-            return null
-        }
-
-        @JvmStatic
-        @Throws(XmlPullParserException::class, IOException::class)
-        internal fun getXmlString(str: String, tagname: String, throwIfMissing: Boolean): String? =
-            getXmlString(StringReader(str), tagname, throwIfMissing)
-
-        // Kept (BORE-187): the parser throws a bare RuntimeException for an undefined prefix.
-        @Suppress("TooGenericExceptionCaught")
-        @Throws(XmlPullParserException::class, IOException::class)
-        private fun XmlPullParser.nextFromHost(): Int =
-            try {
-                next()
-            } catch (e: RuntimeException) {
-                throw MalformedAnswerException("Malformed XML in host response", e)
-            }
-
-        private fun malformedValue(field: String) =
-            MalformedAnswerException("Malformed value in host response: $field")
-
-        private fun hostLong(field: String, text: String): Long =
-            text.toLongOrNull() ?: throw malformedValue(field)
-
-        private fun hostInt(
-            field: String,
-            text: String,
-            range: IntRange = Int.MIN_VALUE..Int.MAX_VALUE,
-        ): Int = text.toIntOrNull()?.takeIf { it in range } ?: throw malformedValue(field)
-
-        /** A field that the host must send: [getXmlString] with `throwIfMissing` set. */
-        @Throws(XmlPullParserException::class, IOException::class)
-        private fun requireXmlString(str: String, tagname: String): String =
-            checkNotNull(getXmlString(str, tagname, true))
-
-        @Throws(IOException::class)
-        private fun verifyResponseStatus(xpp: XmlPullParser) {
-            // We use Long.parseLong() because in rare cases GFE can send back a status code of
-            // 0xFFFFFFFF, which will cause Integer.parseInt() to throw a NumberFormatException due
-            // to exceeding Integer.MAX_VALUE. We'll get the desired error code of -1 by just
-            // casting
-            // the resulting long into an int. A missing attribute fails the request too.
-            var statusCode =
-                xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_code")
-                    ?.toLongOrNull()
-                    ?.toInt() ?: throw malformedValue("status_code")
-            if (statusCode != STATUS_OK) {
-                var statusMsg: String? =
-                    xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_message")
-                if (statusCode == -1 && "Invalid" == statusMsg) {
-                    // Special case handling an audio capture error which GFE doesn't
-                    // provide any useful status message for.
-                    statusCode = STATUS_AUDIO_CAPTURE_ERROR
-                    statusMsg = "Missing audio capture device. Reinstall GeForce Experience."
-                }
-                throw HostHttpResponseException(statusCode, statusMsg)
-            }
-        }
-
         private fun makeTuple(address: String?, port: Int): AddressTuple? {
             if (address == null) {
                 return null
@@ -1070,81 +964,8 @@ constructor(
             return AddressTuple(address, port)
         }
 
-        private fun readAppText(app: NvApp, tag: String, text: String?) {
-            if (tag == "AppTitle") {
-                app.appName = text
-            } else if (tag == "ID") {
-                app.setAppId(text)
-            } else if (tag == "IsHdrSupported") {
-                app.isHdrSupported = text == "1"
-            }
-        }
-
         @JvmStatic
         @Throws(XmlPullParserException::class, IOException::class)
-        fun getAppListByReader(r: Reader): LinkedList<NvApp> {
-            val factory = XmlPullParserFactory.newInstance()
-            factory.isNamespaceAware = true
-            val xpp = factory.newPullParser()
-
-            xpp.setInput(r)
-            var eventType = xpp.eventType
-            val appList = LinkedList<NvApp>()
-            val currentTag = Stack<String>()
-            var rootTerminated = false
-
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                when (eventType) {
-                    XmlPullParser.START_TAG -> {
-                        if (xpp.name == "root") {
-                            verifyResponseStatus(xpp)
-                        }
-                        currentTag.push(xpp.name)
-                        if (xpp.name == "App") {
-                            appList.addLast(NvApp())
-                        }
-                    }
-                    XmlPullParser.END_TAG -> {
-                        currentTag.pop()
-                        if (xpp.name == "root") {
-                            rootTerminated = true
-                        }
-                    }
-                    // Text before the first app belongs to no app and is ignored.
-                    XmlPullParser.TEXT ->
-                        appList.lastOrNull()?.let { readAppText(it, currentTag.peek(), xpp.text) }
-                }
-                eventType = xpp.nextFromHost()
-            }
-
-            // Throw a malformed XML exception if we've not seen the root tag ended
-            if (!rootTerminated) {
-                throw XmlPullParserException("Malformed XML: Root tag was not terminated")
-            }
-
-            // Ensure that all apps in the list are initialized
-            val i = appList.listIterator()
-            while (i.hasNext()) {
-                val app = i.next()
-
-                // Remove uninitialized apps
-                if (!app.isInitialized) {
-                    LimeLog.warning("GFE returned incomplete app: " + app.appId + " " + app.appName)
-                    i.remove()
-                }
-            }
-
-            return appList
-        }
-
-        private fun bytesToHex(bytes: ByteArray): String {
-            val hexChars = CharArray(bytes.size * 2)
-            for (j in bytes.indices) {
-                val v = bytes[j].toInt() and BYTE_MASK
-                hexChars[j * 2] = hexArray[v ushr NIBBLE_BITS]
-                hexChars[j * 2 + 1] = hexArray[v and NIBBLE_MASK]
-            }
-            return String(hexChars)
-        }
+        fun getAppListByReader(r: Reader): LinkedList<NvApp> = HostXml.getAppListByReader(r)
     }
 }

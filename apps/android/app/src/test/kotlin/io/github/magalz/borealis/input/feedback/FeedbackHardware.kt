@@ -258,6 +258,9 @@ open class ShadowRecordingBatteryState {
     @Volatile var present = true
     @Volatile var batteryStatus = 0
     @Volatile var batteryCapacity = Float.NaN
+
+    /** How often the battery was asked whether it is present: once for each poll. */
+    @Volatile var reads = 0
 }
 
 @Implements(
@@ -265,7 +268,7 @@ open class ShadowRecordingBatteryState {
     minSdk = Build.VERSION_CODES.S,
 )
 class ShadowRecordingInputDeviceBatteryState : ShadowRecordingBatteryState() {
-    @Suppress("unused") @Implementation fun isPresent() = present
+    @Suppress("unused") @Implementation fun isPresent() = present.also { reads++ }
 
     @Suppress("unused") @Implementation fun getStatus() = batteryStatus
 
@@ -277,7 +280,7 @@ class ShadowRecordingInputDeviceBatteryState : ShadowRecordingBatteryState() {
     minSdk = Build.VERSION_CODES.S,
 )
 class ShadowRecordingLocalBatteryState : ShadowRecordingBatteryState() {
-    @Suppress("unused") @Implementation fun isPresent() = present
+    @Suppress("unused") @Implementation fun isPresent() = present.also { reads++ }
 
     @Suppress("unused") @Implementation fun getStatus() = batteryStatus
 

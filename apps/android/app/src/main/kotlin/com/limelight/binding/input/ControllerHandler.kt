@@ -2,8 +2,6 @@ package com.limelight.binding.input
 
 import android.app.Activity
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.input.InputManager
@@ -19,11 +17,9 @@ import android.view.InputDevice
 import android.view.InputEvent
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.Surface
 import android.widget.Toast
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
-import androidx.core.content.ContextCompat
 import com.limelight.LimeLog
 import com.limelight.binding.input.driver.AbstractController
 import com.limelight.binding.input.driver.UsbDriverListener
@@ -91,6 +87,7 @@ class ControllerHandler(
     private val padArrival: PadArrival
     private val padBattery: PadBattery
     private val padLed: PadLed
+    private val padMotion: PadMotion
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -157,6 +154,16 @@ class ControllerHandler(
         padArrival = PadArrival(activityContext, conn, sceManager) { getActiveControllerMask() }
         padBattery = PadBattery(conn, sceManager, inputDeviceContexts)
         padLed = PadLed(inputDeviceContexts, backgroundThreadHandler)
+        padMotion =
+            PadMotion(
+                conn,
+                activityContext,
+                inputDeviceContexts,
+                deviceSensorManager,
+                backgroundThreadHandler,
+            ) {
+                captured
+            }
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -206,19 +213,7 @@ class ControllerHandler(
             inputDeviceContexts.remove(deviceId)
 
             if (reportedMotion) {
-                passMotionToSharers(context)
-            }
-        }
-    }
-
-    // The pads that share the number of a pad that reported its motion hold the rates the host
-    // asked for and no listener, and the host does not ask again: their enable runnable picks the
-    // next source. It runs at once: the second that enableSensors() waits is for a device that
-    // changed, and these did not.
-    private fun passMotionToSharers(removed: InputDeviceContext) {
-        inputDeviceContexts.forEachValue {
-            if (it.assignedControllerNumber && it.controllerNumber == removed.controllerNumber) {
-                backgroundThreadHandler.post(it.enableSensorRunnable)
+                padMotion.passMotionToSharers(context)
             }
         }
     }
@@ -305,7 +300,9 @@ class ControllerHandler(
             return
         }
 
-        inputDeviceContexts.forEachValue { deviceContext -> deviceContext.disableSensors() }
+        inputDeviceContexts.forEachValue { deviceContext ->
+            padMotion.disableSensors(deviceContext)
+        }
     }
 
     fun enableSensors() {
@@ -313,7 +310,7 @@ class ControllerHandler(
             return
         }
 
-        inputDeviceContexts.forEachValue { deviceContext -> deviceContext.enableSensors() }
+        inputDeviceContexts.forEachValue { deviceContext -> padMotion.enableSensors(deviceContext) }
     }
 
     private fun releaseControllerNumber(context: GenericControllerContext) {
@@ -1859,231 +1856,12 @@ class ControllerHandler(
         }
     }
 
-    private fun createSensorListener(
-        controllerNumber: Short,
-        motionType: Byte,
-        needsDeviceOrientationCorrection: Boolean,
-    ): SensorEventListener {
-        return object : SensorEventListener {
-            // Nothing is equal to NaN, so the first reading is never taken for a repeat
-            private val lastValues = FloatArray(3) { Float.NaN }
-
-            // The values of the reading as the host takes them: the sensor's own, or turned with
-            // the display for the sensors of the phone. It is kept to send a reading without
-            // allocating one.
-            private val reading = FloatArray(3)
-
-            override fun onSensorChanged(sensorEvent: SensorEvent) {
-                if (captured) {
-                    return
-                }
-
-                if (!differsFromLast(sensorEvent.values)) {
-                    return
-                }
-
-                if (needsDeviceOrientationCorrection) {
-                    val deviceRotation = ContextCompat.getDisplayOrDefault(activityContext).rotation
-                    turnWithDisplay(sensorEvent.values, deviceRotation)
-                } else {
-                    setReading(sensorEvent.values[0], sensorEvent.values[1], sensorEvent.values[2])
-                }
-
-                if (motionType == MoonBridge.LI_MOTION_TYPE_GYRO) {
-                    // Convert from rad/s to deg/s
-                    conn.sendControllerMotionEvent(
-                        controllerNumber.toByte(),
-                        motionType,
-                        reading[0] * RAD_TO_DEG,
-                        reading[1] * RAD_TO_DEG,
-                        reading[2] * RAD_TO_DEG,
-                    )
-                } else {
-                    // Pass m/s^2 directly without conversion
-                    conn.sendControllerMotionEvent(
-                        controllerNumber.toByte(),
-                        motionType,
-                        reading[0],
-                        reading[1],
-                        reading[2],
-                    )
-                }
-            }
-
-            // Android will invoke our callback any time we get a new reading,
-            // even if the values are the same as last time. Don't report a
-            // duplicate set of values to save bandwidth. The values that differ replace the last
-            // ones.
-            private fun differsFromLast(values: FloatArray): Boolean {
-                if (
-                    values[0] == lastValues[0] &&
-                        values[1] == lastValues[1] &&
-                        values[2] == lastValues[2]
-                ) {
-                    return false
-                }
-
-                lastValues[0] = values[0]
-                lastValues[1] = values[1]
-                lastValues[2] = values[2]
-                return true
-            }
-
-            // The sensors of the phone give their axes for the phone held upright. The host takes
-            // the axes of a pad, so with the display turned two axes swap and the sign of one or
-            // two changes.
-            private fun turnWithDisplay(values: FloatArray, rotation: Int) {
-                when (rotation) {
-                    Surface.ROTATION_0 -> setReading(values[0], values[2], -values[1])
-                    Surface.ROTATION_90 -> setReading(-values[1], values[2], -values[0])
-                    Surface.ROTATION_180 -> setReading(-values[0], values[2], values[1])
-                    Surface.ROTATION_270 -> setReading(values[1], values[2], values[0])
-                    else -> setReading(values[0], values[1], values[2])
-                }
-            }
-
-            private fun setReading(x: Float, y: Float, z: Float) {
-                reading[0] = x
-                reading[1] = y
-                reading[2] = z
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-                // Nothing to do on an accuracy change
-            }
-        }
-    }
-
     fun handleSetMotionEventState(controllerNumber: Short, motionType: Byte, reportRateHz: Short) {
         if (stopped) {
             return
         }
 
-        // The host sends the rate as an unsigned short. It is restricted to <= 200 Hz without the
-        // HIGH_SAMPLING_RATE_SENSORS permission
-        val rateHz =
-            (reportRateHz.toInt() and UNSIGNED_SHORT_MASK)
-                .coerceAtMost(MAX_SENSOR_RATE_HZ)
-                .toShort()
-
-        // One context of the controller number reports a motion type: the readings of several pads
-        // would interleave on the one virtual pad of the host
-        val source =
-            when (motionType) {
-                MoonBridge.LI_MOTION_TYPE_ACCEL ->
-                    motionSource(controllerNumber, Sensor.TYPE_ACCELEROMETER)
-                MoonBridge.LI_MOTION_TYPE_GYRO ->
-                    motionSource(controllerNumber, Sensor.TYPE_GYROSCOPE)
-                else -> null
-            }
-
-        inputDeviceContexts.forEachValue { deviceContext ->
-            if (
-                deviceContext.assignedControllerNumber &&
-                    deviceContext.controllerNumber == controllerNumber
-            ) {
-                setMotionState(
-                    deviceContext,
-                    controllerNumber,
-                    motionType,
-                    rateHz,
-                    deviceContext === source,
-                )
-            }
-        }
-    }
-
-    // The request of the host for a motion type, as it reaches one pad of the controller number:
-    // [reports] is whether the pad is the one that reports the type to the host
-    private fun setMotionState(
-        deviceContext: InputDeviceContext,
-        controllerNumber: Short,
-        motionType: Byte,
-        rateHz: Short,
-        reports: Boolean,
-    ) {
-        // Store the desired report rate even if we don't have sensors. In some cases,
-        // input devices can be reconfigured at runtime which results in a change where
-        // sensors disappear and reappear. By storing the desired report rate, we can
-        // reapply the desired motion sensor configuration after they reappear.
-        when (motionType) {
-            MoonBridge.LI_MOTION_TYPE_ACCEL -> deviceContext.accelReportRateHz = rateHz
-            MoonBridge.LI_MOTION_TYPE_GYRO -> deviceContext.gyroReportRateHz = rateHz
-        }
-
-        backgroundThreadHandler.removeCallbacks(deviceContext.enableSensorRunnable)
-
-        val sm = deviceContext.sensorManager
-        if (sm == null) {
-            return
-        }
-
-        if (
-            motionType == MoonBridge.LI_MOTION_TYPE_ACCEL ||
-                motionType == MoonBridge.LI_MOTION_TYPE_GYRO
-        ) {
-            // A pad that does not report the type registers nothing: its rate here is 0
-            val registeredRateHz = if (reports) rateHz.toInt() else 0
-            replaceMotionListener(deviceContext, sm, controllerNumber, motionType, registeredRateHz)
-        }
-    }
-
-    // The listener of the accelerometer or the gyroscope of a pad goes, and a new one comes if the
-    // sensor exists and [rateHz] is not 0
-    private fun replaceMotionListener(
-        deviceContext: InputDeviceContext,
-        sm: SensorManager,
-        controllerNumber: Short,
-        motionType: Byte,
-        rateHz: Int,
-    ) {
-        val gyro = motionType == MoonBridge.LI_MOTION_TYPE_GYRO
-
-        val oldListener = if (gyro) deviceContext.gyroListener else deviceContext.accelListener
-        if (oldListener != null) {
-            sm.unregisterListener(oldListener)
-            if (gyro) {
-                deviceContext.gyroListener = null
-            } else {
-                deviceContext.accelListener = null
-            }
-        }
-
-        // Enable the sensor if requested
-        val sensor =
-            sm.getDefaultSensor(if (gyro) Sensor.TYPE_GYROSCOPE else Sensor.TYPE_ACCELEROMETER)
-        if (rateHz != 0 && sensor != null) {
-            val listener =
-                createSensorListener(controllerNumber, motionType, sm === deviceSensorManager)
-            if (gyro) {
-                deviceContext.gyroListener = listener
-            } else {
-                deviceContext.accelListener = listener
-            }
-            sm.registerListener(listener, sensor, MICROSECONDS_PER_SECOND / rateHz)
-        }
-    }
-
-    // The context that reports a sensor type of a controller number to the host, or null. A pad
-    // with sensors of its own goes before one that borrows the phone's; pads that have different
-    // sensors (the accelerometer on one device, the gyroscope on another) each report the type
-    // they have.
-    private fun motionSource(controllerNumber: Short, sensorType: Int): InputDeviceContext? {
-        var borrowing: InputDeviceContext? = null
-        inputDeviceContexts.forEachValue { context ->
-            val sm = context.sensorManager
-            if (
-                context.assignedControllerNumber &&
-                    context.controllerNumber == controllerNumber &&
-                    sm?.getDefaultSensor(sensorType) != null
-            ) {
-                if (sm !== deviceSensorManager) {
-                    return context
-                }
-                borrowing = borrowing ?: context
-            }
-        }
-        return borrowing
+        padMotion.setEventState(controllerNumber, motionType, reportRateHz)
     }
 
     fun handleSetControllerLED(controllerNumber: Short, r: Byte, g: Byte, b: Byte) {
@@ -2901,17 +2679,7 @@ class ControllerHandler(
             backgroundThreadHandler.removeCallbacks(enableSensorRunnable)
             backgroundThreadHandler.removeCallbacks(setLedStateRunnable)
 
-            // The listeners go with the registration: nothing is left for disableSensors to stop
-            val gyro = gyroListener
-            if (gyro != null) {
-                checkNotNull(sensorManager).unregisterListener(gyro)
-                gyroListener = null
-            }
-            val accel = accelListener
-            if (accel != null) {
-                checkNotNull(sensorManager).unregisterListener(accel)
-                accelListener = null
-            }
+            padMotion.stopListening(this)
 
             padLed.close(this)
 
@@ -2979,7 +2747,7 @@ class ControllerHandler(
             this.needsClickpadEmulation = oldContext.needsClickpadEmulation
 
             // Re-enable sensors on the new context
-            enableSensors()
+            padMotion.enableSensors(this)
 
             // Refresh the LED state if it's set. We don't know if there was a pending LED state
             // callback when the context was migrated, so we'll reset it just to be safe.
@@ -2989,41 +2757,6 @@ class ControllerHandler(
 
             // Refresh battery state and start the battery state polling again
             backgroundThreadHandler.post(batteryStateUpdateRunnable)
-        }
-
-        fun disableSensors() {
-            // Stop any pending enablement
-            backgroundThreadHandler.removeCallbacks(enableSensorRunnable)
-
-            // Unregister all sensor listeners
-            val gyro = gyroListener
-            if (gyro != null) {
-                checkNotNull(sensorManager).unregisterListener(gyro)
-                gyroListener = null
-
-                // Send a gyro event to ensure the virtual controller is stationary
-                conn.sendControllerMotionEvent(
-                    controllerNumber.toByte(),
-                    MoonBridge.LI_MOTION_TYPE_GYRO,
-                    0f,
-                    0f,
-                    0f,
-                )
-            }
-            val accel = accelListener
-            if (accel != null) {
-                checkNotNull(sensorManager).unregisterListener(accel)
-                accelListener = null
-
-                // We leave the acceleration as-is to preserve the attitude of the controller
-            }
-        }
-
-        fun enableSensors() {
-            // We allow 1 second for the input device to settle before re-enabling sensors.
-            // Pointer capture can cause the input device to change, which can cause
-            // InputDeviceSensorManager to crash due to missing null checks on the InputDevice.
-            backgroundThreadHandler.postDelayed(enableSensorRunnable, SENSOR_ENABLE_DELAY_MS)
         }
     }
 
@@ -3075,12 +2808,7 @@ class ControllerHandler(
         // pad started last still makes its writes: the stop takes this time and that pad's.
         private const val USB_ZERO_BUDGET_MS = 2L * AbstractController.USB_WRITE_TIMEOUT_MS
 
-        private const val SENSOR_ENABLE_DELAY_MS = 1000L
-        private const val MAX_SENSOR_RATE_HZ = 200
-        private const val MICROSECONDS_PER_SECOND = 1000000
-        private const val RAD_TO_DEG = 57.2957795f
         private const val PERCENT = 100
-        private const val UNSIGNED_SHORT_MASK = 0xFFFF
         private const val STICK_MAX = 0x7FFE
         private const val TRIGGER_MAX = 0xFF
         private const val HAT_THRESHOLD = 0.5

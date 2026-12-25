@@ -22,6 +22,7 @@ import com.limelight.binding.video.codec
 import com.limelight.binding.video.installCodecs
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.crypto.TestIdentities
+import io.github.magalz.borealis.designsystem.testing.noAnimations
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.logging.AuditEvent
 import io.github.magalz.borealis.logging.AuditSink
@@ -136,8 +137,10 @@ private const val SHIELD_SERVICE = "com.nvidia.blakepairing.AccessoryService"
  * Use it from a test of [GameTestBase], which sets the Robolectric configuration and destroys the
  * rig after each test. The activity reads the default shared preferences of the application: a test
  * sets them with [preference] before [create]. The USB driver preference is off, because it binds a
- * service; the network is an unmetered Wi-Fi, because a metered one shows a toast; and a hardware
- * AVC decoder exists, because without one the activity stops after its wiring.
+ * service; the network is an unmetered Wi-Fi, because a metered one shows a toast; a hardware AVC
+ * decoder exists, because without one the activity stops after its wiring; and the system
+ * animations are off, because the frames of the moving background keep the looper from going idle
+ * for minutes.
  *
  * The rig reads the private state of the activity by name ([field]) where the activity gives no
  * other way to see what it built. A conversion of `Game` keeps those names.
@@ -162,6 +165,7 @@ internal class GameRig {
     init {
         BorealisAudit.install(AuditSink { audit += it }, Redactor(), "test")
         preference("checkbox_usb_driver", false)
+        noAnimations()
         decoders(codec(AVC_DECODER))
         fixOpenGl()
         network(metered = false)

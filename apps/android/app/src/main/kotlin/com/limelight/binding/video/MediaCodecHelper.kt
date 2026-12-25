@@ -12,8 +12,9 @@ import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogTag
 import java.util.LinkedList
 
-// TooManyFunctions and LargeClass stay: the class waits for its split (Sprint 18d backlog).
-@Suppress("TooManyFunctions", "LargeClass")
+// Kept (BORE-196): 16 functions are the entry points of the renderer, Game and the settings probe,
+// over lists and flags that initialize fills once.
+@Suppress("TooManyFunctions")
 object MediaCodecHelper {
     private const val NOT_INITIALIZED = "MediaCodecHelper must be initialized before use"
 

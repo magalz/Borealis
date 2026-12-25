@@ -2437,7 +2437,31 @@ never ran are removed (BORE-91); `getAllNetworks` stays, because it finds the ne
 
 ### Sprint 18d: splitting the large converted classes
 
-Planned, not started. Phase card BORE-88. Owner decision of 2026-11-05.
+**Status: in progress.** Started on 2026-12-25 from `010f0d896`. Phase card BORE-88. Owner decision of
+2026-11-05. The rules of the split are in [ADR 0065](adr/0065-split-the-large-converted-classes.md).
+
+Owner decisions of 2026-12-25:
+
+- The split goes as deep as it can without a regression that is hard to trace. The separable parts
+  go first and the three cores last, each core in a pull request of its own. A core that does not
+  pass its checks stays, with a reason.
+- As many pull requests as the work needs. For the pull requests of this sprint only, the main
+  session waits for the CI, merges and goes on, so this sprint is an exception to the rules that
+  only the owner merges and that one phase is one pull request.
+- BORE-185, BORE-187 and BORE-190, three old bugs in the code to split, are fixed first.
+- The unused client id goes away with its code (BORE-186). The file that an install already has
+  stays on the device, unread.
+
+| Pull request | Content |
+| --- | --- |
+| 1. Base | The three bugs, BORE-186, ADR 0065 and the test wait of BORE-192 |
+| 2. Network | `NvConnection`, `NvHTTP`, `ComputerManagerService`, `PairingManager`, `PreferenceConfiguration`, `ShortcutHelper` and `NvConnectionListener` |
+| 3. Pads | `ControllerHandler` without its core, the touch contexts and the on-screen controller |
+| 4. Video | `MediaCodecHelper`, and `MediaCodecDecoderRenderer` without its core |
+| 5. Stream screen | The separable parts of `Game`, then a short check on the S22 and the TV |
+| 6 to 8. Cores | The pad packets, the decoder's input and recovery, and the connection of `Game` |
+| 9. Annotations | BORE-122, then the final device round |
+| 10. Record | The results of the round |
 
 - **Scope:** the 16 whole-class `LargeClass` and `TooManyFunctions` markers, relabeled
   `(Sprint 18d backlog)`, among them `ControllerHandler` (about 4,300 lines, first), `Game`,
@@ -2468,7 +2492,7 @@ Planned, not started. Phase card BORE-88. Owner decision of 2026-11-05.
     `0123456789ABCDEF`, and the parameter is `Kept (BORE-100)`. BORE-186 removes it. The unique id
     file of `IdentityManager` is not part of
     [ADR 0063](adr/0063-save-the-client-identity-through-temporary-files.md).
-- **Ends with a device round.**
+- **Ends with a device round** on the S22 and the TV, after pull request 9.
 
 ### Sprint 19: SecOps
 

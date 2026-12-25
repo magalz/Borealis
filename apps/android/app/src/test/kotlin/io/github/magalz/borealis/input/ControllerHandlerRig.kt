@@ -35,8 +35,7 @@ data class Packet(
 )
 
 /** Records what reaches the PC; the real connection would hand it to the native library. */
-class RecordingConnection(activity: Activity) :
-    NvConnection(activity, null, 0, "test", null, null, null) {
+class RecordingConnection(activity: Activity) : NvConnection(activity, null, 0, null, null, null) {
     val packets = mutableListOf<Packet>()
     val mouse = mutableListOf<String>()
 

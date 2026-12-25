@@ -3,16 +3,14 @@ package io.github.magalz.borealis.computerstore
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
 import com.limelight.computers.ComputerDatabaseManager
-import com.limelight.computers.IdentityManager
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import org.junit.Test
 
 /**
- * The JVM members that `ComputerManagerService` (Java) uses on the saved host list and on the
- * client id: they keep their names, their signatures and their `throws`, whatever language the
- * classes are written in.
+ * The JVM members that `ComputerManagerService` (Java) uses on the saved host list: they keep their
+ * names, their signatures and their `throws`, whatever language the class is written in.
  */
 class ComputerStoreJavaVisibleApiTest {
     /** `[static] Return name(Parameters) [throws Exceptions]`, with simple class names. */
@@ -67,13 +65,5 @@ class ComputerStoreJavaVisibleApiTest {
                     .toList()
             )
             .isEmpty()
-    }
-
-    @Test
-    fun `the client id has one public constructor that takes a context, and a getter`() {
-        assertThat(publicConstructors(IdentityManager::class.java)).containsExactly("(Context)")
-        assertThat(publicMethods(IdentityManager::class.java))
-            .containsExactly("String getUniqueId()")
-        assertThat(Modifier.isPublic(IdentityManager::class.java.modifiers)).isTrue()
     }
 }

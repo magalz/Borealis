@@ -72,7 +72,6 @@ class ServiceCmsBinderTest {
 
     @Test
     fun `the connector returns the binder of the service once it is ready`() {
-        assertThat(binder.uniqueId).matches("[0-9a-f]{16}")
         assertThat(binder.getComputer("unknown")).isNull()
     }
 
@@ -91,7 +90,7 @@ class ServiceCmsBinderTest {
             finished.set(true)
         }
 
-        assertThat(returned.uniqueId).matches("[0-9a-f]{16}")
+        assertThat(returned.getComputer("unknown")).isNull()
         assertThat(finished.get()).isFalse()
         assertThat(started.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
         assertThat(warmUpThread.get()).isNotSameInstanceAs(Looper.getMainLooper().thread)
@@ -102,7 +101,7 @@ class ServiceCmsBinderTest {
     fun `a warm-up that throws neither fails the connection nor leaks more than its class`() {
         val returned = connectWith { throw IllegalStateException("secret detail") }
 
-        assertThat(returned.uniqueId).matches("[0-9a-f]{16}")
+        assertThat(returned.getComputer("unknown")).isNull()
         val deadline = System.currentTimeMillis() + WAIT_SECONDS * 1_000
         while (
             log.records.none { it.message == "warm-up failed" } &&
@@ -147,7 +146,6 @@ class ServiceCmsBinderTest {
         assertThat(intent.getStringExtra(Game.EXTRA_APP_NAME)).isEqualTo("Steam")
         assertThat(intent.getIntExtra(Game.EXTRA_APP_ID, 0)).isEqualTo(7)
         assertThat(intent.getBooleanExtra(Game.EXTRA_APP_HDR, false)).isTrue()
-        assertThat(intent.getStringExtra(Game.EXTRA_UNIQUEID)).isEqualTo(binder.uniqueId)
         assertThat(intent.getStringExtra(Game.EXTRA_PC_UUID)).isEqualTo("host-1")
         assertThat(intent.getStringExtra(Game.EXTRA_PC_NAME)).isEqualTo("Den PC")
     }

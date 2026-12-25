@@ -110,7 +110,7 @@ internal constructor(
         val details = connection.lookup(checkNotNull(tuple.computer.uuid)) ?: return
         // The art is only asked of a paired host, whose certificate NvHTTP then pins.
         if (details.pairState != PairState.PAIRED || details.serverCert == null) return
-        val client = clients.create(details, connection.binder().uniqueId)
+        val client = clients.create(details)
         val target = assets.getFile(tuple.computer.uuid, tuple.app.appId)
         // Blocking I/O, which the deadline and a cancellation interrupt.
         runInterruptible(io) { store(client.boxArt(tuple.app.appId), target) }

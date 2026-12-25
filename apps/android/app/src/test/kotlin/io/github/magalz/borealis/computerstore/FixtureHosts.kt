@@ -85,9 +85,6 @@ internal val FIXTURE_HOSTS =
         ),
     )
 
-/** The client id in the fixture `uniqueid` file. */
-internal const val FIXTURE_UNIQUE_ID = "d4a53d64582eb640"
-
 internal fun fixtureBytes(name: String): ByteArray =
     checkNotNull(FixtureHost::class.java.getResourceAsStream(FIXTURE_FOLDER + name)) {
             "missing fixture $name"

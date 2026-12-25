@@ -298,7 +298,6 @@ class Game :
         const val EXTRA_HTTPS_PORT = "HttpsPort"
         const val EXTRA_APP_NAME = "AppName"
         const val EXTRA_APP_ID = "AppId"
-        const val EXTRA_UNIQUEID = "UniqueId"
         const val EXTRA_PC_UUID = "UUID"
         const val EXTRA_PC_NAME = "PcName"
         const val EXTRA_APP_HDR = "HDR"
@@ -783,7 +782,6 @@ class Game :
         val host = intent.getStringExtra(EXTRA_HOST)
         val port = intent.getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT)
         val httpsPort = intent.getIntExtra(EXTRA_HTTPS_PORT, 0) // 0 is treated as unknown
-        val uniqueId = intent.getStringExtra(EXTRA_UNIQUEID)
 
         // Initialize the connection
         conn =
@@ -791,7 +789,6 @@ class Game :
                 applicationContext,
                 ComputerDetails.AddressTuple(host, port),
                 httpsPort,
-                uniqueId,
                 config,
                 PlatformBinding.getCryptoProvider(this),
                 serverCert,

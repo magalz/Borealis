@@ -27,7 +27,8 @@ class ShadowPolledNvHttp {
         @Direct fun getComputerDetails(likelyOnline: Boolean): ComputerDetails
     }
 
-    @RealObject private lateinit var real: NvHTTP
+    // Robolectric sets the field when it makes the shadow, so it cannot be a val.
+    @Suppress("VarCouldBeVal") @RealObject private lateinit var real: NvHTTP
 
     @Suppress("unused")
     @Implementation

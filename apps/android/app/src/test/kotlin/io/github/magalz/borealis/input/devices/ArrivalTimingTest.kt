@@ -5,10 +5,10 @@ import android.content.res.Resources
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Handler
+import android.os.Looper
+import android.os.Message
 import android.view.KeyEvent.KEYCODE_BUTTON_A
 import com.google.common.truth.Truth.assertThat
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import org.junit.Test
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
@@ -25,13 +25,26 @@ class ResourcesHookActivity : Activity() {
     }
 }
 
+/** A handler that tells [onPost] of each runnable that the thread which made it posts to it. */
+class PostRecordingHandler(looper: Looper, private val onPost: (Runnable?) -> Unit) :
+    Handler(looper) {
+    private val poster = Thread.currentThread()
+
+    override fun sendMessageAtTime(msg: Message, uptimeMillis: Long): Boolean {
+        if (Thread.currentThread() === poster) {
+            onPost(msg.callback)
+        }
+        return super.sendMessageAtTime(msg, uptimeMillis)
+    }
+}
+
 /**
  * When the parts of an arrival report happen: the mask of the controllers is read as the report is
  * sent, after the notice of a changed type, and the battery poll is posted once it has gone out.
  */
 class ArrivalTimingTest : DevicesTestBase() {
     @Test
-    fun `a number taken while the report is made is in the mask it carries`() {
+    fun `a change to the initial controllers while the report is made is in its mask`() {
         val sensors =
             RuntimeEnvironment.getApplication().getSystemService(SensorManager::class.java)
         shadowOf(sensors)
@@ -45,41 +58,42 @@ class ArrivalTimingTest : DevicesTestBase() {
                 configure = { gamepadMotionSensorsFallbackToDevice = true },
                 activityOf = { activity },
             )
-        // The notice of the changed type reads the resources, late in the making of the report
-        activity.onResources = {
-            setField(rig.handler, "initialControllers", 0b100000.toShort())
+        try {
+            // The notice of the changed type reads the resources, late in the making of the report
+            activity.onResources = {
+                setField(rig.handler, "initialControllers", 0b100000.toShort())
+            }
+
+            rig.press(device, KEYCODE_BUTTON_A)
+
+            activity.onResources = null
+            assertThat(rig.connection.arrivals.single().activeMask).isEqualTo(0b100001)
+        } finally {
+            activity.onResources = null
+            rig.close()
         }
-
-        rig.press(device, KEYCODE_BUTTON_A)
-
-        activity.onResources = null
-        assertThat(rig.connection.arrivals.single().activeMask).isEqualTo(0b100001)
-        rig.close()
     }
 
     @Test
     fun `the battery poll is posted after the report has gone out, inside the input lock`() {
         val device = pad(1)
         val rig = rig(devices = listOf(device))
-        val background = field(rig.handler, "backgroundThreadHandler") as Handler
         val inputLock = checkNotNull(field(rig.handler, "inputLock"))
-        val poll = { rig.context(device)["batteryStateUpdateRunnable"] as Runnable }
-        // Held, so that a poll that is posted stays in the queue for the test to see
-        val release = CountDownLatch(1)
-        background.post { check(release.await(10, TimeUnit.SECONDS)) }
-        var queuedAtArrival: Boolean? = null
-        var lockedAtArrival = false
-        rig.connection.onArrival = {
-            queuedAtArrival = background.hasCallbacks(poll())
-            lockedAtArrival = Thread.holdsLock(inputLock)
-        }
+        val background = field(rig.handler, "backgroundThreadHandler") as Handler
+        // The report and each post to the handler's thread, in order, with whether the lock is held
+        val steps = mutableListOf<Pair<Any?, Boolean>>()
+        setField(
+            rig.handler,
+            "backgroundThreadHandler",
+            PostRecordingHandler(background.looper) { steps += it to Thread.holdsLock(inputLock) },
+        )
+        rig.connection.onArrival = { steps += "report" to Thread.holdsLock(inputLock) }
 
         rig.press(device, KEYCODE_BUTTON_A)
-        val queuedAfterwards = background.hasCallbacks(poll())
-        release.countDown()
 
-        assertThat(queuedAtArrival).isFalse()
-        assertThat(queuedAfterwards).isTrue()
-        assertThat(lockedAtArrival).isTrue()
+        val poll = rig.context(device)["batteryStateUpdateRunnable"]
+        assertThat(steps.filter { it.first == "report" || it.first === poll })
+            .containsExactly("report" to true, poll to true)
+            .inOrder()
     }
 }

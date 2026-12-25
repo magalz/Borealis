@@ -302,7 +302,12 @@ class MediaCodecDecoderRenderer(
         return videoFormat
     }
 
-    private fun createBaseMediaFormat(mimeType: String): MediaFormat {
+    private fun createBaseMediaFormat(
+        mimeType: String,
+        adaptivePlayback: Boolean,
+        colorRange: Int,
+        colorSpace: Int,
+    ): MediaFormat {
         val format = MediaFormat.createVideoFormat(mimeType, initialWidth, initialHeight)
 
         format.setInteger(MediaFormat.KEY_FRAME_RATE, refreshRate)
@@ -315,7 +320,7 @@ class MediaCodecDecoderRenderer(
 
         format.setInteger(
             MediaFormat.KEY_COLOR_RANGE,
-            if (getPreferredColorRange() == MoonBridge.COLOR_RANGE_FULL) {
+            if (colorRange == MoonBridge.COLOR_RANGE_FULL) {
                 MediaFormat.COLOR_RANGE_FULL
             } else {
                 MediaFormat.COLOR_RANGE_LIMITED
@@ -327,7 +332,7 @@ class MediaCodecDecoderRenderer(
         if ((getActiveVideoFormat() and MoonBridge.VIDEO_FORMAT_MASK_10BIT) == 0) {
             // Set color format keys when not in HDR mode, since we know they won't change
             format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            when (getPreferredColorSpace()) {
+            when (colorSpace) {
                 MoonBridge.COLORSPACE_REC_709 ->
                     format.setInteger(
                         MediaFormat.KEY_COLOR_STANDARD,
@@ -339,31 +344,37 @@ class MediaCodecDecoderRenderer(
         return format
     }
 
+    private fun hdrStaticInfo(metadata: ByteArray): ByteBuffer {
+        val hdrStaticInfo = ByteBuffer.allocate(HDR_STATIC_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+        val hdrMetadata = ByteBuffer.wrap(metadata).order(ByteOrder.LITTLE_ENDIAN)
+
+        // Create a HDMI Dynamic Range and Mastering InfoFrame as defined by CTA-861.3
+        hdrStaticInfo.put(0.toByte()) // Metadata type
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // RX
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // RY
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // GX
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // GY
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // BX
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // BY
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // White X
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // White Y
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max mastering luminance
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Min mastering luminance
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max content luminance
+        hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max frame average luminance
+
+        hdrStaticInfo.rewind()
+        return hdrStaticInfo
+    }
+
     private fun configureAndStartDecoder(format: MediaFormat) {
         // Set HDR metadata if present
         val hdrMetadataBytes = currentHdrMetadata
         if (hdrMetadataBytes != null) {
-            val hdrStaticInfo =
-                ByteBuffer.allocate(HDR_STATIC_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN)
-            val hdrMetadata = ByteBuffer.wrap(hdrMetadataBytes).order(ByteOrder.LITTLE_ENDIAN)
-
-            // Create a HDMI Dynamic Range and Mastering InfoFrame as defined by CTA-861.3
-            hdrStaticInfo.put(0.toByte()) // Metadata type
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // RX
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // RY
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // GX
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // GY
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // BX
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // BY
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // White X
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // White Y
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max mastering luminance
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // Min mastering luminance
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max content luminance
-            hdrStaticInfo.putShort(hdrMetadata.getShort()) // Max frame average luminance
-
-            hdrStaticInfo.rewind()
-            format.setByteBuffer(MediaFormat.KEY_HDR_STATIC_INFO, hdrStaticInfo)
+            format.setByteBuffer(
+                MediaFormat.KEY_HDR_STATIC_INFO,
+                hdrStaticInfo(hdrMetadataBytes),
+            )
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             format.removeKey(MediaFormat.KEY_HDR_STATIC_INFO)
         }
@@ -533,7 +544,13 @@ class MediaCodecDecoderRenderer(
         while (true) {
             LimeLog.info("Decoder configuration try: $tryNumber")
 
-            val mediaFormat = createBaseMediaFormat(mimeType)
+            val mediaFormat =
+                createBaseMediaFormat(
+                    mimeType,
+                    adaptivePlayback,
+                    getPreferredColorRange(),
+                    getPreferredColorSpace(),
+                )
 
             // This will try low latency options until we find one that works (or we give up).
             val newFormat =

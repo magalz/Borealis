@@ -16,8 +16,6 @@ class RendererMembersTest {
 
     private class Wheel {
         var speed = 4
-
-        fun turn() = "turned"
     }
 
     private class Car(wheel: Wheel? = null) {

@@ -817,12 +817,18 @@ class MediaCodecDecoderRenderer(
                     )
                 }
 
-                refFrameInvalidationActive = refFrameInvalidationAvc
+                refFrameInvalidationActive = refFrameInvalidationFor(mimeType)
             }
-            MIME_HEVC -> refFrameInvalidationActive = refFrameInvalidationHevc
-            else -> refFrameInvalidationActive = refFrameInvalidationAv1
+            else -> refFrameInvalidationActive = refFrameInvalidationFor(mimeType)
         }
     }
+
+    private fun refFrameInvalidationFor(mimeType: String): Boolean =
+        when (mimeType) {
+            MIME_AVC -> refFrameInvalidationAvc
+            MIME_HEVC -> refFrameInvalidationHevc
+            else -> refFrameInvalidationAv1
+        }
 
     private fun configureWithFallbacks(
         mimeType: String,

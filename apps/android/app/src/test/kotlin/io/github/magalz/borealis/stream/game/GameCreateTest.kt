@@ -142,6 +142,16 @@ internal class GameCreateTest : GameTestBase() {
     }
 
     @Test
+    fun `an intent of an older version, with its client id extra, builds the stream`() {
+        rig.create(GameIntent(uniqueId = "d4a53d64582eb640"))
+
+        assertThat(rig.game.isFinishing).isFalse()
+        val address = checkNotNull(rig.connectionContext.serverAddress)
+        assertThat(address.address).isEqualTo("192.168.1.5")
+        assertThat(rig.connectionContext.httpsPort).isEqualTo(47984)
+    }
+
+    @Test
     fun `the ports default to 47989 and to unknown`() {
         rig.create(GameIntent(port = null, httpsPort = null))
 

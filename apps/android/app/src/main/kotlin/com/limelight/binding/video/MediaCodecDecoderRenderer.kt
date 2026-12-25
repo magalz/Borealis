@@ -252,7 +252,7 @@ class MediaCodecDecoderRenderer(
     }
 
     // BOREALIS: the name of the decoder of the active video format, for Session info (stream.perf)
-    fun getDecoderName(): String? = decoders.getDecoderName(videoFormat)
+    fun getDecoderName(): String? = decoders.nameFor(videoFormat)
 
     // BOREALIS: the source belongs to the stream activity and runs on the native video submit
     // thread: one that throws has no delay to show, and its failure is logged once, not thrown into

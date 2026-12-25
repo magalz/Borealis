@@ -222,7 +222,7 @@ internal class StreamDecoders(
         return false
     }
 
-    fun getDecoderName(videoFormat: Int): String? {
+    fun nameFor(videoFormat: Int): String? {
         var decoder: MediaCodecInfo? = null
         if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
             decoder = avcDecoder

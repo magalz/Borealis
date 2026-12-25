@@ -9,6 +9,7 @@ import android.widget.TextView
 import com.google.common.truth.Truth.assertThat
 import com.limelight.R
 import com.limelight.binding.video.codec
+import com.limelight.binding.video.writeMember
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.host.R as HostR
@@ -28,7 +29,6 @@ import java.util.concurrent.TimeUnit
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.util.ReflectionHelpers
 
 /**
  * What the activity does when the connection starts and while it runs: the session, the display,
@@ -42,7 +42,7 @@ internal class GameConnectionTest : GameTestBase() {
         get() = rig.game.findViewById(R.id.notificationOverlay)
 
     private fun streamFormat(format: Int) {
-        ReflectionHelpers.setField(rig.renderer, "videoFormat", format)
+        rig.renderer.writeMember("videoFormat", format)
     }
 
     private fun info(): SessionInfo = (rig.phase as StreamPhase.Streaming).info

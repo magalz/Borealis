@@ -267,7 +267,7 @@ class RendererStatsTest : RendererTestBase() {
 
         renderer.feed(pFrame(11))
 
-        val global = ReflectionHelpers.getField<Any>(renderer, "globalVideoStats")
+        val global = renderer.readMember<Any>("globalVideoStats")
         assertThat(ReflectionHelpers.getField<Int>(global, "frameLossEvents")).isEqualTo(2)
         assertThat(ReflectionHelpers.getField<Int>(global, "framesLost")).isEqualTo(4)
     }
@@ -282,8 +282,8 @@ class RendererStatsTest : RendererTestBase() {
 
         // Two units of 9 bytes: the second closed the window and its bytes are in it, but it is
         // not a received frame of it yet.
-        val closed = ReflectionHelpers.getField<Any>(renderer, "lastWindowVideoStats")
-        val open = ReflectionHelpers.getField<Any>(renderer, "activeWindowVideoStats")
+        val closed = renderer.readMember<Any>("lastWindowVideoStats")
+        val open = renderer.readMember<Any>("activeWindowVideoStats")
         assertThat(ReflectionHelpers.getField<Long>(closed, "totalBytes")).isEqualTo(18L)
         assertThat(ReflectionHelpers.getField<Int>(closed, "totalFramesReceived")).isEqualTo(1)
         assertThat(ReflectionHelpers.getField<Long>(open, "totalBytes")).isEqualTo(0L)
@@ -291,8 +291,7 @@ class RendererStatsTest : RendererTestBase() {
     }
 
     /** The stats of the open window, by field name as the other tests of the renderer read them. */
-    private fun MediaCodecDecoderRenderer.open(): Any =
-        ReflectionHelpers.getField(this, "activeWindowVideoStats")
+    private fun MediaCodecDecoderRenderer.open(): Any = readMember("activeWindowVideoStats")
 
     private fun Any.long(field: String) = ReflectionHelpers.getField<Long>(this, field)
 

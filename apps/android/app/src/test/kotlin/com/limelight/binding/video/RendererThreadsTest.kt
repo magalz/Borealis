@@ -281,7 +281,7 @@ class RendererThreadsTest : RendererTestBase() {
         val renderer =
             renderer(prefs { framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED })
         assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
-        ReflectionHelpers.setField(renderer, "outputBufferQueue", QueueThatTakesInterrupted())
+        renderer.writeMember("outputBufferQueue", QueueThatTakesInterrupted())
         for (number in 1..3) assertThat(renderer.submit(pFrame(number))).isEqualTo(0)
         renderer.beginStepped()
         // The change of the output format, then the first two frames: the queue is full.

@@ -10,7 +10,6 @@ import io.github.magalz.borealis.logging.LogSink
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertThrows
 import org.junit.Test
-import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterizes the bytes that `submitDecodeUnit` queues for HEVC and AV1. HEVC parameter sets go
@@ -70,8 +69,7 @@ class RendererSubmitHevcAndAv1Test : RendererTestBase() {
     private fun queued() = events<CodecEvent.Queued>()
 
     /** A counter or a list of held parameter sets of [this], by the name of its private field. */
-    private fun <T> MediaCodecDecoderRenderer.field(name: String): T =
-        ReflectionHelpers.getField(this, name)
+    private fun <T> MediaCodecDecoderRenderer.field(name: String): T = readMember(name)
 
     /** Sends a unit of an IDR frame of [type] with no data; returns what it threw. */
     private fun MediaCodecDecoderRenderer.submitNoData(type: Int): NullPointerException =
@@ -251,7 +249,7 @@ class RendererSubmitHevcAndAv1Test : RendererTestBase() {
                         return super.add(element)
                     }
                 }
-            ReflectionHelpers.setField(renderer, "spsBuffers", held)
+            renderer.writeMember("spsBuffers", held)
 
             renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_SPS, sps))
 

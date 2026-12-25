@@ -7,6 +7,7 @@ import com.google.common.truth.Truth.assertThat
 import com.limelight.binding.audio.AndroidAudioRenderer
 import com.limelight.binding.audio.AudioPlatform
 import com.limelight.binding.audio.ShadowRecordingAudioTrack
+import com.limelight.binding.video.callMember
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.stream.audioOutput
@@ -19,7 +20,6 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import org.robolectric.util.ReflectionHelpers
 
 private const val SAMPLE_RATE = 48_000
 private const val FRAME = 240
@@ -43,7 +43,7 @@ internal class GameAudioDelayTest : GameTestBase() {
      * The video renderer builds the snapshot of the window that ended, as it does once a second.
      */
     private fun pushSnapshot() {
-        ReflectionHelpers.callInstanceMethod<Any?>(rig.renderer, "pushPerfSnapshot")
+        rig.renderer.callMember<Any?>("pushPerfSnapshot")
     }
 
     /**

@@ -7,6 +7,8 @@ import android.widget.Toast
 import com.google.common.truth.Truth.assertThat
 import com.limelight.binding.input.ControllerHandler
 import com.limelight.binding.input.virtual_controller.VirtualController
+import com.limelight.binding.video.readMember
+import com.limelight.binding.video.writeMember
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.host.launch.ConflictAnswer
@@ -24,11 +26,11 @@ internal class GameStopTest : GameTestBase() {
 
     /** The decoder numbers of a stream that ran: [frames] frames, in [totalMs] and [decoderMs]. */
     private fun decodedFrames(frames: Int, totalMs: Long, decoderMs: Long, videoFormat: Int) {
-        val stats = ReflectionHelpers.getField<Any>(rig.renderer, "globalVideoStats")
+        val stats = rig.renderer.readMember<Any>("globalVideoStats")
         ReflectionHelpers.setField(stats, "totalFramesReceived", frames)
         ReflectionHelpers.setField(stats, "totalTimeMs", totalMs)
         ReflectionHelpers.setField(stats, "decoderTimeMs", decoderMs)
-        ReflectionHelpers.setField(rig.renderer, "videoFormat", videoFormat)
+        rig.renderer.writeMember("videoFormat", videoFormat)
     }
 
     private fun latencyToast(): String = ShadowToast.getTextOfLatestToast()

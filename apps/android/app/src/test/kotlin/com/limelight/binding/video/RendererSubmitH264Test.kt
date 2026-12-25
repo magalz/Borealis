@@ -45,8 +45,7 @@ class RendererSubmitH264Test : RendererTestBase() {
     private fun queued() = events<CodecEvent.Queued>()
 
     /** A counter or a list of held parameter sets of [this], by the name of its private field. */
-    private fun <T> MediaCodecDecoderRenderer.field(name: String): T =
-        ReflectionHelpers.getField(this, name)
+    private fun <T> MediaCodecDecoderRenderer.field(name: String): T = readMember(name)
 
     private val original = H264Sps()
 
@@ -405,7 +404,7 @@ class RendererSubmitH264Test : RendererTestBase() {
             }
 
         assertThat(thrown).hasMessageThat().isEqualTo("The decode unit data is not available")
-        assertThat(renderer.field<Int>("numFramesIn")).isEqualTo(1)
+        assertThat(ReflectionHelpers.getField<Int>(renderer, "numFramesIn")).isEqualTo(1)
         assertThat(queued()).isEmpty()
     }
 

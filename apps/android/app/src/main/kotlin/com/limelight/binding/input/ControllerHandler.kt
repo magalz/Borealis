@@ -29,7 +29,6 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import com.limelight.LimeLog
-import com.limelight.R
 import com.limelight.binding.input.driver.AbstractController
 import com.limelight.binding.input.driver.UsbDriverListener
 import com.limelight.nvstream.NvConnection
@@ -56,7 +55,6 @@ import io.github.magalz.borealis.stream.input.PointerSpeed
 import io.github.magalz.borealis.stream.input.QuitCombo
 import io.github.magalz.borealis.stream.input.StartHold
 import io.github.magalz.borealis.stream.input.UsbChromeInput
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -96,6 +94,8 @@ class ControllerHandler(
     private val mainThreadHandler: Handler
     private val backgroundHandlerThread: HandlerThread
     private val backgroundThreadHandler: Handler
+    private val padSetup: PadDeviceSetup
+    private val padArrival: PadArrival
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -156,6 +156,15 @@ class ControllerHandler(
         }
 
         stickDeadzone = deadzonePercentage.toDouble() / PERCENT
+        padSetup =
+            PadDeviceSetup(
+                activityContext,
+                prefConfig,
+                stickDeadzone,
+                deviceVibrator,
+                deviceVibratorManager,
+            )
+        padArrival = PadArrival(activityContext, conn, sceManager) { getActiveControllerMask() }
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -583,483 +592,14 @@ class ControllerHandler(
 
     private fun createUsbDeviceContextForDevice(device: AbstractController): UsbDeviceContext {
         val context = UsbDeviceContext()
-
-        context.id = device.controllerId
-        context.device = device
-        context.external = true
-
-        context.vendorId = device.vendorId
-        context.productId = device.productId
-
-        context.leftStickDeadzoneRadius = stickDeadzone.toFloat()
-        context.rightStickDeadzoneRadius = stickDeadzone.toFloat()
-        context.triggerDeadzone = DEFAULT_TRIGGER_DEADZONE
-
+        padSetup.setUpUsb(context, device)
         return context
     }
 
-    private fun shouldIgnoreBack(dev: InputDevice): Boolean {
-        val devName = dev.name
-
-        // The Serval has a Select button but the framework doesn't
-        // know about that because it uses a non-standard scancode.
-        //
-        // Classify this device as a remote by name if it has no joystick axes
-        if (
-            devName.contains("Razer Serval") ||
-                (!hasJoystickAxes(dev) && devName.lowercase(Locale.getDefault()).contains("remote"))
-        ) {
-            return true
-        }
-
-        // Otherwise, dynamically try to determine whether we should allow this
-        // back button to function for navigation.
-        //
-        // First, check if this is an internal device we're being called on.
-        if (!isExternal(dev)) {
-            val im = activityContext.getSystemService(Context.INPUT_SERVICE) as InputManager
-
-            var foundInternalGamepad = false
-            var foundInternalSelect = false
-            for (id in im.inputDeviceIds) {
-                val currentDev = im.getInputDevice(id)
-
-                // Ignore external devices
-                if (currentDev == null || isExternal(currentDev)) {
-                    continue
-                }
-
-                // Note that we are explicitly NOT excluding the current device we're examining
-                // here, since the other gamepad buttons may be on our current device and that's
-                // fine.
-                if (currentDev.hasKeys(KeyEvent.KEYCODE_BUTTON_SELECT)[0]) {
-                    foundInternalSelect = true
-                }
-
-                // We don't check KEYCODE_BUTTON_A here, since the Shield Android TV has a
-                // virtual mouse device that claims to have KEYCODE_BUTTON_A. Instead, we rely
-                // on the SOURCE_GAMEPAD flag to be set on gamepad devices.
-                if (hasGamepadButtons(currentDev)) {
-                    foundInternalGamepad = true
-                }
-            }
-
-            // Allow the back button to function for navigation if we either:
-            // a) have no internal gamepad (most phones)
-            // b) have an internal gamepad but also have an internal select button (GPD XD)
-            // but not:
-            // c) have an internal gamepad but no internal select button (NVIDIA SHIELD Portable)
-            return !foundInternalGamepad || foundInternalSelect
-        } else {
-            // For external devices, we want to pass through the back button if the device
-            // has no gamepad axes or gamepad buttons.
-            return !hasJoystickAxes(dev) && !hasGamepadButtons(dev)
-        }
-    }
-
-    // The steps read the device in this order: the ones that ask for hardware are guarded by the
-    // Android version, and the quirks come last because they override what the axes and the key
-    // layout found.
     private fun createInputDeviceContextForDevice(dev: InputDevice): InputDeviceContext {
         val context = InputDeviceContext()
-        val devName = dev.name
-
-        LimeLog.info("Creating controller context for device: $devName")
-        LimeLog.info("Vendor ID: ${dev.vendorId}")
-        LimeLog.info("Product ID: ${dev.productId}")
-        LimeLog.info(dev.toString())
-
-        identifyDevice(context, dev)
-        chooseVibrator(context, dev)
-        chooseSensorManager(context, dev)
-        findRgbLed(context, dev)
-        readKeyLayout(context, dev)
-        readTouchpadRanges(context, dev)
-        chooseLeftStick(context, dev)
-
-        // This is hack to deal with the Nvidia Shield's modifications that causes the DS4 clickpad
-        // to work as a duplicate Select button instead of a unique button we can handle separately.
-        context.isDualShockStandaloneTouchpad =
-            context.vendorId == VENDOR_SONY && // Sony
-                devName.endsWith(" Touchpad") &&
-                dev.sources == (InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_MOUSE)
-
-        chooseTriggerAxes(context, dev)
-        chooseRightStick(context, dev)
-        chooseHat(context, dev)
-        chooseStickDeadzones(context)
-        chooseTriggerDeadzone(context, dev)
-
-        // The ADT-1 controller needs a similar fixup to the ASUS Gamepad
-        if (dev.vendorId == VENDOR_GOOGLE && dev.productId == PRODUCT_ADT1) {
-            context.backIsStart = true
-            context.modeIsSelect = true
-            context.triggerDeadzone = MAX_TRIGGER_DEADZONE
-            context.hasSelect = true
-            context.hasMode = false
-        }
-
-        context.ignoreBack = shouldIgnoreBack(dev)
-
-        applyNameQuirks(context, dev)
-
-        // Thrustmaster Score A gamepad home button reports directly to android as
-        // KEY_HOMEPAGE event on another event channel
-        if (dev.vendorId == VENDOR_THRUSTMASTER && dev.productId == PRODUCT_SCORE_A) {
-            context.hasMode = false
-        }
-
-        LimeLog.info(
-            "Analog stick deadzone: ${context.leftStickDeadzoneRadius} ${context.rightStickDeadzoneRadius}"
-        )
-        LimeLog.info("Trigger deadzone: ${context.triggerDeadzone}")
-
+        padSetup.setUp(context, dev)
         return context
-    }
-
-    private fun identifyDevice(context: InputDeviceContext, dev: InputDevice) {
-        context.inputDevice = dev
-        context.name = dev.name
-        context.id = dev.id
-        context.external = isExternal(dev)
-
-        context.vendorId = dev.vendorId
-        context.productId = dev.productId
-
-        // These aren't always present in the Android key layout files, so they won't show up
-        // in our normal InputDevice.hasKeys() probing.
-        context.hasPaddles =
-            MoonBridge.guessControllerHasPaddles(context.vendorId, context.productId)
-        context.hasShare =
-            MoonBridge.guessControllerHasShareButton(context.vendorId, context.productId)
-    }
-
-    // Kept (BORE-181): getVibrator is vibrator id -1, not shown to be the defaultVibrator motor.
-    @Suppress("DEPRECATION")
-    private fun chooseVibrator(context: InputDeviceContext, dev: InputDevice) {
-        // Try to use the InputDevice's associated vibrators first
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                hasQuadAmplitudeControlledRumbleVibrators(dev.vibratorManager)
-        ) {
-            context.vibratorManager = dev.vibratorManager
-            context.quadVibrators = true
-        } else if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                hasDualAmplitudeControlledRumbleVibrators(dev.vibratorManager)
-        ) {
-            context.vibratorManager = dev.vibratorManager
-            context.quadVibrators = false
-        } else if (dev.vibrator.hasVibrator()) {
-            context.vibrator = dev.vibrator
-        } else if (!context.external) {
-            // If this is an internal controller, try to use the device's vibrator
-            chooseDeviceVibrator(context)
-        }
-    }
-
-    private fun chooseDeviceVibrator(context: InputDeviceContext) {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                hasQuadAmplitudeControlledRumbleVibrators(checkNotNull(deviceVibratorManager))
-        ) {
-            context.vibratorManager = deviceVibratorManager
-            context.quadVibrators = true
-        } else if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                hasDualAmplitudeControlledRumbleVibrators(checkNotNull(deviceVibratorManager))
-        ) {
-            context.vibratorManager = deviceVibratorManager
-            context.quadVibrators = false
-        } else if (deviceVibrator.hasVibrator()) {
-            context.vibrator = deviceVibrator
-        }
-    }
-
-    // On Android 12, we can try to use the InputDevice's sensors. This may not work if the
-    // Linux kernel version doesn't have motion sensor support, which is common for third-party
-    // gamepads.
-    //
-    // Android 12 has a bug that causes InputDeviceSensorManager to cause a NPE on a background
-    // thread due to bad error checking in InputListener callbacks. InputDeviceSensorManager is
-    // created upon the first call to InputDevice.getSensorManager(), so we avoid calling this
-    // on Android 12 unless we have a gamepad that could plausibly have motion sensors.
-    // https://cs.android.com/android/_/android/platform/frameworks/base/+/8970010a5e9f3dc5c069f56b4147552accfcbbeb
-    private fun chooseSensorManager(context: InputDeviceContext, dev: InputDevice) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (mayHaveMotionSensors(context.vendorId) && prefConfig.gamepadMotionSensors) {
-                if (
-                    dev.sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null ||
-                        dev.sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
-                ) {
-                    context.sensorManager = dev.sensorManager
-                }
-            }
-        }
-    }
-
-    // Sony or Nintendo; on Android 13 and later, any pad
-    private fun mayHaveMotionSensors(vendorId: Int): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ||
-            vendorId == VENDOR_SONY ||
-            vendorId == VENDOR_NINTENDO
-
-    // Check if this device has a usable RGB LED and cache that result
-    private fun findRgbLed(context: InputDeviceContext, dev: InputDevice) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            for (light in dev.lightsManager.lights) {
-                if (light.hasRgbControl()) {
-                    context.hasRgbLed = true
-                    break
-                }
-            }
-
-            // Light.hasRgbControl() was totally broken prior to Android 14.
-            // It always returned true because LIGHT_CAPABILITY_RGB was defined as 0,
-            // so we will just guess RGB is supported if it's a PlayStation controller.
-            if (
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-                    context.vendorId != VENDOR_SONY
-            ) {
-                context.hasRgbLed = false
-            }
-        }
-    }
-
-    // Detect if the gamepad has Mode and Select buttons according to the Android key layouts.
-    // We do this first because other codepaths below may override these defaults.
-    private fun readKeyLayout(context: InputDeviceContext, dev: InputDevice) {
-        val buttons =
-            dev.hasKeys(
-                KeyEvent.KEYCODE_BUTTON_MODE,
-                KeyEvent.KEYCODE_BUTTON_SELECT,
-                KeyEvent.KEYCODE_BACK,
-                0,
-            )
-        context.hasMode = buttons[0]
-        context.hasSelect = buttons[1] || buttons[2]
-    }
-
-    private fun readTouchpadRanges(context: InputDeviceContext, dev: InputDevice) {
-        context.touchpadXRange = dev.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
-        context.touchpadYRange = dev.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_TOUCHPAD)
-        context.touchpadPressureRange =
-            dev.getMotionRange(MotionEvent.AXIS_PRESSURE, InputDevice.SOURCE_TOUCHPAD)
-    }
-
-    private fun chooseLeftStick(context: InputDeviceContext, dev: InputDevice) {
-        context.leftStickXAxis = MotionEvent.AXIS_X
-        context.leftStickYAxis = MotionEvent.AXIS_Y
-        if (
-            getMotionRangeForJoystickAxis(dev, context.leftStickXAxis) != null &&
-                getMotionRangeForJoystickAxis(dev, context.leftStickYAxis) != null
-        ) {
-            // This is a gamepad
-            context.hasJoystickAxes = true
-        }
-    }
-
-    private fun chooseTriggerAxes(context: InputDeviceContext, dev: InputDevice) {
-        val leftTriggerRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_LTRIGGER)
-        val rightTriggerRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RTRIGGER)
-        val brakeRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_BRAKE)
-        val gasRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_GAS)
-        val throttleRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_THROTTLE)
-        if (leftTriggerRange != null && rightTriggerRange != null) {
-            // Some controllers use LTRIGGER and RTRIGGER (like Ouya)
-            context.leftTriggerAxis = MotionEvent.AXIS_LTRIGGER
-            context.rightTriggerAxis = MotionEvent.AXIS_RTRIGGER
-        } else if (brakeRange != null && gasRange != null) {
-            // Others use GAS and BRAKE (like Moga)
-            context.leftTriggerAxis = MotionEvent.AXIS_BRAKE
-            context.rightTriggerAxis = MotionEvent.AXIS_GAS
-        } else if (brakeRange != null && throttleRange != null) {
-            // Others use THROTTLE and BRAKE (like Xiaomi)
-            context.leftTriggerAxis = MotionEvent.AXIS_BRAKE
-            context.rightTriggerAxis = MotionEvent.AXIS_THROTTLE
-        } else {
-            chooseTriggersOnRxRy(context, dev)
-        }
-    }
-
-    private fun chooseTriggersOnRxRy(context: InputDeviceContext, dev: InputDevice) {
-        val rxRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RX)
-        val ryRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RY)
-        if (rxRange != null && ryRange != null && dev.name != null) {
-            if (dev.vendorId == VENDOR_SONY) { // Sony
-                detectDualShock4Mapping(context, dev)
-            }
-
-            if (context.isNonStandardDualShock4) {
-                // The old DS4 driver uses RX and RY for triggers
-                context.leftTriggerAxis = MotionEvent.AXIS_RX
-                context.rightTriggerAxis = MotionEvent.AXIS_RY
-
-                // DS4 has Select and Mode buttons (possibly mapped non-standard)
-                context.hasSelect = true
-                context.hasMode = true
-            } else {
-                // If it's not a non-standard DS4 controller, it's probably an Xbox controller
-                // or other sane controller that uses RX and RY for right stick and Z and RZ for
-                // triggers.
-                context.rightStickXAxis = MotionEvent.AXIS_RX
-                context.rightStickYAxis = MotionEvent.AXIS_RY
-
-                // While it's likely that Z and RZ are triggers, we may have digital trigger
-                // buttons instead. We must check that we actually have Z and RZ axes before
-                // assigning them.
-                if (
-                    getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_Z) != null &&
-                        getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RZ) != null
-                ) {
-                    context.leftTriggerAxis = MotionEvent.AXIS_Z
-                    context.rightTriggerAxis = MotionEvent.AXIS_RZ
-                }
-            }
-
-            // Triggers always idle negative on axes that are centered at zero
-            context.triggersIdleNegative = true
-        }
-    }
-
-    private fun detectDualShock4Mapping(context: InputDeviceContext, dev: InputDevice) {
-        if (dev.hasKeys(KeyEvent.KEYCODE_BUTTON_C)[0]) {
-            LimeLog.info("Detected non-standard DualShock 4 mapping")
-            context.isNonStandardDualShock4 = true
-        } else {
-            LimeLog.info("Detected DualShock 4 (Linux standard mapping)")
-            context.usesLinuxGamepadStandardFaceButtons = true
-        }
-    }
-
-    private fun chooseRightStick(context: InputDeviceContext, dev: InputDevice) {
-        if (context.rightStickXAxis == -1 && context.rightStickYAxis == -1) {
-            val zRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_Z)
-            val rzRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RZ)
-
-            // Most other controllers use Z and RZ for the right stick
-            if (zRange != null && rzRange != null) {
-                context.rightStickXAxis = MotionEvent.AXIS_Z
-                context.rightStickYAxis = MotionEvent.AXIS_RZ
-            } else {
-                val rxRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RX)
-                val ryRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_RY)
-
-                // Try RX and RY now
-                if (rxRange != null && ryRange != null) {
-                    context.rightStickXAxis = MotionEvent.AXIS_RX
-                    context.rightStickYAxis = MotionEvent.AXIS_RY
-                }
-            }
-        }
-    }
-
-    // Some devices have "hats" for d-pads
-    private fun chooseHat(context: InputDeviceContext, dev: InputDevice) {
-        val hatXRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_HAT_X)
-        val hatYRange = getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_HAT_Y)
-        if (hatXRange != null && hatYRange != null) {
-            context.hatXAxis = MotionEvent.AXIS_HAT_X
-            context.hatYAxis = MotionEvent.AXIS_HAT_Y
-        }
-    }
-
-    private fun chooseStickDeadzones(context: InputDeviceContext) {
-        if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
-            context.leftStickDeadzoneRadius = stickDeadzone.toFloat()
-        }
-
-        if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
-            context.rightStickDeadzoneRadius = stickDeadzone.toFloat()
-        }
-    }
-
-    private fun chooseTriggerDeadzone(context: InputDeviceContext, dev: InputDevice) {
-        if (context.leftTriggerAxis != -1 && context.rightTriggerAxis != -1) {
-            val ltRange = getMotionRangeForJoystickAxis(dev, context.leftTriggerAxis)
-            val rtRange = getMotionRangeForJoystickAxis(dev, context.rightTriggerAxis)
-
-            // It's important to have a valid deadzone so controller packet batching works properly
-            context.triggerDeadzone =
-                max(abs(checkNotNull(ltRange).flat), abs(checkNotNull(rtRange).flat))
-
-            // For triggers without (valid) deadzones, we'll use 13% (around XInput's default)
-            if (
-                context.triggerDeadzone < DEFAULT_TRIGGER_DEADZONE ||
-                    context.triggerDeadzone > MAX_TRIGGER_DEADZONE
-            ) {
-                context.triggerDeadzone = DEFAULT_TRIGGER_DEADZONE
-            }
-        }
-    }
-
-    // The first name that matches decides
-    private fun applyNameQuirks(context: InputDeviceContext, dev: InputDevice) {
-        val devName = dev.name ?: return
-        when {
-            devName.contains("ASUS Gamepad") -> applyAsusGamepadQuirks(context, dev)
-            devName.contains("SHIELD") || devName.contains("NVIDIA Controller") ->
-                applyShieldQuirks(context, devName)
-            devName.contains("Razer Serval") -> applyServalQuirks(context)
-            devName == "Xbox Wireless Controller" -> applyXboxBluetoothQuirks(context, dev)
-        }
-    }
-
-    // For the Nexus Player (and probably other ATV devices), we should
-    // use the back button as start since it doesn't have a start/menu button
-    // on the controller
-    private fun applyAsusGamepadQuirks(context: InputDeviceContext, dev: InputDevice) {
-        val hasStartKey = dev.hasKeys(KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, 0)
-        if (!hasStartKey[0] && !hasStartKey[1]) {
-            context.backIsStart = true
-            context.modeIsSelect = true
-            context.hasSelect = true
-            context.hasMode = false
-        }
-
-        // The ASUS Gamepad has triggers that sit far forward and are prone to false presses
-        // so we increase the deadzone on them to minimize this
-        context.triggerDeadzone = MAX_TRIGGER_DEADZONE
-    }
-
-    // SHIELD controllers: only the Search button needs a fix-up
-    private fun applyShieldQuirks(context: InputDeviceContext, devName: String) {
-        // The big Nvidia button on the Shield controllers acts like a Search button. It
-        // summons the Google Assistant on the Shield TV. On my Pixel 4, it seems to do
-        // nothing, so we can hijack it to act like a mode button.
-        if (
-            devName.contains("NVIDIA Controller v01.03") ||
-                devName.contains("NVIDIA Controller v01.04")
-        ) {
-            context.searchIsMode = true
-            context.hasMode = true
-        }
-    }
-
-    private fun applyServalQuirks(context: InputDeviceContext) {
-        // The Serval has a couple of unknown buttons that are start and select. It also has
-        // a back button which we want to ignore since there's already a select button.
-        context.isServal = true
-
-        // Serval has Select and Mode buttons (possibly mapped non-standard)
-        context.hasMode = true
-        context.hasSelect = true
-    }
-
-    // The Xbox One S Bluetooth controller has some mappings that need fixing up.
-    // However, Microsoft released a firmware update with no change to VID/PID
-    // or device name that fixed the mappings for Android. Since there's
-    // no good way to detect this, we'll use the presence of GAS/BRAKE axes
-    // that were added in the latest firmware. If those are present, the only
-    // required fixup is ignoring the select button.
-    private fun applyXboxBluetoothQuirks(context: InputDeviceContext, dev: InputDevice) {
-        if (getMotionRangeForJoystickAxis(dev, MotionEvent.AXIS_GAS) == null) {
-            context.isNonStandardXboxBtController = true
-
-            // Xbox One S has Select and Mode buttons (possibly mapped non-standard)
-            context.hasMode = true
-            context.hasSelect = true
-        }
     }
 
     // The rules apply in this order: when two fit, the first one decides.
@@ -3608,165 +3148,10 @@ class ControllerHandler(
         // The arrival is told to the host before the pad's first packet: its type, the buttons it
         // has and what it can do. The battery poll starts after it.
         override fun sendControllerArrival() {
-            val device = checkNotNull(inputDevice)
-            val type = controllerTypeOf(device)
-            val supportedButtonFlags = supportedButtonsOf(device, type)
-            val capabilities = capabilitiesOf(device)
-            val reportedType = reportedTypeOf(type)
-
-            conn.sendControllerArrivalEvent(
-                controllerNumber.toByte(),
-                getActiveControllerMask(),
-                reportedType,
-                supportedButtonFlags,
-                capabilities.toShort(),
-            )
+            padArrival.report(this)
 
             // After reporting arrival to the host, send initial battery state and begin monitoring
             backgroundThreadHandler.post(batteryStateUpdateRunnable)
-        }
-
-        private fun controllerTypeOf(device: InputDevice): Byte =
-            when (device.vendorId) {
-                VENDOR_MICROSOFT -> MoonBridge.LI_CTYPE_XBOX // Microsoft
-                VENDOR_SONY -> MoonBridge.LI_CTYPE_PS // Sony
-                VENDOR_NINTENDO -> MoonBridge.LI_CTYPE_NINTENDO // Nintendo
-                // Consult SDL's controller type list to see if it knows
-                else -> MoonBridge.guessControllerType(device.vendorId, device.productId)
-            }
-
-        private fun supportedButtonsOf(device: InputDevice, type: Byte): Int {
-            var supportedButtonFlags = 0
-            for (entry in ANDROID_TO_LI_BUTTON_MAP.entries) {
-                if (device.hasKeys(entry.key)[0]) {
-                    supportedButtonFlags = supportedButtonFlags or entry.value
-                }
-            }
-
-            // Add non-standard button flags that may not be mapped in the Android kl file
-            if (hasPaddles) {
-                supportedButtonFlags =
-                    supportedButtonFlags or
-                        ControllerPacket.PADDLE1_FLAG or
-                        ControllerPacket.PADDLE2_FLAG or
-                        ControllerPacket.PADDLE3_FLAG or
-                        ControllerPacket.PADDLE4_FLAG
-            }
-            if (hasShare) {
-                supportedButtonFlags = supportedButtonFlags or ControllerPacket.MISC_FLAG
-            }
-
-            if (getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_HAT_X) != null) {
-                supportedButtonFlags =
-                    supportedButtonFlags or
-                        ControllerPacket.LEFT_FLAG or
-                        ControllerPacket.RIGHT_FLAG
-            }
-            if (getMotionRangeForJoystickAxis(device, MotionEvent.AXIS_HAT_Y) != null) {
-                supportedButtonFlags =
-                    supportedButtonFlags or ControllerPacket.UP_FLAG or ControllerPacket.DOWN_FLAG
-            }
-
-            // Use the platform API or internal heuristics to determine if this has a clickpad: a
-            // device without a touchpad has none
-            if (hasButtonUnderTouchpad(device, type)) {
-                supportedButtonFlags = supportedButtonFlags or ControllerPacket.TOUCHPAD_FLAG
-            }
-
-            return supportedButtonFlags
-        }
-
-        // The LI_CCAP_ bits as an Int: the host takes them as a Short
-        private fun capabilitiesOf(device: InputDevice): Int {
-            var capabilities = feedbackCapabilitiesOf(device)
-
-            // Report analog triggers if we have at least one trigger axis
-            if (leftTriggerAxis != -1 || rightTriggerAxis != -1) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_ANALOG_TRIGGERS.toInt()
-            }
-
-            // Report sensors if the input device has them or we're using built-in sensors for a
-            // built-in controller
-            if (sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_ACCEL.toInt()
-            }
-            if (sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_GYRO.toInt()
-            }
-
-            if ((device.sources and InputDevice.SOURCE_TOUCHPAD) == InputDevice.SOURCE_TOUCHPAD) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_TOUCHPAD.toInt()
-            }
-
-            return capabilities
-        }
-
-        // What the host can send to the pad: rumble, and the battery and LED it can report on
-        private fun feedbackCapabilitiesOf(device: InputDevice): Int {
-            var capabilities = 0
-
-            // Most of the advanced InputDevice capabilities came in Android S
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (quadVibrators) {
-                    capabilities =
-                        capabilities or
-                            MoonBridge.LI_CCAP_RUMBLE.toInt() or
-                            MoonBridge.LI_CCAP_TRIGGER_RUMBLE.toInt()
-                } else if (vibratorManager != null || vibrator != null) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_RUMBLE.toInt()
-                }
-
-                // Calling InputDevice.getBatteryState() to see if a battery is present
-                // performs a Binder transaction that can cause ANRs on some devices.
-                // To avoid this, we will just claim we can report battery state for all
-                // external gamepad devices on Android S. If it turns out that no battery
-                // is actually present, we'll just report that no battery is present.
-                if (external) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_BATTERY_STATE.toInt()
-                }
-
-                if (hasRgbLed) {
-                    capabilities = capabilities or MoonBridge.LI_CCAP_RGB_LED.toInt()
-                }
-            }
-
-            // We can perform basic rumble with any vibrator
-            if (vibrator != null) {
-                capabilities = capabilities or MoonBridge.LI_CCAP_RUMBLE.toInt()
-            }
-
-            // Shield controllers use special APIs for rumble and battery state
-            if (sceManager.isRecognizedDevice(device)) {
-                capabilities =
-                    capabilities or
-                        MoonBridge.LI_CCAP_RUMBLE.toInt() or
-                        MoonBridge.LI_CCAP_BATTERY_STATE.toInt()
-            }
-
-            return capabilities
-        }
-
-        // What the host is told the type is: an Xbox pad whose motion sensors are emulated is not
-        // one
-        private fun reportedTypeOf(type: Byte): Byte {
-            if (type != MoonBridge.LI_CTYPE_PS && sensorManager != null) {
-                // Override the detected controller type if we're emulating motion sensors on an
-                // Xbox controller
-                Toast.makeText(
-                        activityContext,
-                        activityContext.resources.getText(R.string.toast_controller_type_changed),
-                        Toast.LENGTH_LONG,
-                    )
-                    .show()
-
-                // Remember that we should enable the clickpad emulation combo (Select+LB) for this
-                // device
-                needsClickpadEmulation = true
-                return MoonBridge.LI_CTYPE_UNKNOWN
-            }
-
-            // Report the true type to the host PC if we're not emulating motion sensors
-            return type
         }
 
         fun migrateContext(oldContext: InputDeviceContext) {
@@ -3935,48 +3320,6 @@ class ControllerHandler(
         private const val STICK_MAX = 0x7FFE
         private const val TRIGGER_MAX = 0xFF
         private const val HAT_THRESHOLD = 0.5
-        private const val DEFAULT_TRIGGER_DEADZONE = 0.13f
-        private const val MAX_TRIGGER_DEADZONE = 0.30f
-
-        private val ANDROID_TO_LI_BUTTON_MAP =
-            mapOf(
-                KeyEvent.KEYCODE_BUTTON_A to ControllerPacket.A_FLAG,
-                KeyEvent.KEYCODE_BUTTON_B to ControllerPacket.B_FLAG,
-                KeyEvent.KEYCODE_BUTTON_X to ControllerPacket.X_FLAG,
-                KeyEvent.KEYCODE_BUTTON_Y to ControllerPacket.Y_FLAG,
-                KeyEvent.KEYCODE_DPAD_UP to ControllerPacket.UP_FLAG,
-                KeyEvent.KEYCODE_DPAD_DOWN to ControllerPacket.DOWN_FLAG,
-                KeyEvent.KEYCODE_DPAD_LEFT to ControllerPacket.LEFT_FLAG,
-                KeyEvent.KEYCODE_DPAD_RIGHT to ControllerPacket.RIGHT_FLAG,
-                KeyEvent.KEYCODE_DPAD_UP_LEFT to
-                    (ControllerPacket.UP_FLAG or ControllerPacket.LEFT_FLAG),
-                KeyEvent.KEYCODE_DPAD_UP_RIGHT to
-                    (ControllerPacket.UP_FLAG or ControllerPacket.RIGHT_FLAG),
-                KeyEvent.KEYCODE_DPAD_DOWN_LEFT to
-                    (ControllerPacket.DOWN_FLAG or ControllerPacket.LEFT_FLAG),
-                KeyEvent.KEYCODE_DPAD_DOWN_RIGHT to
-                    (ControllerPacket.DOWN_FLAG or ControllerPacket.RIGHT_FLAG),
-                KeyEvent.KEYCODE_BUTTON_L1 to ControllerPacket.LB_FLAG,
-                KeyEvent.KEYCODE_BUTTON_R1 to ControllerPacket.RB_FLAG,
-                KeyEvent.KEYCODE_BUTTON_THUMBL to ControllerPacket.LS_CLK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_THUMBR to ControllerPacket.RS_CLK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_START to ControllerPacket.PLAY_FLAG,
-                KeyEvent.KEYCODE_MENU to ControllerPacket.PLAY_FLAG,
-                KeyEvent.KEYCODE_BUTTON_SELECT to ControllerPacket.BACK_FLAG,
-                KeyEvent.KEYCODE_BACK to ControllerPacket.BACK_FLAG,
-                KeyEvent.KEYCODE_BUTTON_MODE to ControllerPacket.SPECIAL_BUTTON_FLAG,
-
-                // This is the Xbox Series X Share button
-                KeyEvent.KEYCODE_MEDIA_RECORD to ControllerPacket.MISC_FLAG,
-
-                // This is a weird one, but it's what Android does prior to 4.10 kernels
-                // where DualShock/DualSense touchpads weren't mapped as separate devices.
-                // https://android.googlesource.com/platform/frameworks/base/+/master/data/keyboards/Vendor_054c_Product_0ce6_fallback.kl
-                // https://android.googlesource.com/platform/frameworks/base/+/master/data/keyboards/Vendor_054c_Product_09cc.kl
-                KeyEvent.KEYCODE_BUTTON_1 to ControllerPacket.TOUCHPAD_FLAG,
-
-                // FIXME Paddles?
-            )
 
         // How long a key held for heldMs still waits before its release goes out: what is missing
         // of 25 ms, whatever the times of the event say (a key can come up before it went down)
@@ -3993,18 +3336,6 @@ class ControllerHandler(
                 context,
                 PreferenceConfiguration.readPreferences(context),
             )
-        }
-
-        private fun hasButtonUnderTouchpad(dev: InputDevice, type: Byte): Boolean {
-            // It has to have a touchpad to have a button under it
-            if ((dev.sources and InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) {
-                return false
-            }
-
-            // Landroid/view/InputDevice;->hasButtonUnderPad()Z is blocked after O
-            // We can't use the platform API, so we'll have to just guess based on the gamepad type.
-            // If this is a PlayStation controller with a touchpad, we know it has a clickpad.
-            return type == MoonBridge.LI_CTYPE_PS
         }
 
         private fun areBatteryCapacitiesEqual(first: Float, second: Float): Boolean {

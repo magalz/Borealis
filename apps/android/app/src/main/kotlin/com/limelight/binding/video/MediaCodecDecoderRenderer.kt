@@ -35,9 +35,6 @@ import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
-import org.jcodec.codecs.h264.H264Utils
-import org.jcodec.codecs.h264.io.model.SeqParameterSet
-import org.jcodec.codecs.h264.io.model.VUIParameters
 
 // The markers of the import groups of the Java, which ktfmt sorts together:
 // BOREALIS: first-frame signal for the stream startup guard (host.video)
@@ -77,12 +74,6 @@ private const val MAX_DECODE_TIME_US = 1000000L
 
 // Within 80% of the next frame, in nanoseconds of a second.
 private const val FRAME_DUE_NUMERATOR_NS = 800000000
-private const val SHORT_START_SEQUENCE_LENGTH = 3
-private const val LONG_START_SEQUENCE_LENGTH = 4
-private const val PROFILE_BASELINE = 66
-private const val PROFILE_HIGH = 100
-private const val LOG2_MAX_MV_LENGTH = 16
-private const val REPLAYED_SPS_SIZE = 128
 private const val SPS_NAL_HEADER: Byte = 0x67
 private const val EARLY_OUTPUT_SECONDS = 30
 
@@ -118,6 +109,7 @@ class MediaCodecDecoderRenderer(
     private val hevcSpsMonitor =
         HevcSpsMonitor.forDecoder(decoders.hevcDecoder, requestedHdr, BuildConfig.DEBUG)
     private val video = VideoStreamParameters()
+    private val spsPatcher = H264SpsPatcher()
 
     private val vpsBuffers = ArrayList<ByteArray>()
     private val spsBuffers = ArrayList<ByteArray>()
@@ -135,8 +127,6 @@ class MediaCodecDecoderRenderer(
     private var rendererThread: Thread? = null
     private var adaptivePlayback = false
     private var fusedIdrFrame = false
-    private var constrainedHighProfile = false
-    private var refFrameInvalidationActive = false
     private var renderTarget: SurfaceHolder? = null
     @Volatile private var stopping = false
     private var reportedCrash = false
@@ -164,11 +154,6 @@ class MediaCodecDecoderRenderer(
     private var inputFormat: MediaFormat? = null
     private var outputFormat: MediaFormat? = null
     private var configuredFormat: MediaFormat? = null
-
-    private var needsBaselineSpsHack = false
-    private var savedSps: SeqParameterSet? = null
-    // The profile the stream said, before the hack made savedSps say baseline
-    private var savedSpsProfileIdc = 0
 
     private var initialException: RendererException? = null
     private var initialExceptionTimestamp = 0L
@@ -403,7 +388,7 @@ class MediaCodecDecoderRenderer(
                 ERROR_AVC_UNAVAILABLE
             }
             else -> {
-                applyDecoderQuirks(
+                spsPatcher.applyDecoderQuirks(
                     mimeType,
                     selectedDecoderInfo.name,
                     decoders.refFrameInvalidationFor(mimeType),
@@ -434,30 +419,6 @@ class MediaCodecDecoderRenderer(
                 ERROR_DECODER_UNAVAILABLE
             }
         }
-
-    private fun applyDecoderQuirks(
-        mimeType: String,
-        decoderName: String,
-        refFrameInvalidation: Boolean,
-    ) {
-        when (mimeType) {
-            MIME_AVC -> {
-                // These fixups only apply to H264 decoders
-                needsBaselineSpsHack = MediaCodecHelper.decoderNeedsBaselineSpsHack(decoderName)
-                constrainedHighProfile =
-                    MediaCodecHelper.decoderNeedsConstrainedHighProfile(decoderName)
-                if (needsBaselineSpsHack) {
-                    LimeLog.info("Decoder " + decoderName + " needs baseline SPS hack")
-                }
-                if (constrainedHighProfile) {
-                    LimeLog.info("Decoder " + decoderName + " needs constrained high profile")
-                }
-
-                refFrameInvalidationActive = refFrameInvalidation
-            }
-            else -> refFrameInvalidationActive = refFrameInvalidation
-        }
-    }
 
     private fun configureWithFallbacks(
         mimeType: String,
@@ -1333,18 +1294,6 @@ class MediaCodecDecoderRenderer(
         return fetchNextInputBuffer()
     }
 
-    private fun doProfileSpecificSpsPatching(sps: SeqParameterSet) {
-        // Some devices benefit from setting constraint flags 4 & 5 to make this Constrained
-        // High Profile which allows the decoder to assume there will be no B-frames and
-        // reduce delay and buffering accordingly. Some devices (Marvell, Exynos 4) don't
-        // like it so we only set them on devices that are confirmed to benefit from it.
-        if (sps.profileIdc == PROFILE_HIGH && constrainedHighProfile) {
-            LimeLog.info("Setting constraint set flags for constrained high profile")
-            sps.constraintSet4Flag = true
-            sps.constraintSet5Flag = true
-        }
-    }
-
     /**
      * Holds a parameter set of an IDR frame, to go to the codec together with the others, and says
      * whether [type] was one. The H.264 SPS is patched for low latency on the way. Runs for every
@@ -1359,7 +1308,7 @@ class MediaCodecDecoderRenderer(
             numSpsIn++
 
             // Batch this to submit together with other CSD per AOSP docs
-            spsBuffers.add(patchH264Sps(data.orNpe("The decode unit data"), length))
+            spsBuffers.add(spsPatcher.patchH264Sps(data.orNpe("The decode unit data"), length))
         } else if (type == MoonBridge.BUFFER_TYPE_VPS) {
             numVpsIn++
 
@@ -1389,107 +1338,6 @@ class MediaCodecDecoderRenderer(
     private fun copyUnit(data: ByteArray?, length: Int): ByteArray {
         val naluBuffer = ByteArray(length)
         System.arraycopy(data.orNpe("The decode unit data"), 0, naluBuffer, 0, length)
-        return naluBuffer
-    }
-
-    /** The H.264 SPS [data] of a decode unit, patched for low latency and written again. */
-    private fun patchH264Sps(data: ByteArray, length: Int): ByteArray {
-        val spsBuf = ByteBuffer.wrap(data)
-        val startSeqLen =
-            if (data[2].toInt() == 0x01) {
-                SHORT_START_SEQUENCE_LENGTH
-            } else {
-                LONG_START_SEQUENCE_LENGTH
-            }
-
-        // Skip to the start of the NALU data
-        spsBuf.position(startSeqLen + 1)
-
-        // The H264Utils.readSPS function safely handles
-        // Annex B NALUs (including NALUs with escape sequences)
-        val sps = H264Utils.readSPS(spsBuf)
-
-        patchSpsForLowLatency(sps)
-        applyBaselineHack(sps)
-
-        // Patch the SPS constraint flags
-        doProfileSpecificSpsPatching(sps)
-
-        return writePatchedSps(data, startSeqLen, sps, length)
-    }
-
-    private fun patchSpsForLowLatency(sps: SeqParameterSet) {
-        // TI OMAP4 requires a reference frame count of 1 to decode successfully. Exynos 4
-        // also requires this fixup.
-        //
-        // I'm doing this fixup for all devices because I haven't seen any devices that
-        // this causes issues for. At worst, it seems to do nothing and at best it fixes
-        // issues with video lag, hangs, and crashes.
-        //
-        // It does break reference frame invalidation, so we will not do that for decoders
-        // where we've enabled reference frame invalidation.
-        if (!refFrameInvalidationActive) {
-            LimeLog.info("Patching num_ref_frames in SPS")
-            sps.numRefFrames = 1
-        }
-
-        // The SPS that comes in the current H264 bytestream doesn't set
-        // bitstream_restriction_flag or max_dec_frame_buffering which increases decoding
-        // latency on Tegra.
-
-        // If the encoder didn't include VUI parameters in the SPS, add them now
-        if (sps.vuiParams == null) {
-            LimeLog.info("Adding VUI parameters")
-            sps.vuiParams = VUIParameters()
-        }
-
-        // GFE 2.5.11 started sending bitstream restrictions
-        if (sps.vuiParams.bitstreamRestriction == null) {
-            LimeLog.info("Adding bitstream restrictions")
-            val restriction = VUIParameters.BitstreamRestriction()
-            sps.vuiParams.bitstreamRestriction = restriction
-            restriction.motionVectorsOverPicBoundariesFlag = true
-            restriction.maxBytesPerPicDenom = 2
-            restriction.maxBitsPerMbDenom = 1
-            restriction.log2MaxMvLengthHorizontal = LOG2_MAX_MV_LENGTH
-            restriction.log2MaxMvLengthVertical = LOG2_MAX_MV_LENGTH
-            restriction.numReorderFrames = 0
-        } else {
-            LimeLog.info("Patching bitstream restrictions")
-        }
-
-        // Some devices throw errors if maxDecFrameBuffering < numRefFrames
-        sps.vuiParams.bitstreamRestriction.maxDecFrameBuffering = sps.numRefFrames
-
-        // log2_max_mv_length_horizontal and log2_max_mv_length_vertical are set to more
-        // conservative values by GFE 2.5.11. We'll let those values stand.
-    }
-
-    private fun applyBaselineHack(sps: SeqParameterSet) {
-        // If we need to hack this SPS to say we're baseline, do so now
-        if (needsBaselineSpsHack) {
-            LimeLog.info("Hacking SPS to baseline")
-            savedSpsProfileIdc = sps.profileIdc
-            sps.profileIdc = PROFILE_BASELINE
-            savedSps = sps
-        }
-    }
-
-    /** The bytes of [sps] behind the start sequence and NAL header that [data] begins with. */
-    private fun writePatchedSps(
-        data: ByteArray,
-        startSeqLen: Int,
-        sps: SeqParameterSet,
-        length: Int,
-    ): ByteArray {
-        // The H264Utils.writeSPS function safely handles
-        // Annex B NALUs (including NALUs with escape sequences)
-        val escapedNalu = H264Utils.writeSPS(sps, length)
-
-        // Construct the patched SPS
-        val naluBuffer = ByteArray(startSeqLen + 1 + escapedNalu.limit())
-        System.arraycopy(data, 0, naluBuffer, 0, startSeqLen + 1)
-        escapedNalu.get(naluBuffer, startSeqLen + 1, escapedNalu.limit())
         return naluBuffer
     }
 
@@ -1692,17 +1540,9 @@ class MediaCodecDecoderRenderer(
     private fun restoreFrom(reuse: HdrRestartReuse): Boolean =
         reuse.restoreForRetry(vpsBuffers, spsBuffers, ppsBuffers)
 
-    private fun endBaselineHack() {
-        needsBaselineSpsHack = false
-    }
-
-    private fun forgetSavedSps() {
-        savedSps = null
-    }
-
     /** Replays the real SPS if the decoder got the baseline one; false when the replay failed. */
     private fun finishBaselineHack(): Boolean {
-        if (!needsBaselineSpsHack) {
+        if (!spsPatcher.needsBaselineSpsHack) {
             return true
         }
 
@@ -1713,7 +1553,7 @@ class MediaCodecDecoderRenderer(
             return false
         }
 
-        endBaselineHack()
+        spsPatcher.endBaselineHack()
         LimeLog.info("SPS replay complete")
         return true
     }
@@ -1803,7 +1643,7 @@ class MediaCodecDecoderRenderer(
         // Write the Annex B header
         requireInputBuffer().put(byteArrayOf(0x00, 0x00, 0x00, 0x01, SPS_NAL_HEADER))
 
-        val escapedNalu = realSps()
+        val escapedNalu = spsPatcher.realSps()
         requireInputBuffer().put(escapedNalu)
 
         // Queue the new SPS
@@ -1813,22 +1653,8 @@ class MediaCodecDecoderRenderer(
         }
 
         // No need for the SPS anymore
-        forgetSavedSps()
+        spsPatcher.forgetSavedSps()
         return true
-    }
-
-    /** The saved SPS with the profile that the stream said, written again. */
-    private fun realSps(): ByteBuffer {
-        // Switch the H264 profile back to the one the stream said
-        val sps = savedSps.orNpe("The saved SPS")
-        sps.profileIdc = savedSpsProfileIdc
-
-        // Patch the SPS constraint flags
-        doProfileSpecificSpsPatching(sps)
-
-        // The H264Utils.writeSPS function safely handles
-        // Annex B NALUs (including NALUs with escape sequences)
-        return H264Utils.writeSPS(sps, REPLAYED_SPS_SIZE)
     }
 
     override fun getCapabilities(): Int = decoders.getCapabilities()
@@ -1969,7 +1795,7 @@ class MediaCodecDecoderRenderer(
                 // The Java had the vendor parameters of the decoder here, commented out.
             }
             str += "Consecutive crashes: ${renderer.consecutiveCrashCount}$DELIMITER"
-            str += "RFI active: ${renderer.refFrameInvalidationActive}$DELIMITER"
+            str += "RFI active: ${renderer.spsPatcher.refFrameInvalidationActive}$DELIMITER"
             str += "Using modern SPS patching: true$DELIMITER"
             str += "Fused IDR frames: ${renderer.fusedIdrFrame}$DELIMITER"
             str +=

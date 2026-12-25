@@ -316,10 +316,7 @@ class MediaCodecDecoderRenderer(
         configuredFormat = format
 
         // After reconfiguration, we must resubmit CSD buffers
-        submittedCsd = false
-        vpsBuffers.clear()
-        spsBuffers.clear()
-        ppsBuffers.clear()
+        resetForNewCodec()
 
         // This will contain the actual accepted input format attributes
         inputFormat = requireDecoder().inputFormat
@@ -1669,6 +1666,12 @@ class MediaCodecDecoderRenderer(
         vpsBuffers.clear()
         spsBuffers.clear()
         ppsBuffers.clear()
+    }
+
+    /** A new or reconfigured codec has none of the parameter sets. */
+    private fun resetForNewCodec() {
+        submittedCsd = false
+        clear()
     }
 
     /** Replays the real SPS if the decoder got the baseline one; false when the replay failed. */

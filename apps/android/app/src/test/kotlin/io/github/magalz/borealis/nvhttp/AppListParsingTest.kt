@@ -6,6 +6,7 @@ import com.limelight.nvstream.http.HostHttpResponseException
 import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
 import io.github.magalz.borealis.testing.LimeLogCapture
+import java.io.IOException
 import java.io.StringReader
 import java.util.logging.Level
 import org.junit.Assert.assertThrows
@@ -286,7 +287,7 @@ class AppListParsingTest {
     }
 
     @Test
-    fun `a root without a status is a NumberFormatException`() {
-        assertThrows(NumberFormatException::class.java) { parse("<root></root>") }
+    fun `a root without a status is a failed request`() {
+        assertThrows(IOException::class.java) { parse("<root></root>") }
     }
 }

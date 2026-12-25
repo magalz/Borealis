@@ -196,7 +196,7 @@ class PairingFlowTest {
         val rig = PairingRig(host)
 
         val error =
-            assertThrows(IllegalArgumentException::class.java) {
+            assertThrows(IOException::class.java) {
                 rig.pair("""<root status_code="200"><appversion>7.1</appversion></root>""")
             }
 

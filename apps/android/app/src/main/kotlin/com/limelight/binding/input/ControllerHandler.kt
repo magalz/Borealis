@@ -7,9 +7,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.input.InputManager
-import android.hardware.lights.LightState
 import android.hardware.lights.LightsManager
-import android.hardware.lights.LightsRequest
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -92,6 +90,7 @@ class ControllerHandler(
     private val padSetup: PadDeviceSetup
     private val padArrival: PadArrival
     private val padBattery: PadBattery
+    private val padLed: PadLed
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -157,6 +156,7 @@ class ControllerHandler(
             )
         padArrival = PadArrival(activityContext, conn, sceManager) { getActiveControllerMask() }
         padBattery = PadBattery(conn, sceManager, inputDeviceContexts)
+        padLed = PadLed(inputDeviceContexts, backgroundThreadHandler)
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -2091,26 +2091,7 @@ class ControllerHandler(
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            inputDeviceContexts.forEachValue { deviceContext ->
-                // Ignore input devices without an RGB LED
-                if (
-                    deviceContext.assignedControllerNumber &&
-                        deviceContext.controllerNumber == controllerNumber &&
-                        deviceContext.hasRgbLed
-                ) {
-                    // Convert the RGB components into the integer value that LightState uses
-                    deviceContext.ledArgbValue =
-                        OPAQUE_ALPHA or
-                            ((r.toInt() shl RED_SHIFT) and RED_MASK) or
-                            ((g.toInt() shl GREEN_SHIFT) and GREEN_MASK) or
-                            (b.toInt() and BLUE_MASK)
-
-                    backgroundThreadHandler.removeCallbacks(deviceContext.setLedStateRunnable)
-                    backgroundThreadHandler.post(deviceContext.setLedStateRunnable)
-                }
-            }
-        }
+        padLed.setColor(controllerNumber, r, g, b)
     }
 
     // What a key event did to the pad, for handleButtonDown and handleButtonUp: it changed the
@@ -2901,27 +2882,7 @@ class ControllerHandler(
             object : Runnable {
                 @RequiresApi(Build.VERSION_CODES.S)
                 override fun run() {
-                    val lightState = LightState.Builder().setColor(ledArgbValue).build()
-
-                    // Set the RGB value for each RGB-controllable LED on the device
-                    var hasRgbLight = false
-                    val lightsRequestBuilder = LightsRequest.Builder()
-                    for (light in checkNotNull(inputDevice).lightsManager.lights) {
-                        if (light.hasRgbControl()) {
-                            lightsRequestBuilder.addLight(light, lightState)
-                            hasRgbLight = true
-                        }
-                    }
-
-                    if (hasRgbLight) {
-                        // Create a new light session if one doesn't already exist
-                        if (lightsSession == null) {
-                            lightsSession = checkNotNull(inputDevice).lightsManager.openSession()
-                        }
-
-                        // Apply the LED changes
-                        checkNotNull(lightsSession).requestLights(lightsRequestBuilder.build())
-                    }
+                    padLed.apply(this@InputDeviceContext)
                 }
             }
 
@@ -2952,18 +2913,7 @@ class ControllerHandler(
                 accelListener = null
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val session = lightsSession
-                if (session != null) {
-                    try {
-                        session.close()
-                        // The close of a lights session is a binder call.
-                        // Kept (BORE-181): it throws whatever the input service raises.
-                    } catch (@Suppress("TooGenericExceptionCaught") e: RuntimeException) {
-                        LimeLog.warning("Error closing LightsSession: ${e.message}")
-                    }
-                }
-            }
+            padLed.close(this)
 
             backgroundThreadHandler.removeCallbacks(batteryStateUpdateRunnable)
         }
@@ -3131,12 +3081,6 @@ class ControllerHandler(
         private const val RAD_TO_DEG = 57.2957795f
         private const val PERCENT = 100
         private const val UNSIGNED_SHORT_MASK = 0xFFFF
-        private const val RED_SHIFT = 16
-        private const val RED_MASK = 0xFF0000
-        private const val GREEN_SHIFT = 8
-        private const val GREEN_MASK = 0xFF00
-        private const val BLUE_MASK = 0xFF
-        private const val OPAQUE_ALPHA = 0xFF000000.toInt()
         private const val STICK_MAX = 0x7FFE
         private const val TRIGGER_MAX = 0xFF
         private const val HAT_THRESHOLD = 0.5

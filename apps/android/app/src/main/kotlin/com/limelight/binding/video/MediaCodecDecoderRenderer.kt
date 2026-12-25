@@ -1777,16 +1777,7 @@ class MediaCodecDecoderRenderer(
         // Write the Annex B header
         requireInputBuffer().put(byteArrayOf(0x00, 0x00, 0x00, 0x01, SPS_NAL_HEADER))
 
-        // Switch the H264 profile back to the one the stream said
-        val sps = savedSps.orNpe("The saved SPS")
-        sps.profileIdc = savedSpsProfileIdc
-
-        // Patch the SPS constraint flags
-        doProfileSpecificSpsPatching(sps)
-
-        // The H264Utils.writeSPS function safely handles
-        // Annex B NALUs (including NALUs with escape sequences)
-        val escapedNalu = H264Utils.writeSPS(sps, REPLAYED_SPS_SIZE)
+        val escapedNalu = realSps()
         requireInputBuffer().put(escapedNalu)
 
         // Queue the new SPS
@@ -1798,6 +1789,20 @@ class MediaCodecDecoderRenderer(
         // No need for the SPS anymore
         savedSps = null
         return true
+    }
+
+    /** The saved SPS with the profile that the stream said, written again. */
+    private fun realSps(): ByteBuffer {
+        // Switch the H264 profile back to the one the stream said
+        val sps = savedSps.orNpe("The saved SPS")
+        sps.profileIdc = savedSpsProfileIdc
+
+        // Patch the SPS constraint flags
+        doProfileSpecificSpsPatching(sps)
+
+        // The H264Utils.writeSPS function safely handles
+        // Annex B NALUs (including NALUs with escape sequences)
+        return H264Utils.writeSPS(sps, REPLAYED_SPS_SIZE)
     }
 
     override fun getCapabilities(): Int = decoders.getCapabilities()

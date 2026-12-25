@@ -49,7 +49,6 @@ import io.github.magalz.borealis.stream.input.StartHold
 import io.github.magalz.borealis.stream.input.UsbChromeInput
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import org.cgutman.shieldcontrollerextensions.SceManager
 
 // Converted as is from the inherited Java; LargeClass and TooManyFunctions stay because the class
@@ -89,6 +88,8 @@ class ControllerHandler(
     private val padLed: PadLed
     private val padMotion: PadMotion
     private val padRumble: PadRumble
+    private val padInputSender: PadInputSender
+    private val padTouchpad: PadTouchpad
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -173,6 +174,10 @@ class ControllerHandler(
                 deviceVibrator,
                 sceManager,
             )
+        padInputSender = PadInputSender { context, eventTime, changed ->
+            sendControllerInputPacket(context, eventTime, changed)
+        }
+        padTouchpad = PadTouchpad(conn, prefConfig, padInputSender)
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -1292,184 +1297,6 @@ class ControllerHandler(
     private fun keyState(context: GenericControllerContext) =
         Triple(context.inputMap, context.leftTrigger, context.rightTrigger)
 
-    private fun populateCachedVector(
-        context: GenericControllerContext,
-        x: Float,
-        y: Float,
-    ): Vector2d {
-        context.stickVector.initialize(x, y)
-        return context.stickVector
-    }
-
-    // A value past 1 would wrap in the short and flip the stick to the other side
-    private fun stickShort(value: Float): Short =
-        (value.coerceIn(-1f, 1f) * STICK_MAX).toInt().toShort()
-
-    // The same for a trigger, whose byte would wrap to a small value
-    private fun triggerByte(value: Float): Byte =
-        (value.coerceIn(0f, 1f) * TRIGGER_MAX).toInt().toByte()
-
-    private fun handleDeadZone(stickVector: Vector2d, deadzoneRadius: Float) {
-        if (stickVector.magnitude <= deadzoneRadius) {
-            // Deadzone
-            stickVector.initialize(0f, 0f)
-        }
-
-        // We're not normalizing here because we let the computer handle the deadzones.
-        // Normalizing can make the deadzones larger than they should be after the computer also
-        // evaluates the deadzone.
-    }
-
-    private fun handleAxisSet(context: InputDeviceContext, event: MotionEvent) {
-        // We purposefully ignore the historical values in the motion event as it makes
-        // the controller feel sluggish for some users.
-
-        if (context.leftStickXAxis != -1 && context.leftStickYAxis != -1) {
-            val leftStickVector =
-                populateCachedVector(
-                    context,
-                    event.getAxisValue(context.leftStickXAxis),
-                    event.getAxisValue(context.leftStickYAxis),
-                )
-
-            handleDeadZone(leftStickVector, context.leftStickDeadzoneRadius)
-
-            context.leftStickX = stickShort(leftStickVector.x)
-            context.leftStickY = stickShort(-leftStickVector.y)
-        }
-
-        if (context.rightStickXAxis != -1 && context.rightStickYAxis != -1) {
-            val rightStickVector =
-                populateCachedVector(
-                    context,
-                    event.getAxisValue(context.rightStickXAxis),
-                    event.getAxisValue(context.rightStickYAxis),
-                )
-
-            handleDeadZone(rightStickVector, context.rightStickDeadzoneRadius)
-
-            context.rightStickX = stickShort(rightStickVector.x)
-            context.rightStickY = stickShort(-rightStickVector.y)
-        }
-
-        if (context.leftTriggerAxis != -1 && context.rightTriggerAxis != -1) {
-            setTriggerValues(
-                context,
-                event.getAxisValue(context.leftTriggerAxis),
-                event.getAxisValue(context.rightTriggerAxis),
-            )
-        }
-
-        if (context.hatXAxis != -1 && context.hatYAxis != -1) {
-            setHatButtons(
-                context,
-                event.getAxisValue(MotionEvent.AXIS_HAT_X),
-                event.getAxisValue(MotionEvent.AXIS_HAT_Y),
-            )
-        }
-    }
-
-    private fun setTriggerValues(context: InputDeviceContext, lt: Float, rt: Float) {
-        var leftTriggerValue = lt
-        var rightTriggerValue = rt
-
-        // Android sends an initial 0 value for trigger axes even if the trigger
-        // should be negative when idle. After the first touch, the axes will go back
-        // to normal behavior, so ignore triggersIdleNegative for each trigger until
-        // first touch.
-        if (leftTriggerValue != 0f) {
-            context.leftTriggerAxisUsed = true
-        }
-        if (rightTriggerValue != 0f) {
-            context.rightTriggerAxisUsed = true
-        }
-        if (context.triggersIdleNegative) {
-            if (context.leftTriggerAxisUsed) {
-                leftTriggerValue = (leftTriggerValue + 1) / 2
-            }
-            if (context.rightTriggerAxisUsed) {
-                rightTriggerValue = (rightTriggerValue + 1) / 2
-            }
-        }
-
-        if (leftTriggerValue <= context.triggerDeadzone) {
-            leftTriggerValue = 0f
-        }
-        if (rightTriggerValue <= context.triggerDeadzone) {
-            rightTriggerValue = 0f
-        }
-
-        context.leftTrigger = triggerByte(leftTriggerValue)
-        context.rightTrigger = triggerByte(rightTriggerValue)
-    }
-
-    private fun setHatButtons(context: InputDeviceContext, hatX: Float, hatY: Float) {
-        context.inputMap =
-            context.inputMap and (ControllerPacket.LEFT_FLAG or ControllerPacket.RIGHT_FLAG).inv()
-        if (hatX < -HAT_THRESHOLD) {
-            context.inputMap = context.inputMap or ControllerPacket.LEFT_FLAG
-            context.hatXAxisUsed = true
-        } else if (hatX > HAT_THRESHOLD) {
-            context.inputMap = context.inputMap or ControllerPacket.RIGHT_FLAG
-            context.hatXAxisUsed = true
-        }
-
-        context.inputMap =
-            context.inputMap and (ControllerPacket.UP_FLAG or ControllerPacket.DOWN_FLAG).inv()
-        if (hatY < -HAT_THRESHOLD) {
-            context.inputMap = context.inputMap or ControllerPacket.UP_FLAG
-            context.hatYAxisUsed = true
-        } else if (hatY > HAT_THRESHOLD) {
-            context.inputMap = context.inputMap or ControllerPacket.DOWN_FLAG
-            context.hatYAxisUsed = true
-        }
-    }
-
-    // Normalize the given raw float value into a 0.0-1.0f range; a range with no width puts every
-    // value at 0, where the division would make it not a number
-    private fun normalizeRawValueWithRange(value: Float, range: InputDevice.MotionRange): Float {
-        var normalized = max(value, range.min)
-        normalized = min(normalized, range.max)
-
-        normalized -= range.min
-
-        return if (range.range == 0f) 0f else normalized / range.range
-    }
-
-    private fun sendTouchpadEventForPointer(
-        context: InputDeviceContext,
-        event: MotionEvent,
-        touchType: Byte,
-        pointerIndex: Int,
-    ): Boolean {
-        val normalizedX =
-            normalizeRawValueWithRange(
-                event.getX(pointerIndex),
-                checkNotNull(context.touchpadXRange),
-            )
-        val normalizedY =
-            normalizeRawValueWithRange(
-                event.getY(pointerIndex),
-                checkNotNull(context.touchpadYRange),
-            )
-        val pressureRange = context.touchpadPressureRange
-        val normalizedPressure =
-            if (pressureRange != null) {
-                normalizeRawValueWithRange(event.getPressure(pointerIndex), pressureRange)
-            } else {
-                0f
-            }
-
-        return conn.sendControllerTouchEvent(
-            context.controllerNumber.toByte(),
-            touchType,
-            event.getPointerId(pointerIndex),
-            normalizedX,
-            normalizedY,
-            normalizedPressure,
-        ) != MoonBridge.LI_ERR_UNSUPPORTED
-    }
-
     fun tryHandleTouchpadEvent(event: MotionEvent): Boolean {
         // Bail if this is not a touchpad or mouse event
         if (
@@ -1484,127 +1311,16 @@ class ControllerHandler(
         return when {
             // The touchpad of a pad the chrome owns reaches neither the controller nor the mouse
             captured -> true
-            event.source == InputDevice.SOURCE_MOUSE -> handleMouseSourceEvent(context, event)
-            else -> handleTouchpadSourceEvent(context, event)
+            event.source == InputDevice.SOURCE_MOUSE ->
+                padTouchpad.handleMouseSourceEvent(context, event)
+            else -> padTouchpad.handleTouchpadSourceEvent(context, event)
         }
     }
-
-    // When we're working with a mouse source instead of a touchpad, we're quite limited in
-    // what useful input we can provide via the controller API. The ABS_X/ABS_Y values are
-    // screen coordinates rather than touchpad coordinates. For now, we will just support
-    // the clickpad button and nothing else.
-    private fun handleMouseSourceEvent(context: InputDeviceContext, event: MotionEvent): Boolean {
-        // Unlike the touchpad where down and up refer to individual touches on the touchpad,
-        // down and up on a mouse indicates the state of the left mouse button.
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> setTouchpadButton(context, down = true)
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> setTouchpadButton(context, down = false)
-            else -> {}
-        }
-
-        return !prefConfig.gamepadTouchpadAsMouse
-    }
-
-    private fun handleTouchpadSourceEvent(context: InputDeviceContext, event: MotionEvent) =
-        when (event.actionMasked) {
-            MotionEvent.ACTION_BUTTON_PRESS -> handleClickpadButton(context, event, down = true)
-            MotionEvent.ACTION_BUTTON_RELEASE -> handleClickpadButton(context, event, down = false)
-            else -> sendTouchpadTouch(context, event)
-        }
-
-    // The primary button of a touchpad is the touchpad button of the pad
-    private fun handleClickpadButton(
-        context: InputDeviceContext,
-        event: MotionEvent,
-        down: Boolean,
-    ): Boolean {
-        if (event.actionButton != MotionEvent.BUTTON_PRIMARY) {
-            return false
-        }
-
-        setTouchpadButton(context, down)
-        // Report as unhandled event to trigger mouse handling
-        return !prefConfig.gamepadTouchpadAsMouse
-    }
-
-    private fun setTouchpadButton(context: InputDeviceContext, down: Boolean) {
-        setButtons(context, ControllerPacket.TOUCHPAD_FLAG, down)
-        sendControllerInputPacket(context)
-    }
-
-    private fun sendTouchpadTouch(context: InputDeviceContext, event: MotionEvent): Boolean {
-        // Bail if the user wants gamepad touchpads to control the mouse
-        //
-        // NB: We do this after processing ACTION_BUTTON_PRESS and ACTION_BUTTON_RELEASE
-        // because we want to still send the touchpad button via the gamepad even when
-        // configured to use the touchpad for mouse control.
-        //
-        // If we don't have X and Y ranges, we can't process this event either
-        if (
-            prefConfig.gamepadTouchpadAsMouse ||
-                context.touchpadXRange == null ||
-                context.touchpadYRange == null
-        ) {
-            return false
-        }
-
-        // Down and Up events impact the action index pointer
-        return when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN ->
-                sendTouchpadEventForPointer(
-                    context,
-                    event,
-                    MoonBridge.LI_TOUCH_EVENT_DOWN,
-                    event.actionIndex,
-                )
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_POINTER_UP ->
-                sendTouchpadEventForPointer(context, event, touchUpType(event), event.actionIndex)
-            MotionEvent.ACTION_MOVE -> sendTouchpadMoves(context, event)
-            MotionEvent.ACTION_CANCEL -> sendTouchpadCancelAll(context)
-            // Another action is no touch: it is left to the system
-            else -> false
-        }
-    }
-
-    private fun touchUpType(event: MotionEvent): Byte =
-        if ((event.flags and MotionEvent.FLAG_CANCELED) != 0) {
-            MoonBridge.LI_TOUCH_EVENT_CANCEL
-        } else {
-            MoonBridge.LI_TOUCH_EVENT_UP
-        }
-
-    // Move events may impact all active pointers
-    private fun sendTouchpadMoves(context: InputDeviceContext, event: MotionEvent): Boolean {
-        for (i in 0 until event.pointerCount) {
-            if (!sendTouchpadEventForPointer(context, event, MoonBridge.LI_TOUCH_EVENT_MOVE, i)) {
-                // Controller touch events are not supported by the host
-                return false
-            }
-        }
-        return true
-    }
-
-    // ACTION_CANCEL applies to *all* pointers in the gesture, so it is CANCEL_ALL rather than
-    // CANCEL. For a single pointer cancellation, that's indicated via FLAG_CANCELED on a
-    // ACTION_POINTER_UP.
-    // https://developer.android.com/develop/ui/views/touch-and-input/gestures/multi
-    private fun sendTouchpadCancelAll(context: InputDeviceContext): Boolean =
-        conn.sendControllerTouchEvent(
-            context.controllerNumber.toByte(),
-            MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
-            0,
-            0f,
-            0f,
-            0f,
-        ) != MoonBridge.LI_ERR_UNSUPPORTED
 
     fun handleMotionEvent(event: MotionEvent): Boolean {
         val context = getContextForEvent(event) ?: return true
 
-        handleAxisSet(context, event)
+        applyAxes(context, event)
         sendControllerInputPacket(context)
 
         return true
@@ -2620,9 +2336,6 @@ class ControllerHandler(
         private const val BATTERY_RECHECK_INTERVAL_MS = 120 * 1000
 
         private const val PERCENT = 100
-        private const val STICK_MAX = 0x7FFE
-        private const val TRIGGER_MAX = 0xFF
-        private const val HAT_THRESHOLD = 0.5
 
         // How long a key held for heldMs still waits before its release goes out: what is missing
         // of 25 ms, whatever the times of the event say (a key can come up before it went down)

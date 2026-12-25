@@ -1,5 +1,6 @@
 package com.limelight.binding.video
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.os.Build
 import com.google.common.truth.Truth.assertThat
@@ -7,6 +8,7 @@ import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration.FormatOption
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterizes which decoders the `MediaCodecDecoderRenderer` constructor picks for H.264, HEVC
@@ -639,6 +641,29 @@ class RendererDecoderChoiceTest : RendererTestBase() {
 
         assertThat(renderer.isAvcSupported()).isTrue()
         assertThat(renderer.isHevcSupported()).isFalse()
+    }
+
+    /** [this] with capabilities that can be read and have nothing to say about video. */
+    private fun MediaCodecInfo.withoutVideoCapabilities(mime: String) = also {
+        val capabilities =
+            ReflectionHelpers.getField<Map<String, MediaCodecInfo.CodecCapabilities>>(it, "mCaps")
+        ReflectionHelpers.setField(capabilities.getValue(mime), "mVideoCaps", null)
+    }
+
+    @Test
+    fun `the HEVC video capabilities are needed only when H264 cannot reach the frame rate`() {
+        fun hevc() =
+            codec("vendor.test.hevc.decoder") { mime = "video/hevc" }
+                .withoutVideoCapabilities("video/hevc")
+        install(limitedCodec("vendor.fast.avc.decoder", "video/avc"), hevc())
+        assertThat(renderer().isHevcSupported()).isFalse()
+
+        install(slowAvc, hevc())
+        val thrown = assertThrows(NullPointerException::class.java) { renderer() }
+
+        assertThat(thrown)
+            .hasMessageThat()
+            .isEqualTo("The HEVC video capabilities is not available")
     }
 
     @Test

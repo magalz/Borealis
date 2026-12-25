@@ -3690,7 +3690,6 @@ class ControllerHandler(
         @JvmField var leftStickX: Short = 0x0000
         @JvmField var leftStickY: Short = 0x0000
 
-        // One for each pad: pads report on different threads
         @JvmField val stickVector = Vector2d()
 
         @JvmField var mouseEmulationActive = false

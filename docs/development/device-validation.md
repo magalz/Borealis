@@ -1461,7 +1461,7 @@ Steps:
      note the settings. Install the phase build over it without clearing the data.
    - Expected: the saved hosts are still there and still paired, with no PIN asked.
    - Expected: the host still sees the same client. Its identity is the certificate;
-     the stored client id is gone since Sprint 18d.
+     since Sprint 18d the app neither reads nor sends a stored client id.
    - Expected: the settings (resolution, bitrate, frame pacing and the others) are
      unchanged.
    - Expected: the pinned shortcuts and the TV channel entries still start the right

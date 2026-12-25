@@ -93,3 +93,4 @@ Never rewrite an accepted ADR to change its decision. If a decision changes, wri
 | 0063 | [Save the client identity through temporary files and recover it on load](0063-save-the-client-identity-through-temporary-files.md) | accepted | 2026-12-24 |
 | 0064 | [Count a quit as done when the check fails at the network level](0064-count-a-quit-as-done-when-the-check-fails.md) | accepted | 2026-12-24 |
 | 0065 | [Split the large converted classes by the state they own](0065-split-the-large-converted-classes.md) | accepted | 2026-12-25 |
+| 0066 | [Treat an answer that cannot be read as a failed request](0066-treat-an-unreadable-answer-as-a-failed-request.md) | accepted | 2026-12-25 |

@@ -2455,7 +2455,7 @@ Owner decisions of 2026-12-25:
 | Pull request | Content |
 | --- | --- |
 | 1. Base | The three bugs, BORE-186, ADR 0065, and the test support of BORE-176 and BORE-192 |
-| 2. Network | `NvConnection`, `NvHTTP`, `ComputerManagerService`, `PairingManager`, `PreferenceConfiguration`, `ShortcutHelper` and `NvConnectionListener` |
+| 2. Network | `NvConnection`, `NvHTTP`, `ComputerManagerService`, `PairingManager`, `PreferenceConfiguration`, `ShortcutHelper`, `NvConnectionListener`, `MoonBridge` and `StreamConfiguration.Builder` |
 | 3. Pads | `ControllerHandler` without its core, the touch contexts and the on-screen controller |
 | 4. Video | `MediaCodecHelper`, and `MediaCodecDecoderRenderer` without its core |
 | 5. Stream screen | The separable parts of `Game`, then a short check on the S22 and the TV |
@@ -2547,6 +2547,7 @@ release. Sprint 19 is hardening and security testing.
   observation listed below.
   Settled in 18c-1 (`dc503f2a2`): the line reads `UID is ready` and holds no id, and
   `IdentityManagerCharacterizationTest` checks that no log line holds the generated or the loaded id.
+  Both are gone since Sprint 18d (BORE-186).
 - **Security observations from the Sprint 12 conversion.** Paths are under
   `apps/android/app/src/main/kotlin/`. Each one is a finding to audit, not a fix.
   - Pinning accepts any certificate the platform trusts; the pin only limits the
@@ -2563,7 +2564,8 @@ release. Sprint 19 is hardening and security testing.
   - `hexToBytes` is lenient (non-hex characters and Unicode digits), and a short host
     answer is zero-padded (`com/limelight/nvstream/http/PairingManager.kt`). Since BORE-185
     (Sprint 18d) text that is not hex and answers that are too short to read are refused. Digits of
-    other scripts are still read, and an answer that is short by less than one block is still padded.
+    other scripts are still read. A challenge answer can still be up to 16 bytes short: with SHA-256
+    the whole challenge of the PC is then zeros.
   - Every client sends the constant `uniqueid` `0123456789ABCDEF`
     (`com/limelight/nvstream/http/NvHTTP.kt`).
   - A failed HTTPS serverinfo for a pinned host falls back to plain HTTP

@@ -64,8 +64,7 @@ class StreamConfiguration private constructor() {
     var resumeChosen = false
         private set
 
-    // Converted as is from the inherited Java; TooManyFunctions stays until the builder is split
-    // (Sprint 18d backlog): it has one setter for each setting of the stream.
+    // Kept (BORE-213): one setter for each setting of the stream.
     @Suppress("TooManyFunctions")
     class Builder {
         private val config = StreamConfiguration()

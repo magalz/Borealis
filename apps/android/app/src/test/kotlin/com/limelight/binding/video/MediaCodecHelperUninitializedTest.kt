@@ -2,6 +2,7 @@ package com.limelight.binding.video
 
 import android.media.MediaFormat
 import android.os.Build
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -140,6 +141,26 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
         rows.throwsNotInitialized("try 5") {
             helper.lowLatencyOptions(format(), codec("c2.vendor.avc"), 5)
         }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `the low latency options throw before initialize without a key set or a decoder asked`() {
+        val helper = fresh()
+        val rows = Rows()
+        val reads = AtomicInteger()
+        val decoder =
+            codec("c2.vendor.avc") {
+                lowLatency = true
+                capabilityReads = reads
+            }
+        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
+        val keys = format.keys.toSet()
+
+        rows.throwsNotInitialized("try 0") { helper.lowLatencyOptions(format, decoder, 0) }
+        rows.check("the keys of the format", keys) { format.keys.toSet() }
+        rows.check("the reads of the capabilities", 0) { reads.get() }
 
         rows.verify()
     }

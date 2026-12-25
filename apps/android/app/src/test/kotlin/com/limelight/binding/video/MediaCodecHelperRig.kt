@@ -267,11 +267,6 @@ class HelperHandle(private val type: Class<*>) {
                 "refFrameInvalidationAvcPrefixes",
                 "refFrameInvalidationHevcPrefixes",
                 "useFourSlicesPrefixes",
-                "qualcommDecoderPrefixes",
-                "kirinDecoderPrefixes",
-                "exynosDecoderPrefixes",
-                "amlogicDecoderPrefixes",
-                "knownVendorLowLatencyOptions",
             )
 
         /** Every private static flag of the helper, by field name. */

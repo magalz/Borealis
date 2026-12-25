@@ -1,6 +1,7 @@
 package io.github.magalz.borealis.nvhttp
 
 import com.google.common.truth.Truth.assertThat
+import com.limelight.nvstream.http.ComputerDetails.AddressTuple
 import com.limelight.nvstream.http.HostHttpResponseException
 import com.limelight.nvstream.http.NvHTTP
 import io.github.magalz.borealis.crypto.TestIdentities
@@ -11,20 +12,36 @@ import io.github.magalz.borealis.library.RecordingAudit
 import io.github.magalz.borealis.logging.AuditOutcome
 import io.github.magalz.borealis.logging.AuditType
 import java.io.Closeable
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.math.BigInteger
+import java.security.KeyManagementException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
+import java.security.Provider
+import java.security.SecureRandom
 import java.security.Security
 import java.security.cert.Certificate
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.Date
+import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManager
+import javax.net.ssl.ManagerFactoryParameters
+import javax.net.ssl.SSLContextSpi
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLServerSocketFactory
 import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSessionContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.TrustManagerFactorySpi
 import javax.net.ssl.X509KeyManager
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
@@ -75,8 +92,24 @@ class CertificatePinningTest {
             "https",
         )
 
-    private fun NvHTTP.field(name: String): Any? =
-        NvHTTP::class.java.getDeclaredField(name).apply { isAccessible = true }.get(this)
+    /**
+     * The field [name] of the client or, when the client has a field `tls`, of the object in it. It
+     * fails when none, or more than one, has the name.
+     */
+    private fun NvHTTP.field(name: String): Any? {
+        val tls =
+            NvHTTP::class
+                .java
+                .declaredFields
+                .singleOrNull { it.name == "tls" }
+                ?.apply { isAccessible = true }
+                ?.get(this)
+        val owner =
+            listOfNotNull(this, tls).single { owner ->
+                owner.javaClass.declaredFields.any { it.name == name }
+            }
+        return owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+    }
 
     private fun NvHTTP.trustManager() = field("trustManager") as X509TrustManager
 
@@ -84,6 +117,33 @@ class CertificatePinningTest {
 
     private fun NvHTTP.hostnameVerifier() =
         (field("httpClientLongConnectTimeout") as OkHttpClient).hostnameVerifier
+
+    /** Changes the client that the app list is read with. */
+    private fun NvHTTP.editClient(edit: OkHttpClient.Builder.() -> Unit) {
+        val field = NvHTTP::class.java.getDeclaredField("httpClientLongConnectTimeout")
+        field.isAccessible = true
+        field.set(this, (field.get(this) as OkHttpClient).newBuilder().apply(edit).build())
+    }
+
+    private fun clientAt(address: String): NvHTTP =
+        NvHTTP(
+            AddressTuple(address, HTTP_PORT),
+            0,
+            null,
+            providerOf(TestIdentities.clientRsa),
+        )
+
+    private fun platformTrustManager(): X509TrustManager =
+        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(null as KeyStore?) }
+            .trustManagers
+            .filterIsInstance<X509TrustManager>()
+            .first()
+
+    private fun fingerprintOf(certificate: Certificate): String =
+        MessageDigest.getInstance("SHA-256").digest(certificate.encoded).take(8).joinToString("") {
+            "%02x".format(Locale.ROOT, it)
+        }
 
     private fun sessionOf(vararg chain: Certificate): SSLSession =
         Proxy.newProxyInstance(
@@ -134,6 +194,11 @@ class CertificatePinningTest {
         assertThat(event.type).isEqualTo(AuditType.CERTIFICATE_CHANGED)
         assertThat(event.outcome).isEqualTo(AuditOutcome.FAILURE)
         assertThat(event.host).isEqualTo("127.0.0.1")
+        assertThat(event.detail)
+            .isEqualTo(
+                "presented=${fingerprintOf(other.certificate)} " +
+                    "pinned=${fingerprintOf(pinned.certificate)}"
+            )
     }
 
     @Test
@@ -312,6 +377,134 @@ class CertificatePinningTest {
     }
 
     @Test
+    fun `the flag of a mismatch is cleared before the request, also when that one fails`() {
+        val host = host(identity = other)
+        answerApps(host)
+        val http = clientOf(host, serverCert = pinned.certificate)
+        assertThrows(CertificateMismatchException::class.java) { http.getAppList() }
+
+        // A chain of two certificates: the platform refuses it, and it is not a mismatch.
+        host.identity = pinned
+        host.chainExtras = listOf(other.certificate)
+
+        assertThrows(SSLHandshakeException::class.java) { http.getAppList() }
+        assertThat(http.sawCertificateMismatch()).isFalse()
+    }
+
+    @Test
+    fun `a handshake that fails without a certificate error is not a mismatch, whatever the flag`() {
+        val http = clientOf(host(), serverCert = pinned.certificate)
+        val trust = http.trustManager()
+        val failure = SSLHandshakeException("no certificate error behind it")
+        // Another request of the same client meets a mismatch while this one is on its way.
+        http.editClient {
+            addInterceptor {
+                assertThrows(CertificateException::class.java) {
+                    trust.checkServerTrusted(arrayOf(other.certificate), "RSA")
+                }
+                throw failure
+            }
+        }
+
+        val error = assertThrows(SSLHandshakeException::class.java) { http.getAppList() }
+
+        assertThat(error).isSameInstanceAs(failure)
+        assertThat(http.sawCertificateMismatch()).isTrue()
+    }
+
+    @Test
+    fun `a certificate pinned after the client was built is the one that is checked`() {
+        val http = clientOf(host())
+        val trust = http.trustManager()
+        val verifier = http.hostnameVerifier()
+
+        http.setServerCert(pinned.certificate)
+
+        trust.checkServerTrusted(arrayOf(pinned.certificate), "RSA")
+        assertThat(verifier.verify("any-name", sessionOf(pinned.certificate))).isTrue()
+
+        http.setServerCert(other.certificate)
+
+        trust.checkServerTrusted(arrayOf(other.certificate), "RSA")
+        val error =
+            assertThrows(CertificateException::class.java) {
+                trust.checkServerTrusted(arrayOf(pinned.certificate), "RSA")
+            }
+        assertThat(error.message).isEqualTo("Certificate mismatch")
+        assertThat(verifier.verify("any-name", sessionOf(other.certificate))).isTrue()
+        assertThat(verifier.verify("any-name", sessionOf(pinned.certificate))).isFalse()
+    }
+
+    @Test
+    fun `serverinfo goes over HTTPS as soon as a certificate is pinned`() {
+        val host = host()
+        host.answer("/serverinfo", HostReply.xml(serverInfoBody()))
+        val http = clientOf(host)
+
+        http.getServerInfo(true)
+        http.setServerCert(pinned.certificate)
+        http.getServerInfo(true)
+        http.setServerCert(null)
+        http.getServerInfo(true)
+
+        assertThat(host.requests.map { it.scheme })
+            .containsExactly("http", "https", "http")
+            .inOrder()
+    }
+
+    @Test
+    fun `an address that cannot be used is an IOException`() {
+        assertThrows(IOException::class.java) { clientAt(UNUSABLE_ADDRESS) }
+    }
+
+    @Test
+    fun `a failure of the trust manager comes before the one of an unusable address`() {
+        val key = "ssl.TrustManagerFactory.algorithm"
+        val before = Security.getProperty(key)
+        Security.setProperty(key, "NoSuchTrustManagerAlgorithm")
+        try {
+            val error = assertThrows(RuntimeException::class.java) { clientAt(UNUSABLE_ADDRESS) }
+
+            assertThat(error.cause).isInstanceOf(NoSuchAlgorithmException::class.java)
+        } finally {
+            Security.setProperty(key, before)
+        }
+    }
+
+    @Test
+    fun `a platform whose factory gives no X509 trust manager cannot build a client`() {
+        val key = "ssl.TrustManagerFactory.algorithm"
+        val before = Security.getProperty(key)
+        val provider = testProvider("TrustManagerFactory.NoX509", NoX509TrustManagers::class.java)
+        Security.addProvider(provider)
+        Security.setProperty(key, "NoX509")
+        try {
+            val error = assertThrows(IllegalStateException::class.java) { clientOf(host()) }
+
+            assertThat(error.message).isEqualTo("No X509 trust manager found")
+        } finally {
+            Security.setProperty(key, before)
+            Security.removeProvider(provider.name)
+        }
+    }
+
+    @Test
+    fun `a TLS context that cannot be set up fails the request with its cause`() {
+        val host = host()
+        val http = clientOf(host)
+        val provider = testProvider("SSLContext.TLS", RefusingSslContext::class.java)
+        Security.insertProviderAt(provider, 1)
+        try {
+            val error = assertThrows(RuntimeException::class.java) { http.getServerInfo(true) }
+
+            assertThat(error.cause).isInstanceOf(KeyManagementException::class.java)
+            assertThat(host.requests).isEmpty()
+        } finally {
+            Security.removeProvider(provider.name)
+        }
+    }
+
+    @Test
     fun `without a pinned certificate a self-signed certificate is refused and audited`() {
         val host = host()
         answerApps(host)
@@ -383,9 +576,17 @@ class CertificatePinningTest {
                 http.trustManager().checkServerTrusted(arrayOf(pinned.certificate), "RSA")
             }
 
-        assertThat(error.message).isNotEqualTo("Certificate mismatch")
+        val platform =
+            assertThrows(CertificateException::class.java) {
+                platformTrustManager().checkServerTrusted(arrayOf(pinned.certificate), "RSA")
+            }
+        assertThat(error.javaClass).isEqualTo(platform.javaClass)
+        assertThat(error.message).isEqualTo(platform.message)
         assertThat(http.sawCertificateMismatch()).isFalse()
-        assertThat(audit.types).containsExactly(AuditType.TLS_FAILURE)
+        val event = audit.events.single()
+        assertThat(event.type).isEqualTo(AuditType.TLS_FAILURE)
+        assertThat(event.host).isEqualTo("127.0.0.1")
+        assertThat(event.detail).isEqualTo("error=${platform.javaClass.simpleName}")
     }
 
     @Test
@@ -468,5 +669,44 @@ class CertificatePinningTest {
 
     private companion object {
         const val TRUST_PASSWORD = "changeit"
+        const val UNUSABLE_ADDRESS = "not a host name"
     }
+}
+
+/** A security provider of a test, with one service. */
+@Suppress("DEPRECATION")
+private fun testProvider(service: String, implementation: Class<*>): Provider =
+    object : Provider("BorealisTest", 1.0, "test only") {
+        init {
+            put(service, implementation.name)
+        }
+    }
+
+internal class NoX509TrustManagers : TrustManagerFactorySpi() {
+    override fun engineInit(keyStore: KeyStore?) = Unit
+
+    override fun engineInit(parameters: ManagerFactoryParameters?) = Unit
+
+    override fun engineGetTrustManagers(): Array<TrustManager> = arrayOf(object : TrustManager {})
+}
+
+/** A TLS context that refuses every key and trust manager. */
+internal class RefusingSslContext : SSLContextSpi() {
+    override fun engineInit(
+        keys: Array<out KeyManager>?,
+        trust: Array<out TrustManager>?,
+        random: SecureRandom?,
+    ): Unit = throw KeyManagementException("refused by the test")
+
+    override fun engineGetSocketFactory(): SSLSocketFactory = error("never set up")
+
+    override fun engineGetServerSocketFactory(): SSLServerSocketFactory = error("never set up")
+
+    override fun engineCreateSSLEngine(): SSLEngine = error("never set up")
+
+    override fun engineCreateSSLEngine(host: String?, port: Int): SSLEngine = error("never set up")
+
+    override fun engineGetServerSessionContext(): SSLSessionContext = error("never set up")
+
+    override fun engineGetClientSessionContext(): SSLSessionContext = error("never set up")
 }

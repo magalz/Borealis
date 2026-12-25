@@ -28,27 +28,12 @@ import java.io.StringReader
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Proxy
-import java.net.Socket
-import java.security.GeneralSecurityException
-import java.security.KeyStore
-import java.security.Principal
-import java.security.PrivateKey
-import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.LinkedList
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.KeyManager
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLPeerUnverifiedException
-import javax.net.ssl.TrustManager
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509KeyManager
-import javax.net.ssl.X509TrustManager
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -58,8 +43,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody
 import org.xmlpull.v1.XmlPullParserException
 
-// Converted as is from the inherited Java; the rest is for later sprints:
-// - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
+// Kept (BORE-214): the functions that are not private are the API of one host.
 @Suppress("TooManyFunctions")
 class NvHTTP
 @Throws(IOException::class)
@@ -83,119 +67,21 @@ constructor(
     private lateinit var httpClientLongConnectNoReadTimeout: OkHttpClient
     private lateinit var httpClientShortConnectTimeout: OkHttpClient
 
-    private lateinit var defaultTrustManager: X509TrustManager
-    private lateinit var trustManager: X509TrustManager
-    private lateinit var keyManager: X509KeyManager
-    private var serverCert: X509Certificate?
-
-    // BOREALIS: set when the latest HTTPS request met another certificate than the pinned one; the
-    // HTTP fallback after it keeps the flag (host.failure)
-    @Volatile private var certificateMismatch = false
+    private val tls: HostTls
 
     // BOREALIS: whether this client saw the host present another certificate than the pinned one
     // (host.failure)
-    fun sawCertificateMismatch(): Boolean = certificateMismatch
+    fun sawCertificateMismatch(): Boolean = tls.certificateMismatch
 
     internal fun setServerCert(serverCert: X509Certificate?) {
-        this.serverCert = serverCert
+        tls.serverCert = serverCert
     }
 
-    private fun initializeHttpState(cryptoProvider: LimelightCryptoProvider) {
-        keyManager =
-            object : X509KeyManager {
-                override fun chooseClientAlias(
-                    keyTypes: Array<String>?,
-                    issuers: Array<Principal>?,
-                    socket: Socket?,
-                ): String = "Limelight-RSA"
-
-                override fun chooseServerAlias(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                    socket: Socket?,
-                ): String? = null
-
-                override fun getCertificateChain(alias: String?): Array<X509Certificate?> =
-                    arrayOf(cryptoProvider.clientCertificate)
-
-                override fun getClientAliases(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                ): Array<String>? = null
-
-                override fun getPrivateKey(alias: String?): PrivateKey? =
-                    cryptoProvider.clientPrivateKey
-
-                override fun getServerAliases(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                ): Array<String>? = null
-            }
-
-        defaultTrustManager = getDefaultTrustManager()
-        trustManager =
-            object : X509TrustManager {
-                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-
-                override fun checkClientTrusted(certs: Array<X509Certificate>, authType: String) {
-                    error("Should never be called")
-                }
-
-                @Throws(CertificateException::class)
-                override fun checkServerTrusted(certs: Array<X509Certificate>, authType: String) {
-                    try {
-                        // Try the default trust manager first to allow pairing with certificates
-                        // that chain up to a trusted root CA. This will raise CertificateException
-                        // if the certificate is not trusted (expected for GFE's self-signed certs).
-                        defaultTrustManager.checkServerTrusted(certs, authType)
-                    } catch (e: CertificateException) {
-                        // Check the server certificate if we've paired to this host
-                        val pinned = this@NvHTTP.serverCert
-                        if (certs.size == 1 && pinned != null) {
-                            if (certs[0] != pinned) {
-                                // BOREALIS: audit trail
-                                TlsAudit.certificateChanged(
-                                    this@NvHTTP.baseUrlHttp.host,
-                                    certs[0],
-                                    pinned,
-                                )
-                                this@NvHTTP.certificateMismatch = true // BOREALIS
-                                throw CertificateException("Certificate mismatch")
-                            }
-                        } else {
-                            // The cert chain doesn't look like a self-signed cert or we don't have
-                            // a certificate pinned, so re-throw the original validation error.
-                            // BOREALIS: audit trail
-                            TlsAudit.failure(this@NvHTTP.baseUrlHttp.host, e)
-                            throw e
-                        }
-                    }
-                }
-            }
-
-        val hv = HostnameVerifier { hostname, session ->
-            try {
-                val certificates = session.peerCertificates
-                if (certificates.size == 1 && certificates[0] == this@NvHTTP.serverCert) {
-                    // Allow any hostname if it's our pinned cert
-                    return@HostnameVerifier true
-                }
-            } catch (e: SSLPeerUnverifiedException) {
-                BorealisLog.d(
-                    LogTag.HOST,
-                    "could not read the certificate of the TLS peer",
-                    "error" to e.javaClass.simpleName,
-                )
-            }
-
-            // Fall back to default HostnameVerifier for validating CA-issued certs
-            HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)
-        }
-
+    private fun initializeHttpState() {
         httpClientLongConnectTimeout =
             OkHttpClient.Builder()
                 .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-                .hostnameVerifier(hv)
+                .hostnameVerifier(tls.hostnameVerifier)
                 .readTimeout(READ_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
                 .connectTimeout(LONG_CONNECTION_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
                 .proxy(Proxy.NO_PROXY)
@@ -232,9 +118,9 @@ constructor(
     }
 
     init {
-        this.serverCert = serverCert
+        tls = HostTls(cryptoProvider, serverCert) { baseUrlHttp.host }
 
-        initializeHttpState(cryptoProvider)
+        initializeHttpState()
 
         this.httpsPort = httpsPort
 
@@ -275,7 +161,7 @@ constructor(
         //
 
         // No pinned cert, so use HTTP
-        if (serverCert == null) {
+        if (tls.serverCert == null) {
             return openHttpConnectionToString(client, baseUrlHttp, "serverinfo")
         }
 
@@ -380,26 +266,6 @@ constructor(
     fun getComputerDetails(likelyOnline: Boolean): ComputerDetails =
         getComputerDetails(getServerInfo(likelyOnline))
 
-    // This hack is Android-specific but we do it on all platforms
-    // because it doesn't really matter
-    // Kept (BORE-178): the RuntimeException wraps a TLS setup failure that can happen.
-    @Suppress("TooGenericExceptionThrown")
-    private fun performAndroidTlsHack(client: OkHttpClient): OkHttpClient {
-        // Doing this each time we create a socket is required
-        // to avoid the SSLv3 fallback that causes connection failures
-        try {
-            val sc = SSLContext.getInstance("TLS")
-            sc.init(
-                arrayOf<KeyManager>(keyManager),
-                arrayOf<TrustManager>(trustManager),
-                SecureRandom(),
-            )
-            return client.newBuilder().sslSocketFactory(sc.socketFactory, trustManager).build()
-        } catch (e: GeneralSecurityException) {
-            throw RuntimeException(e)
-        }
-    }
-
     private fun getCompleteUrl(baseUrl: HttpUrl, path: String, query: String?): HttpUrl =
         baseUrl
             .newBuilder()
@@ -426,14 +292,14 @@ constructor(
         val request = Request.Builder().url(completeUrl).get().build()
         // BOREALIS: the flag tells about the latest HTTPS request only (host.failure)
         if (baseUrl.isHttps) {
-            certificateMismatch = false
+            tls.forgetMismatch()
         }
         val response =
             try {
-                performAndroidTlsHack(client).newCall(request).execute()
+                tls.performAndroidTlsHack(client).newCall(request).execute()
             } catch (e: SSLHandshakeException) {
                 // BOREALIS: surface a pinned-certificate mismatch as its own type (host.failure)
-                throw if (certificateMismatch && e.cause is CertificateException) {
+                throw if (tls.certificateMismatch && e.cause is CertificateException) {
                     CertificateMismatchException(e)
                 } else {
                     e
@@ -932,25 +798,6 @@ constructor(
             } catch (e: NumberFormatException) {
                 throw MalformedAnswerException("Malformed header in host response", e)
             }
-        }
-
-        // Kept (BORE-178): the RuntimeException wraps a trust manager failure that can happen.
-        @Suppress("TooGenericExceptionThrown")
-        private fun getDefaultTrustManager(): X509TrustManager {
-            try {
-                val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-                tmf.init(null as KeyStore?)
-
-                for (tm in tmf.trustManagers) {
-                    if (tm is X509TrustManager) {
-                        return tm
-                    }
-                }
-            } catch (e: GeneralSecurityException) {
-                throw RuntimeException(e)
-            }
-
-            error("No X509 trust manager found")
         }
 
         private fun makeTuple(address: String?, port: Int): AddressTuple? {

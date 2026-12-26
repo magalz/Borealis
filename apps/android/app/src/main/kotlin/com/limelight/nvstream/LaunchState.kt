@@ -25,6 +25,7 @@ internal class LaunchState(
     private val conflicts: LaunchConflicts,
     private val cancelled: BooleanSupplier,
 ) {
+    // BOREALIS: whether the last start was retried, for the connection error screen (host.failure)
     @Volatile
     var launchRetried = false
         private set

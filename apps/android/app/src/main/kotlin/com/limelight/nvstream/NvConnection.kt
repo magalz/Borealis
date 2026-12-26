@@ -252,11 +252,11 @@ open class NvConnection(
     private fun setBridgeUpUnlessCancelled(): Boolean =
         synchronized(bridgeFlagLock) {
             bridgeSetUp = true
-            val cancelled = launchCancelled
-            if (cancelled) {
+            val userLeft = launchCancelled
+            if (userLeft) {
                 bridgeSetUp = false
             }
-            !cancelled
+            !userLeft
         }
 
     /** What the thread of [start] does. */

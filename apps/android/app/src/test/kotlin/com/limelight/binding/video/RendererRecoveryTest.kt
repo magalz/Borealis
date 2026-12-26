@@ -1146,6 +1146,18 @@ class RendererRecoveryTest : RendererTestBase() {
     }
 
     @Test
+    fun `a recovery forgets those frames under the lock of their tracker`() {
+        val renderer = prepared()
+        val tracker = renderer.readMember<DecodeTimeTracker>("decodeTimeTracker")
+
+        callWhileHolding(tracker, { renderer.recoverAsLastThread(RECOVERY_RESTART) }) {
+            assertThat(events<CodecEvent.Stopped>()).isEmpty()
+        }
+
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+    }
+
+    @Test
     fun `a recovery that was cancelled before it began is not counted and does nothing`() {
         val renderer = prepared()
         // The stop comes after this thread passed the check for a recovery, as the renderer

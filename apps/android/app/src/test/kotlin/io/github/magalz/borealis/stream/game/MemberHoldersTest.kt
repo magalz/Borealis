@@ -6,38 +6,39 @@ import org.junit.Test
 
 private const val HERE = "io.github.magalz.borealis.stream.game"
 
+// The members are public: the search reads them by reflection, so nothing names most of them.
 private class Drawer {
-    private var coins = 1
+    val coins = 1
     var label = "drawer"
     val shared = "a reference"
-    private val pairs = 2
+    val pairs = 2
 
-    private fun count(): Int = coins + pairs
+    fun count(): Int = coins + pairs
 
-    private fun open(): Int = coins
+    fun open(): Int = coins
 }
 
 private class Shelf {
-    private val pairs = 3
+    val pairs = 3
     val shared = "a reference"
 
-    private fun open(): Int = pairs
+    fun open(): Int = pairs
 }
 
 private class Desk {
     val drawer = Drawer()
-    private val again = drawer
+    val again = drawer
     lateinit var later: Drawer
     var shared = "the value"
     var label = "desk"
-    private val foreign = java.util.ArrayList<String>()
+    val foreign = java.util.ArrayList<String>()
 
-    private fun open(): Int = 0
+    fun open(): String = label
 }
 
 private class Cupboard {
-    private val drawer = Drawer()
-    private val shelf = Shelf()
+    val drawer = Drawer()
+    val shelf = Shelf()
 }
 
 /**

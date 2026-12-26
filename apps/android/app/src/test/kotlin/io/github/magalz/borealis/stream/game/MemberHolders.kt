@@ -36,18 +36,13 @@ private fun Any.holders(
     packageName: String,
     name: String,
     members: (Class<*>) -> Array<out Member>,
-): Map<Any, Member> {
-    val found = mutableListOf<Pair<Any, Member>>()
-    for (field in javaClass.declaredFields) {
-        if (Modifier.isStatic(field.modifiers)) continue
-        val held = field.apply { isAccessible = true }.get(this) ?: continue
-        if (held === this || held.javaClass.name.substringBeforeLast('.') != packageName) continue
-        if (found.any { it.first === held }) continue
-        val member = held.declared(name, members) ?: continue
-        found += held to member
-    }
-    return found.toMap()
-}
+): Map<Any, Member> =
+    javaClass.declaredFields
+        .filterNot { Modifier.isStatic(it.modifiers) }
+        .mapNotNull { it.apply { isAccessible = true }.get(this) }
+        .filter { it !== this && it.javaClass.name.substringBeforeLast('.') == packageName }
+        .mapNotNull { held -> held.declared(name, members)?.let { held to it } }
+        .toMap()
 
 /** The instance member [name] that the class of this object or one above it declares, or null. */
 private fun Any.declared(name: String, members: (Class<*>) -> Array<out Member>): Member? =

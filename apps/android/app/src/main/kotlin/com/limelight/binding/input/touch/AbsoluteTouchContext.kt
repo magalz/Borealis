@@ -22,9 +22,9 @@ private const val TOUCH_DOWN_DEAD_ZONE_DISTANCE_THRESHOLD = 20
 // The mouse button of a tap goes up this long after it went down.
 private const val BUTTON_RELEASE_DELAY = 100L
 
-// Converted as is from the inherited Java; TooManyFunctions stays: the class waits for its split
-// (Sprint 18d backlog).
-@Suppress("TooManyFunctions")
+private fun distanceExceeds(deltaX: Int, deltaY: Int, limit: Int): Boolean =
+    sqrt(deltaX.toDouble().pow(2) + deltaY.toDouble().pow(2)) > limit
+
 class AbsoluteTouchContext(
     private val conn: NvConnection,
     override val actionIndex: Int,
@@ -92,9 +92,6 @@ class AbsoluteTouchContext(
 
         return true
     }
-
-    private fun distanceExceeds(deltaX: Int, deltaY: Int, limit: Int): Boolean =
-        sqrt(deltaX.toDouble().pow(2) + deltaY.toDouble().pow(2)) > limit
 
     private fun updatePosition(eventX: Int, eventY: Int) {
         // We may get values slightly outside our view region on ACTION_HOVER_ENTER and

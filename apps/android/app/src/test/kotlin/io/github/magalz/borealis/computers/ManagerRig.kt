@@ -349,7 +349,7 @@ class ManagerRule : ExternalResource() {
 
     /**
      * Whether any thread holds the lock that lets one thread at a time bind the process to a
-     * network. The service keeps it private: this reads the field.
+     * network. It is private in the owner of the WAN address: this reads the field.
      */
     fun defaultNetworkLockIsHeld(): Boolean =
         (serviceState("externalAddress", "defaultNetworkLock") as ReentrantLock).isLocked

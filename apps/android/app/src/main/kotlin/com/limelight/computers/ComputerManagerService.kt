@@ -42,8 +42,6 @@ class ComputerManagerService : Service() {
     private var listener: ComputerManagerListener? = null
     @Volatile private var pollingActive = false
 
-    // Built with the service, which has no context yet: they keep the reference and use nothing of
-    // it until they are asked.
     private val database = HostDatabase()
     private val parallelPoll = ParallelPoll(this)
     private val externalAddress = ExternalAddress(this)

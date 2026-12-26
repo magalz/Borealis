@@ -76,28 +76,28 @@ internal const val MIME_AV1 = "video/av01"
 @Suppress("LargeClass", "TooManyFunctions")
 class MediaCodecDecoderRenderer(
     private val activity: Activity,
-    private val prefs: PreferenceConfiguration,
+    internal val prefs: PreferenceConfiguration,
     private val crashListener: CrashListener,
-    private val consecutiveCrashCount: Int,
+    internal val consecutiveCrashCount: Int,
     requestedHdr: Boolean,
-    private val glRenderer: String?,
+    internal val glRenderer: String?,
 ) : VideoDecoderRenderer(), Choreographer.FrameCallback {
     // BOREALIS: raised once, when the first output buffer is released for rendering
     @JvmField val firstFrameSignal = FirstFrameSignal()
     // BOREALIS: set by setHdrMode, used once by the IDR CSD fetch
     private val hdrRestartReuse = HdrRestartReuse()
 
-    private val decoders = StreamDecoders(prefs, requestedHdr, consecutiveCrashCount)
+    internal val decoders = StreamDecoders(prefs, requestedHdr, consecutiveCrashCount)
     // BOREALIS: logs the stream profile, never affects decoding
     // BOREALIS: HEVC SPS diagnostics
     private val hevcSpsMonitor =
         HevcSpsMonitor.forDecoder(decoders.hevcDecoder, requestedHdr, BuildConfig.DEBUG)
-    private val video = VideoStreamParameters()
-    private val spsPatcher = H264SpsPatcher()
-    private val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
+    internal val video = VideoStreamParameters()
+    internal val spsPatcher = H264SpsPatcher()
+    internal val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
     private val decodeTimings = DecodeTimings()
-    private val stats = VideoStatsWindows(decodeTimings, ::getDecoderName)
-    private val output =
+    internal val stats = VideoStatsWindows(decodeTimings, ::getDecoderName)
+    internal val output =
         DecoderOutput(
             prefs,
             stats,
@@ -117,8 +117,12 @@ class MediaCodecDecoderRenderer(
 
     @Volatile private var videoDecoder: MediaCodec? = null
     private var rendererThread: Thread? = null
-    private var adaptivePlayback = false
-    private var fusedIdrFrame = false
+    internal var adaptivePlayback = false
+        private set
+
+    internal var fusedIdrFrame = false
+        private set
+
     private var renderTarget: SurfaceHolder? = null
     @Volatile private var stopping = false
     private var reportedCrash = false
@@ -134,8 +138,11 @@ class MediaCodecDecoderRenderer(
     private var codecRecoveryThreadQuiescedFlags = 0
     private var codecRecoveryAttempts = 0
 
-    private var inputFormat: MediaFormat? = null
-    private var configuredFormat: MediaFormat? = null
+    internal var inputFormat: MediaFormat? = null
+        private set
+
+    internal var configuredFormat: MediaFormat? = null
+        private set
 
     private var initialException: RendererException? = null
     private var initialExceptionTimestamp = 0L
@@ -146,7 +153,8 @@ class MediaCodecDecoderRenderer(
     private var choreographerHandlerThread: HandlerThread? = null
     private var choreographerHandler: Handler? = null
 
-    private var numFramesIn = 0
+    internal var numFramesIn = 0
+        private set
 
     // The inherited Java used these without a check, so a call before the field was set failed
     // with a NullPointerException at that point. Keep the exception.

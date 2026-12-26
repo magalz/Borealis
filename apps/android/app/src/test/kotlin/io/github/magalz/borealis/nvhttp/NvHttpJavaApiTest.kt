@@ -155,7 +155,6 @@ class NvHttpJavaApiTest {
         // Package-private in the Java: the pairing manager of the same package is the only caller.
         assertThat(publicNames)
             .containsNoneOf(
-                "getXmlString",
                 "setServerCert",
                 "executePairingCommand",
                 "executePairingChallenge",

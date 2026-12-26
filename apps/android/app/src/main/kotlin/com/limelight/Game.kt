@@ -1011,11 +1011,11 @@ class Game :
 
         // Hide on-screen overlays in PiP mode
         if (isInPictureInPictureMode) {
-            isHidingOverlays = true
+            noteHiding(true)
 
             virtualController?.hide()
 
-            notificationOverlayView.visibility = View.GONE
+            hide()
 
             // Disable sensors while in PiP mode
             controllerHandler.disableSensors()
@@ -1023,13 +1023,13 @@ class Game :
             // Update GameManager state to indicate we're in PiP (still gaming, but interruptible)
             UiHelper.notifyStreamEnteringPiP(this)
         } else {
-            isHidingOverlays = false
+            noteHiding(false)
 
             // Restore overlays to previous state when leaving PiP
 
             virtualController?.show()
 
-            notificationOverlayView.visibility = requestedNotificationOverlayVisibility
+            show()
 
             // Enable sensors again after exiting PiP
             controllerHandler.enableSensors()
@@ -3640,27 +3640,41 @@ class Game :
         stopRan || displayedFailureDialog || isFinishing || isDestroyed
 
     override fun connectionStatusUpdate(connectionStatus: Int) {
-        runOnUiThread {
-            if (prefConfig.disableWarnings) {
-                return@runOnUiThread
-            }
+        runOnUiThread { update(connectionStatus) }
+    }
 
-            if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
-                if (prefConfig.bitrate > SLOW_CONNECTION_BITRATE_KBPS) {
-                    notificationOverlayView.text = resources.getString(R.string.slow_connection_msg)
-                } else {
-                    notificationOverlayView.text = resources.getString(R.string.poor_connection_msg)
-                }
-
-                requestedNotificationOverlayVisibility = View.VISIBLE
-            } else if (connectionStatus == MoonBridge.CONN_STATUS_OKAY) {
-                requestedNotificationOverlayVisibility = View.GONE
-            }
-
-            if (!isHidingOverlays) {
-                notificationOverlayView.visibility = requestedNotificationOverlayVisibility
-            }
+    private fun update(connectionStatus: Int) {
+        if (prefConfig.disableWarnings) {
+            return
         }
+
+        if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
+            if (prefConfig.bitrate > SLOW_CONNECTION_BITRATE_KBPS) {
+                notificationOverlayView.text = resources.getString(R.string.slow_connection_msg)
+            } else {
+                notificationOverlayView.text = resources.getString(R.string.poor_connection_msg)
+            }
+
+            requestedNotificationOverlayVisibility = View.VISIBLE
+        } else if (connectionStatus == MoonBridge.CONN_STATUS_OKAY) {
+            requestedNotificationOverlayVisibility = View.GONE
+        }
+
+        if (!isHidingOverlays) {
+            notificationOverlayView.visibility = requestedNotificationOverlayVisibility
+        }
+    }
+
+    private fun noteHiding(hiding: Boolean) {
+        isHidingOverlays = hiding
+    }
+
+    private fun hide() {
+        notificationOverlayView.visibility = View.GONE
+    }
+
+    private fun show() {
+        notificationOverlayView.visibility = requestedNotificationOverlayVisibility
     }
 
     override fun connectionStarted() {

@@ -569,7 +569,7 @@ class MediaCodecDecoderRenderer(
         nextInputBufferIndex = -1
         outputBufferQueue.clear()
         // BOREALIS: stream.perf
-        synchronized(decodeTimeTracker) { decodeTimeTracker.clear() }
+        clear()
     }
 
     private fun restartCodec() {
@@ -1233,6 +1233,16 @@ class MediaCodecDecoderRenderer(
         }
     }
 
+    private fun clear() {
+        synchronized(decodeTimeTracker) { decodeTimeTracker.clear() }
+    }
+
+    private fun onInput(timestampUs: Long) {
+        synchronized(decodeTimeTracker) {
+            decodeTimeTracker.onInput(timestampUs, System.nanoTime())
+        }
+    }
+
     private fun queueNextInputBuffer(timestampUs: Long, codecFlags: Int): Boolean {
         val codecRecovered: Boolean
 
@@ -1240,9 +1250,7 @@ class MediaCodecDecoderRenderer(
             // BOREALIS: stream.perf
             if ((codecFlags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                 // BOREALIS: before the queue, so a fast output finds it (stream.perf)
-                synchronized(decodeTimeTracker) {
-                    decodeTimeTracker.onInput(timestampUs, System.nanoTime())
-                }
+                onInput(timestampUs)
             }
             requireDecoder()
                 .queueInputBuffer(

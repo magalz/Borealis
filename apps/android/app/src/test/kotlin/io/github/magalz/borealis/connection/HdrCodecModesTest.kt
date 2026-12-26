@@ -9,8 +9,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The codec modes of the host that let a stream be HDR (`HDR_CODEC_MODES` of `NvConnection`): HEVC
- * Main10 and AV1 Main10 only.
+ * The codec modes of the host that let a stream be HDR (`HDR_CODEC_MODES` of `HostNegotiation`):
+ * HEVC Main10 and AV1 Main10 only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(

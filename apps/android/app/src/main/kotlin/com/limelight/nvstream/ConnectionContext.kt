@@ -31,3 +31,9 @@ class ConnectionContext {
 
     @JvmField var videoCapabilities = 0
 }
+
+/**
+ * The listener of a start that is under way: [NvConnection.start] sets it before anything uses it.
+ */
+internal val ConnectionContext.listener: NvConnectionListener
+    get() = checkNotNull(connListener)

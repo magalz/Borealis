@@ -188,6 +188,18 @@ class StartFailuresTest {
     }
 
     @Test
+    fun `a mismatch whose fallback fails keeps that failure as its cause in the log`() {
+        rig.host.identity = TestIdentities.otherHostRsa
+        rig.script.serverInfoReplies += HostReply.status(500, "Server Error", ByteArray(0))
+
+        startAndFail()
+
+        val record = log.records.single { it.message.startsWith("start failed") }
+        assertThat(record.stackTrace)
+            .contains("Caused by: com.limelight.nvstream.http.HostHttpResponseException")
+    }
+
+    @Test
     fun `a PC that is not paired with this device ends the start at the serverinfo`() {
         rig.script.paired = false
 

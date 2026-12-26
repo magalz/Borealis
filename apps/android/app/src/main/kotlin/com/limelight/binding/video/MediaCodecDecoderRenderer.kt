@@ -24,11 +24,7 @@ import io.github.magalz.borealis.host.video.HevcSpsMonitor
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.stream.DecodeTimeLog
-import io.github.magalz.borealis.stream.DecodeTimeTracker
 import io.github.magalz.borealis.stream.PerfSnapshotSink
-import io.github.magalz.borealis.stream.PerfSnapshots
-import io.github.magalz.borealis.stream.PerfWindow
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -40,8 +36,6 @@ import java.util.concurrent.atomic.AtomicInteger
 // BOREALIS: keeps the first IDR across the HDR decoder restart (host.video)
 // BOREALIS: HEVC SPS diagnostics (host.video)
 // BOREALIS: stream.perf
-// BOREALIS: logs what the decoder did per window (stream.perf)
-// BOREALIS: structured performance numbers (stream.perf)
 
 private const val CR_MAX_TRIES = 10
 private const val CR_RECOVERY_TYPE_NONE = 0
@@ -65,10 +59,7 @@ private const val OUTPUT_BUFFER_TIMEOUT_US = 50000L
 private const val QUIESCE_WAIT_MS = 1000L
 private const val LONG_DEQUEUE_MS = 20
 private const val DECODER_HUNG_MS = 5000
-private const val STATS_WINDOW_MS = 1000
-private const val MICROS_PER_MILLI = 1000
-private const val HALF_MILLI_US = 500
-private const val MAX_DECODE_TIME_US = 1000000L
+internal const val MICROS_PER_MILLI = 1000
 
 // Within 80% of the next frame, in nanoseconds of a second.
 private const val FRAME_DUE_NUMERATOR_NS = 800000000
@@ -110,6 +101,7 @@ class MediaCodecDecoderRenderer(
     private val spsPatcher = H264SpsPatcher()
     private val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
     private val decodeTimings = DecodeTimings()
+    private val stats = VideoStatsWindows(decodeTimings, ::getDecoderName)
 
     // BOREALIS: setHdrMode (control stream thread) and setup each write one of currentHdrMetadata
     // and videoDecoder and read the other, so both are volatile: a stale read on both sides would
@@ -126,15 +118,6 @@ class MediaCodecDecoderRenderer(
     private var renderTarget: SurfaceHolder? = null
     @Volatile private var stopping = false
     private var reportedCrash = false
-
-    // BOREALIS: the in-game overlay asks for structured numbers at runtime, whatever the preference
-    // says (stream.perf)
-    @Volatile private var perfEnabled = false
-    @Volatile private var perfSink: PerfSnapshotSink? = null
-    // BOREALIS: the audio delay for the overlay, asked when a snapshot is built; the stream
-    // activity sets the source of its audio renderer (stream.perf)
-    @Volatile private var audioDelaySource: () -> Int? = { null }
-    private var audioDelayFailureLogged = false
 
     private val codecRecoveryType = AtomicInteger(CR_RECOVERY_TYPE_NONE)
     private val codecRecoveryMonitor = Any()
@@ -154,13 +137,7 @@ class MediaCodecDecoderRenderer(
     private var initialException: RendererException? = null
     private var initialExceptionTimestamp = 0L
 
-    private val activeWindowVideoStats = VideoStats()
-    private val lastWindowVideoStats = VideoStats()
-    private val globalVideoStats = VideoStats()
-
     private var lastTimestampUs = 0L
-    private var gotFrameNumber = false
-    private var lastFrameNumber = 0
     private var baseTimestampUs = 0L
 
     private val outputBufferQueue = LinkedBlockingQueue<Int>()
@@ -207,66 +184,22 @@ class MediaCodecDecoderRenderer(
 
     // BOREALIS: turns the per-second performance window on or off at runtime (stream.perf)
     fun setPerfEnabled(enabled: Boolean) {
-        perfEnabled = enabled
+        stats.perfEnabled = enabled
     }
 
     // BOREALIS: receives a PerfSnapshot about once a second while the window is on (stream.perf)
     fun setPerfSink(sink: PerfSnapshotSink?) {
-        perfSink = sink
+        stats.perfSink = sink
     }
 
     // BOREALIS: where a snapshot reads the audio delay in ms, null while it is not known
     // (stream.perf)
     fun setAudioDelaySource(source: () -> Int?) {
-        audioDelaySource = source
+        stats.audioDelaySource = source
     }
 
     // BOREALIS: the name of the decoder of the active video format, for Session info (stream.perf)
     fun getDecoderName(): String? = decoders.nameFor(video.videoFormat)
-
-    // BOREALIS: the source belongs to the stream activity and runs on the native video submit
-    // thread: one that throws has no delay to show, and its failure is logged once, not thrown into
-    // the JNI callback (stream.perf)
-    @Suppress("TooGenericExceptionCaught")
-    private fun audioDelayOrNull(): Int? =
-        try {
-            audioDelaySource()
-        } catch (e: Exception) {
-            if (!audioDelayFailureLogged) {
-                audioDelayFailureLogged = true
-                LimeLog.warning("The audio delay source failed, the overlay has no audio delay: $e")
-            }
-            null
-        }
-
-    // BOREALIS: builds the snapshot of the last two windows, the same numbers the text overlay
-    // shows (stream.perf)
-    private fun pushPerfSnapshot() {
-        val sink = perfSink ?: return
-        val lastTwo = VideoStats()
-        lastTwo.add(lastWindowVideoStats)
-        lastTwo.add(activeWindowVideoStats)
-        val elapsedMs = SystemClock.uptimeMillis() - lastTwo.measurementStartTimestamp
-        sink.onPerf(
-            PerfSnapshots.from(
-                PerfWindow(
-                    lastTwo.totalFrames,
-                    lastTwo.totalFramesReceived,
-                    lastTwo.totalFramesRendered,
-                    lastTwo.framesLost,
-                    lastTwo.decoderTimeUs, // BOREALIS: stream.perf
-                    lastTwo.framesWithHostProcessingLatency,
-                    lastTwo.minHostProcessingLatency.code,
-                    lastTwo.maxHostProcessingLatency.code,
-                    lastTwo.totalHostProcessingLatency,
-                    lastTwo.totalBytes,
-                    elapsedMs,
-                ),
-                MoonBridge.getEstimatedRttInfo(),
-                audioDelayOrNull(),
-            )
-        )
-    }
 
     fun getActiveVideoFormat(): Int {
         return video.videoFormat
@@ -833,7 +766,7 @@ class MediaCodecDecoderRenderer(
                     requireDecoder().releaseOutputBuffer(nextOutputBuffer, frameTime)
 
                     lastRenderedFrameTimeNanos = frameTime
-                    countRendered()
+                    stats.countRendered()
                     // BOREALIS: first-frame signal
                     firstFrameSignal.frameRendered()
                 } catch (ignored: IllegalStateException) {
@@ -959,7 +892,7 @@ class MediaCodecDecoderRenderer(
             return false
         }
 
-        addDecodeTime(matchedDecodeUs, presentationTimeUs)
+        stats.addDecodeTime(matchedDecodeUs, presentationTimeUs)
         return true
     }
 
@@ -977,13 +910,9 @@ class MediaCodecDecoderRenderer(
             requireDecoder().releaseOutputBuffer(lastIndex, System.nanoTime())
         }
 
-        countRendered()
+        stats.countRendered()
         // BOREALIS: first-frame signal
         firstFrameSignal.frameRendered()
-    }
-
-    private fun countRendered() {
-        activeWindowVideoStats.totalFramesRendered++
     }
 
     // For the balanced frame pacing case, the Choreographer callback will handle rendering. We just
@@ -1007,28 +936,6 @@ class MediaCodecDecoderRenderer(
         // Add this buffer
         outputBufferQueue.add(lastIndex)
         return true
-    }
-
-    // Add delta time to the totals (excluding probable outliers)
-    // BOREALIS: stream.perf: from the queue time when the output matched an input, else from the
-    // timestamp as before
-    private fun addDecodeTime(matchedDecodeUs: Long, presentationTimeUs: Long) {
-        val decodeUs = // BOREALIS: stream.perf
-            if (matchedDecodeUs != DecodeTimeTracker.NO_MATCH) {
-                matchedDecodeUs
-            } else {
-                (SystemClock.uptimeMillis() - (presentationTimeUs / MICROS_PER_MILLI)) *
-                    MICROS_PER_MILLI
-            }
-        // BOREALIS: stream.perf
-        if (decodeUs >= 0 && decodeUs < MAX_DECODE_TIME_US) {
-            // BOREALIS: stream.perf
-            val delta = (decodeUs + HALF_MILLI_US) / MICROS_PER_MILLI
-            // BOREALIS: stream.perf
-            activeWindowVideoStats.decoderTimeUs += decodeUs
-            activeWindowVideoStats.decoderTimeMs += delta
-            activeWindowVideoStats.totalTimeMs += delta
-        }
     }
 
     private fun fetchNextInputBuffer(): Boolean {
@@ -1320,7 +1227,7 @@ class MediaCodecDecoderRenderer(
         receiveTimeUs: Long,
         enqueueTimeUs: Long,
     ): Boolean {
-        countHostLatency(latency, receiveTimeUs, enqueueTimeUs)
+        stats.countHostLatency(latency, receiveTimeUs, enqueueTimeUs)
 
         return fetchNextInputBuffer()
     }
@@ -1448,86 +1355,14 @@ class MediaCodecDecoderRenderer(
      * second has passed. Runs for every unit of every frame.
      */
     private fun countUnit(frameNumber: Int, frameType: Int, length: Int) {
-        countLoss(frameNumber)
+        stats.countLoss(frameNumber)
 
         // Reset CSD data for each IDR frame
-        if (isNewFrame(frameNumber) && frameType == MoonBridge.FRAME_TYPE_IDR) {
+        if (stats.isNewFrame(frameNumber) && frameType == MoonBridge.FRAME_TYPE_IDR) {
             parameterSets.clear()
         }
 
-        countBytes(frameNumber, length)
-    }
-
-    private fun countLoss(frameNumber: Int) {
-        if (!gotFrameNumber) {
-            // The first frame, whatever its number (it may be 0), starts the first window
-            activeWindowVideoStats.measurementStartTimestamp = SystemClock.uptimeMillis()
-            gotFrameNumber = true
-        } else if (frameNumber != lastFrameNumber && frameNumber != lastFrameNumber + 1) {
-            // We can receive the same "frame" multiple times if it's an IDR frame.
-            // In that case, each frame start NALU is submitted independently.
-            activeWindowVideoStats.framesLost += frameNumber - lastFrameNumber - 1
-            activeWindowVideoStats.totalFrames += frameNumber - lastFrameNumber - 1
-            activeWindowVideoStats.frameLossEvents++
-        }
-    }
-
-    private fun isNewFrame(frameNumber: Int): Boolean = lastFrameNumber != frameNumber
-
-    private fun countBytes(frameNumber: Int, length: Int) {
-        lastFrameNumber = frameNumber
-        // BOREALIS: stream.perf
-        activeWindowVideoStats.totalBytes += length
-
-        // Flip stats windows roughly every second
-        if (
-            SystemClock.uptimeMillis() >=
-                activeWindowVideoStats.measurementStartTimestamp + STATS_WINDOW_MS
-        ) {
-            if (perfEnabled) {
-                // BOREALIS: stream.perf
-                pushPerfSnapshot()
-            }
-            // BOREALIS: stream.perf
-            DecodeTimeLog.window(getDecoderName(), decodeTimings.drainDecodeWindow())
-
-            globalVideoStats.add(activeWindowVideoStats)
-            lastWindowVideoStats.copy(activeWindowVideoStats)
-            activeWindowVideoStats.clear()
-            activeWindowVideoStats.measurementStartTimestamp = SystemClock.uptimeMillis()
-        }
-    }
-
-    /** Counts the host latency, the received frame and the receive time of one decode unit. */
-    private fun countHostLatency(latency: Char, receiveTimeUs: Long, enqueueTimeUs: Long) {
-        if (latency.code != 0) {
-            if (activeWindowVideoStats.minHostProcessingLatency.code != 0) {
-                activeWindowVideoStats.minHostProcessingLatency =
-                    minOf(
-                            activeWindowVideoStats.minHostProcessingLatency.code,
-                            latency.code,
-                        )
-                        .toChar()
-            } else {
-                activeWindowVideoStats.minHostProcessingLatency = latency
-            }
-            activeWindowVideoStats.framesWithHostProcessingLatency += 1
-        }
-        activeWindowVideoStats.maxHostProcessingLatency =
-            maxOf(
-                    activeWindowVideoStats.maxHostProcessingLatency.code,
-                    latency.code,
-                )
-                .toChar()
-        activeWindowVideoStats.totalHostProcessingLatency += latency.code
-
-        activeWindowVideoStats.totalFramesReceived++
-        activeWindowVideoStats.totalFrames++
-
-        // Count time from first packet received to enqueue time as receive time
-        // We will count DU queue time as part of decoding, because it is directly
-        // caused by a slow decoder.
-        activeWindowVideoStats.totalTimeMs += (enqueueTimeUs - receiveTimeUs) / MICROS_PER_MILLI
+        stats.countBytes(frameNumber, length)
     }
 
     private fun replaySps(): Boolean {
@@ -1554,19 +1389,9 @@ class MediaCodecDecoderRenderer(
 
     override fun getCapabilities(): Int = decoders.getCapabilities()
 
-    fun getAverageEndToEndLatency(): Int {
-        if (globalVideoStats.totalFramesReceived == 0) {
-            return 0
-        }
-        return (globalVideoStats.totalTimeMs / globalVideoStats.totalFramesReceived).toInt()
-    }
+    fun getAverageEndToEndLatency(): Int = stats.getAverageEndToEndLatency()
 
-    fun getAverageDecoderLatency(): Int {
-        if (globalVideoStats.totalFramesReceived == 0) {
-            return 0
-        }
-        return (globalVideoStats.decoderTimeMs / globalVideoStats.totalFramesReceived).toInt()
-    }
+    fun getAverageDecoderLatency(): Int = stats.getAverageDecoderLatency()
 
     private class DecoderHungException(private val hangTimeMs: Int) : RuntimeException() {
         override fun toString(): String {
@@ -1707,12 +1532,12 @@ class MediaCodecDecoderRenderer(
                 "CSD stats: ${renderer.parameterSets.numVpsIn}, ${renderer.parameterSets.numSpsIn}, ${renderer.parameterSets.numPpsIn}$DELIMITER"
             str += "Frames in-out: ${renderer.numFramesIn}, ${renderer.numFramesOut}$DELIMITER"
             str +=
-                "Total frames received: ${renderer.globalVideoStats.totalFramesReceived}$DELIMITER"
+                "Total frames received: ${renderer.stats.globalVideoStats.totalFramesReceived}$DELIMITER"
             str +=
-                "Total frames rendered: ${renderer.globalVideoStats.totalFramesRendered}$DELIMITER"
+                "Total frames rendered: ${renderer.stats.globalVideoStats.totalFramesRendered}$DELIMITER"
             str +=
-                "Frame losses: ${renderer.globalVideoStats.framesLost} in " +
-                    "${renderer.globalVideoStats.frameLossEvents} loss events$DELIMITER"
+                "Frame losses: ${renderer.stats.globalVideoStats.framesLost} in " +
+                    "${renderer.stats.globalVideoStats.frameLossEvents} loss events$DELIMITER"
             str +=
                 "Average end-to-end client latency: ${renderer.getAverageEndToEndLatency()}ms" +
                     DELIMITER

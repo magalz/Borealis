@@ -126,7 +126,7 @@ class ConnectionTypeBranchesTest {
                 providerOf(TestIdentities.clientRsa),
                 TestIdentities.hostRsa.certificate,
             )
-        return ReflectionHelpers.callInstanceMethod(connection, "detectServerConnectionType")
+        return connection.callDetection("detectServerConnectionType")
     }
 
     @Test

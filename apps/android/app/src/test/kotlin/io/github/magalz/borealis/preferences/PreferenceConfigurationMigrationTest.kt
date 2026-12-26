@@ -577,16 +577,33 @@ class PreferenceConfigurationMigrationTest {
         }
     }
 
-    /** The method and its receiver: none for a static method, the companion for a Kotlin one. */
+    /**
+     * The method and its receiver: none for a static method, else the companion or the object that
+     * declares it. Exactly one of these places must have it.
+     */
     private fun resolutionStringMethod(): Pair<Method, Any?> {
         val outer = PreferenceConfiguration::class.java
-        declaredResolutionString(outer)?.let {
-            return it to null
-        }
-        val companionType = Class.forName("${outer.name}\$Companion")
         val companion =
             outer.getDeclaredField("Companion").also { it.isAccessible = true }.get(null)
-        return checkNotNull(declaredResolutionString(companionType)) to companion
+        val places =
+            listOfNotNull(
+                outer to null,
+                companion.javaClass to companion,
+                resolutionPreferences(),
+            )
+        return places
+            .mapNotNull { (type, receiver) ->
+                declaredResolutionString(type)?.let { it to receiver }
+            }
+            .single()
+    }
+
+    /** The object `ResolutionPreferences` and its instance, or null when there is no such class. */
+    private fun resolutionPreferences(): Pair<Class<*>, Any?>? {
+        val type =
+            runCatching { Class.forName("com.limelight.preferences.ResolutionPreferences") }
+                .getOrNull() ?: return null
+        return type to type.getDeclaredField("INSTANCE").also { it.isAccessible = true }.get(null)
     }
 
     private fun declaredResolutionString(type: Class<*>): Method? =

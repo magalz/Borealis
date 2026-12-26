@@ -44,6 +44,7 @@ class PairingKeyAlgorithmTest {
 
         val error = assertThrows(IOException::class.java) { rig.pair() }
 
+        assertThat(error).hasMessageThat().isEqualTo("Unreadable signature or key in host response")
         assertThat(error).hasCauseThat().isInstanceOf(NoSuchAlgorithmException::class.java)
         assertThat(error).hasCauseThat().hasMessageThat().isEqualTo("Unhandled key algorithm: DSA")
         assertThat(rig.seen).containsExactlyElementsIn(UP_TO_THE_SIGNATURE).inOrder()

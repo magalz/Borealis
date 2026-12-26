@@ -390,6 +390,67 @@ class StartSameAppTest {
         assertThat(waitedMs).isLessThan(PAUSE_MS - SLACK_MS)
     }
 
+    @Test
+    fun `an app that runs and is not in the app list is asked about without a name`() {
+        rig.script.running(DESKTOP_ID)
+        rig.script.apps = mapOf(OTHER_ID to OTHER_NAME)
+
+        startAndEnd()
+
+        assertThat(listener.events)
+            .containsExactly(
+                "stageStarting $DESKTOP_NAME",
+                "launchConflict running=$DESKTOP_ID/null requested=$DESKTOP_ID/$DESKTOP_NAME",
+            )
+            .inOrder()
+    }
+
+    /** A GFE host does not build a display for each device: its failed handshake is a failure. */
+    @Test
+    fun `a join on a GFE host and a failed handshake do not restart the start`() {
+        rig.script.running(DESKTOP_ID, HostScript.GFE_BUSY)
+        listener.conflictChoice = ConflictChoice.JOIN
+        ShadowRecordingBridge.onStartConnection = rtspFailsOnce()
+
+        rig.start(rig.connection())
+        awaitRestartOrFailure()
+
+        assertThat(listener.events.last())
+            .isEqualTo("stageFailed RTSP handshake ports=$RTSP_PORTS error=-1")
+        assertThat(ShadowRecordingBridge.named("startConnection")).hasSize(1)
+    }
+
+    /** A restart would not find the other app again, which the user joined this one time. */
+    @Test
+    fun `a join of another app and a failed handshake do not restart the start`() {
+        rig.script.running(OTHER_ID)
+        listener.conflictChoice = ConflictChoice.JOIN
+        ShadowRecordingBridge.onStartConnection = rtspFailsOnce()
+
+        rig.start(rig.connection())
+        awaitRestartOrFailure()
+
+        assertThat(listener.events.last())
+            .isEqualTo("stageFailed RTSP handshake ports=$RTSP_PORTS error=-1")
+        assertThat(ShadowRecordingBridge.named("startConnection")).hasSize(1)
+    }
+
+    @Test
+    fun `a join that launches instead and a failed handshake do not restart the start`() {
+        rig.script.running(DESKTOP_ID)
+        rig.script.resumeReplies += HostReply.failure("503", "No running app to resume")
+        listener.conflictChoice = ConflictChoice.JOIN
+        ShadowRecordingBridge.onStartConnection = rtspFailsOnce()
+
+        rig.start(rig.connection())
+        awaitRestartOrFailure()
+
+        assertThat(listener.events.last())
+            .isEqualTo("stageFailed RTSP handshake ports=$RTSP_PORTS error=-1")
+        assertThat(ShadowRecordingBridge.named("startConnection")).hasSize(1)
+        assertThat(steps()).containsExactly("/applist", "/resume", "/launch").inOrder()
+    }
+
     /** `/serverinfo` shows no app, and the host refuses `/launch`: the app started meanwhile. */
     private fun raceWithDesktop() {
         rig.script.launchReplies +=

@@ -3,8 +3,7 @@ package com.limelight.nvstream
 import io.github.magalz.borealis.host.launch.ConflictAnswer
 import io.github.magalz.borealis.host.launch.ConflictChoice
 
-// Converted as is from the inherited Java; TooManyFunctions stays: splitting the listener changes
-// Game and HeldStageFailures, which implement it, and is a class split (Sprint 18d backlog).
+// Kept (BORE-213): a fixed interface. Game implements it and HeldStageFailures wraps it whole.
 @Suppress("TooManyFunctions")
 interface NvConnectionListener {
     fun stageStarting(stage: String?)

@@ -108,6 +108,21 @@ class MalformedAnswerTest {
     }
 
     @Test
+    fun `a prefix that the XML does not declare fails the request as malformed XML`() {
+        val body = answer("""<x a:b="1"/>""")
+
+        for (read in
+            listOf<() -> Any?>(
+                { http.getGpuType(body) },
+                { NvHTTP.getAppListByReader(StringReader(body)) },
+            )) {
+            assertThat(assertThrows(IOException::class.java) { read() })
+                .hasMessageThat()
+                .isEqualTo("Malformed XML in host response")
+        }
+    }
+
+    @Test
     fun `a header that the HTTP client cannot read fails the request, and unpair says no`() {
         NvFakeHost().use { host ->
             host.answer("/serverinfo", HostReply.raw(UNREADABLE_RETRY_AFTER))

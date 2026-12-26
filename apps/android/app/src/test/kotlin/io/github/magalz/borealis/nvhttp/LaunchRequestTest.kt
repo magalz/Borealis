@@ -8,6 +8,8 @@ import com.limelight.nvstream.http.HostHttpResponseException
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
+import io.github.magalz.borealis.crypto.EVERY_BYTE
+import io.github.magalz.borealis.crypto.EVERY_BYTE_HEX
 import io.github.magalz.borealis.crypto.TestIdentities
 import io.github.magalz.borealis.testing.LimeLogCapture
 import java.io.Closeable
@@ -161,6 +163,17 @@ class LaunchRequestTest {
         val rikey = host.requests.single().value("rikey")
         assertThat(rikey).isEqualTo("00010F107F8081A5ABCDEFFEFF09905A")
         assertThat(rikey).hasLength(keyBytes.size * 2)
+    }
+
+    @Test
+    fun `each of the 256 byte values of the key goes out as its two upper case hex digits`() {
+        val host = host()
+        answerLaunch(host)
+        val context = context().also { it.riKey = SecretKeySpec(EVERY_BYTE, "AES") }
+
+        client(host).launchApp(context, "launch", 1, false)
+
+        assertThat(host.requests.single().value("rikey")).isEqualTo(EVERY_BYTE_HEX)
     }
 
     @Test

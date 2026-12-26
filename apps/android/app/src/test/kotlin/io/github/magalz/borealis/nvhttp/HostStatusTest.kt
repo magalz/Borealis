@@ -112,6 +112,16 @@ class HostStatusTest {
     }
 
     @Test
+    fun `the failure of a status that cannot be read, or is not there, names the field`() {
+        for (answer in listOf("""<root status_code="ok"></root>""", "<root></root>")) {
+            assertWithMessage(answer)
+                .that(assertThrows(IOException::class.java) { http.getServerVersion(answer) })
+                .hasMessageThat()
+                .isEqualTo("Malformed value in host response: status_code")
+        }
+    }
+
+    @Test
     fun `only a root tag is checked`() {
         // The tag that holds the answer is not named root, so its status_code is not looked at.
         assertThat(

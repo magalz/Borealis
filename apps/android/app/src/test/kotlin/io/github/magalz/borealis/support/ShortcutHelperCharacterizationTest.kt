@@ -251,6 +251,26 @@ class ShortcutHelperCharacterizationTest {
     }
 
     @Test
+    fun `disabling a host leaves a shortcut that has its id further in, not at the start`() {
+        pin("7")
+        pin("75")
+        pin("17")
+
+        helper.disableComputerShortcut(computer(uuid = "7"), "PC deleted")
+
+        assertThat(disabledIds()).containsExactly("7", "75")
+    }
+
+    @Test
+    fun `disabling a host disables the shortcut of an app whose id has every digit`() {
+        helper.createPinnedGameShortcut(computer(), NvApp("Hades II", 1234567890, true), null)
+
+        helper.disableComputerShortcut(computer(), "PC deleted")
+
+        assertThat(disabledIds()).containsExactly("uuid-11234567890")
+    }
+
+    @Test
     fun `disabling a host disables the shortcut of an app whose id is negative`() {
         // The host builds an app id as abs((int32_t) crc32), and abs(INT32_MIN) stays negative.
         helper.createPinnedGameShortcut(computer(), NvApp("Hades II", Int.MIN_VALUE, true), null)

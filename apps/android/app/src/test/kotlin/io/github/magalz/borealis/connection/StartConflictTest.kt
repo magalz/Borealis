@@ -487,6 +487,23 @@ class StartConflictTest {
         assertThat(rig.paths().count { it == "/launch" }).isEqualTo(2)
     }
 
+    @Test
+    fun `another app that is not in the app list is asked about without a name`() {
+        rig.script.running(OTHER_ID)
+        rig.script.apps = mapOf(DESKTOP_ID to DESKTOP_NAME)
+
+        rig.start(rig.connection())
+        listener.await("launchConflict")
+        listener.awaitEnded()
+
+        assertThat(listener.events)
+            .containsExactly(
+                "stageStarting $DESKTOP_NAME",
+                "launchConflict running=$OTHER_ID/null requested=$DESKTOP_ID/$DESKTOP_NAME",
+            )
+            .inOrder()
+    }
+
     private companion object {
         val RACE: HostReply = HostReply.failure("400", "An app is already running on this host")
         const val RTSP_PORTS = 5

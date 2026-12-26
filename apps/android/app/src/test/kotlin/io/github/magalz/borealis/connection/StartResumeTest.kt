@@ -339,6 +339,24 @@ class StartResumeTest {
         assertThat(listener.events("launchConflict")).isEmpty()
     }
 
+    /** The answer of the launch that replaces the resume is not read as an answer to a resume. */
+    @Test
+    fun `a launch that replaces a resume and is refused with 470 is a failed launch`() {
+        rig.script.running(DESKTOP_ID)
+        rig.script.resumeReplies += HostReply.failure("503", "No running app to resume")
+        rig.script.launchReplies += HostReply.failure("470", "denied")
+
+        startAndFail()
+
+        assertThat(listener.events.drop(1))
+            .containsExactly(
+                "launchStarting resume=true",
+                "launchStarting resume=false",
+                "stageFailed launch ports=0 error=470",
+            )
+            .inOrder()
+    }
+
     /** Waits until [count] events start with [prefix], for a start that goes on in a new thread. */
     private fun waitForEvents(prefix: String, count: Int) {
         val limit = System.currentTimeMillis() + WAIT_MS

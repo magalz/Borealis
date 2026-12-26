@@ -3,7 +3,9 @@ package io.github.magalz.borealis.connection
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.limelight.nvstream.ConnectionContext
 import com.limelight.nvstream.NvConnection
+import com.limelight.nvstream.ServerConnectionType
 import com.limelight.nvstream.http.ComputerDetails
 import io.github.magalz.borealis.crypto.TestIdentities
 import io.github.magalz.borealis.crypto.providerOf
@@ -17,7 +19,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.util.ReflectionHelpers
 
 /**
  * The records of the address resolution of a connection, called directly: only the class of the
@@ -37,18 +38,18 @@ class AddressLogTest {
     @get:Rule val rig = ConnectionRig()
     @get:Rule val records = RecordingLog()
 
-    private fun connectionTo(host: String, port: Int) =
+    private fun connectionTo(host: String, port: Int, httpsPort: Int = port) =
         NvConnection(
             ApplicationProvider.getApplicationContext<Application>(),
             ComputerDetails.AddressTuple(host, port),
-            port,
+            httpsPort,
             rig.config(),
             providerOf(TestIdentities.clientRsa),
             TestIdentities.hostRsa.certificate,
         )
 
     private fun resolve(connection: NvConnection): InetAddress =
-        ReflectionHelpers.callInstanceMethod(connection, "resolveServerAddress")
+        connection.callDetection("resolveServerAddress")
 
     private fun refusedPort(): Int = ServerSocket(0).use { it.localPort }
 
@@ -57,7 +58,7 @@ class AddressLogTest {
     private val secondLoopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
 
     private fun firstOfTheTwo(port: Int): InetAddress =
-        connectionTo("127.0.0.1", port)
+        ServerConnectionType(ApplicationProvider.getApplicationContext(), ConnectionContext())
             .firstAnsweringAddress(arrayOf(firstLoopback, secondLoopback), port)
 
     private val noAnswer =
@@ -74,6 +75,15 @@ class AddressLogTest {
 
         assertThat(address.hostAddress).isEqualTo("127.0.0.1")
         assertThat(records.lines(LogTag.LAUNCH)).containsExactly(noAnswer)
+    }
+
+    @Test
+    fun `an address is tried on its own port, not on the HTTPS port`() {
+        ServerSocket(0, 1, firstLoopback).use { server ->
+            resolve(connectionTo("127.0.0.1", server.localPort, httpsPort = refusedPort()))
+        }
+
+        assertThat(records.lines(LogTag.LAUNCH)).isEmpty()
     }
 
     @Test
@@ -98,10 +108,7 @@ class AddressLogTest {
     fun `a server address that cannot be resolved is logged as a warning and gives no address`() {
         // A host with an unclosed bracket is no IP address and no name: no lookup is made for it.
         val address: InetAddress? =
-            ReflectionHelpers.callInstanceMethod(
-                connectionTo("[::1", 47989),
-                "resolveServerAddressOrNull",
-            )
+            connectionTo("[::1", 47989).callDetection("resolveServerAddressOrNull")
 
         assertThat(address).isNull()
         assertThat(records.lines(LogTag.LAUNCH))

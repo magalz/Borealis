@@ -5,6 +5,11 @@ import com.limelight.LimeLog
 import com.limelight.nvstream.ConnectionContext
 import com.limelight.nvstream.StreamConfiguration
 import com.limelight.nvstream.http.ComputerDetails.AddressTuple
+import com.limelight.nvstream.http.HostXml.getXmlString
+import com.limelight.nvstream.http.HostXml.hostInt
+import com.limelight.nvstream.http.HostXml.hostLong
+import com.limelight.nvstream.http.HostXml.malformedValue
+import com.limelight.nvstream.http.HostXml.requireXmlString
 import com.limelight.nvstream.http.PairingManager.PairState
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.host.caps.HostInfoReader
@@ -23,28 +28,12 @@ import java.io.StringReader
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Proxy
-import java.net.Socket
-import java.security.GeneralSecurityException
-import java.security.KeyStore
-import java.security.Principal
-import java.security.PrivateKey
-import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.LinkedList
-import java.util.Stack
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.KeyManager
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLPeerUnverifiedException
-import javax.net.ssl.TrustManager
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509KeyManager
-import javax.net.ssl.X509TrustManager
 import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -52,12 +41,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
-import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
-import org.xmlpull.v1.XmlPullParserFactory
 
-// Converted as is from the inherited Java; the rest is for later sprints:
-// - TooManyFunctions: the class waits for its split (Sprint 18d backlog).
+// Kept (BORE-214): the functions that are not private are the API of one host.
 @Suppress("TooManyFunctions")
 class NvHTTP
 @Throws(IOException::class)
@@ -81,119 +67,21 @@ constructor(
     private lateinit var httpClientLongConnectNoReadTimeout: OkHttpClient
     private lateinit var httpClientShortConnectTimeout: OkHttpClient
 
-    private lateinit var defaultTrustManager: X509TrustManager
-    private lateinit var trustManager: X509TrustManager
-    private lateinit var keyManager: X509KeyManager
-    private var serverCert: X509Certificate?
-
-    // BOREALIS: set when the latest HTTPS request met another certificate than the pinned one; the
-    // HTTP fallback after it keeps the flag (host.failure)
-    @Volatile private var certificateMismatch = false
+    private val tls: HostTls
 
     // BOREALIS: whether this client saw the host present another certificate than the pinned one
     // (host.failure)
-    fun sawCertificateMismatch(): Boolean = certificateMismatch
+    fun sawCertificateMismatch(): Boolean = tls.certificateMismatch
 
     internal fun setServerCert(serverCert: X509Certificate?) {
-        this.serverCert = serverCert
+        tls.serverCert = serverCert
     }
 
-    private fun initializeHttpState(cryptoProvider: LimelightCryptoProvider) {
-        keyManager =
-            object : X509KeyManager {
-                override fun chooseClientAlias(
-                    keyTypes: Array<String>?,
-                    issuers: Array<Principal>?,
-                    socket: Socket?,
-                ): String = "Limelight-RSA"
-
-                override fun chooseServerAlias(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                    socket: Socket?,
-                ): String? = null
-
-                override fun getCertificateChain(alias: String?): Array<X509Certificate?> =
-                    arrayOf(cryptoProvider.clientCertificate)
-
-                override fun getClientAliases(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                ): Array<String>? = null
-
-                override fun getPrivateKey(alias: String?): PrivateKey? =
-                    cryptoProvider.clientPrivateKey
-
-                override fun getServerAliases(
-                    keyType: String?,
-                    issuers: Array<Principal>?,
-                ): Array<String>? = null
-            }
-
-        defaultTrustManager = getDefaultTrustManager()
-        trustManager =
-            object : X509TrustManager {
-                override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
-
-                override fun checkClientTrusted(certs: Array<X509Certificate>, authType: String) {
-                    error("Should never be called")
-                }
-
-                @Throws(CertificateException::class)
-                override fun checkServerTrusted(certs: Array<X509Certificate>, authType: String) {
-                    try {
-                        // Try the default trust manager first to allow pairing with certificates
-                        // that chain up to a trusted root CA. This will raise CertificateException
-                        // if the certificate is not trusted (expected for GFE's self-signed certs).
-                        defaultTrustManager.checkServerTrusted(certs, authType)
-                    } catch (e: CertificateException) {
-                        // Check the server certificate if we've paired to this host
-                        val pinned = this@NvHTTP.serverCert
-                        if (certs.size == 1 && pinned != null) {
-                            if (certs[0] != pinned) {
-                                // BOREALIS: audit trail
-                                TlsAudit.certificateChanged(
-                                    this@NvHTTP.baseUrlHttp.host,
-                                    certs[0],
-                                    pinned,
-                                )
-                                this@NvHTTP.certificateMismatch = true // BOREALIS
-                                throw CertificateException("Certificate mismatch")
-                            }
-                        } else {
-                            // The cert chain doesn't look like a self-signed cert or we don't have
-                            // a certificate pinned, so re-throw the original validation error.
-                            // BOREALIS: audit trail
-                            TlsAudit.failure(this@NvHTTP.baseUrlHttp.host, e)
-                            throw e
-                        }
-                    }
-                }
-            }
-
-        val hv = HostnameVerifier { hostname, session ->
-            try {
-                val certificates = session.peerCertificates
-                if (certificates.size == 1 && certificates[0] == this@NvHTTP.serverCert) {
-                    // Allow any hostname if it's our pinned cert
-                    return@HostnameVerifier true
-                }
-            } catch (e: SSLPeerUnverifiedException) {
-                BorealisLog.d(
-                    LogTag.HOST,
-                    "could not read the certificate of the TLS peer",
-                    "error" to e.javaClass.simpleName,
-                )
-            }
-
-            // Fall back to default HostnameVerifier for validating CA-issued certs
-            HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)
-        }
-
+    private fun initializeHttpState() {
         httpClientLongConnectTimeout =
             OkHttpClient.Builder()
                 .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-                .hostnameVerifier(hv)
+                .hostnameVerifier(tls.hostnameVerifier)
                 .readTimeout(READ_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
                 .connectTimeout(LONG_CONNECTION_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
                 .proxy(Proxy.NO_PROXY)
@@ -230,9 +118,9 @@ constructor(
     }
 
     init {
-        this.serverCert = serverCert
+        tls = HostTls(cryptoProvider, serverCert) { baseUrlHttp.host }
 
-        initializeHttpState(cryptoProvider)
+        initializeHttpState()
 
         this.httpsPort = httpsPort
 
@@ -273,7 +161,7 @@ constructor(
         //
 
         // No pinned cert, so use HTTP
-        if (serverCert == null) {
+        if (tls.serverCert == null) {
             return openHttpConnectionToString(client, baseUrlHttp, "serverinfo")
         }
 
@@ -378,26 +266,6 @@ constructor(
     fun getComputerDetails(likelyOnline: Boolean): ComputerDetails =
         getComputerDetails(getServerInfo(likelyOnline))
 
-    // This hack is Android-specific but we do it on all platforms
-    // because it doesn't really matter
-    // Kept (BORE-178): the RuntimeException wraps a TLS setup failure that can happen.
-    @Suppress("TooGenericExceptionThrown")
-    private fun performAndroidTlsHack(client: OkHttpClient): OkHttpClient {
-        // Doing this each time we create a socket is required
-        // to avoid the SSLv3 fallback that causes connection failures
-        try {
-            val sc = SSLContext.getInstance("TLS")
-            sc.init(
-                arrayOf<KeyManager>(keyManager),
-                arrayOf<TrustManager>(trustManager),
-                SecureRandom(),
-            )
-            return client.newBuilder().sslSocketFactory(sc.socketFactory, trustManager).build()
-        } catch (e: GeneralSecurityException) {
-            throw RuntimeException(e)
-        }
-    }
-
     private fun getCompleteUrl(baseUrl: HttpUrl, path: String, query: String?): HttpUrl =
         baseUrl
             .newBuilder()
@@ -424,14 +292,14 @@ constructor(
         val request = Request.Builder().url(completeUrl).get().build()
         // BOREALIS: the flag tells about the latest HTTPS request only (host.failure)
         if (baseUrl.isHttps) {
-            certificateMismatch = false
+            tls.forgetMismatch()
         }
         val response =
             try {
-                performAndroidTlsHack(client).newCall(request).execute()
+                tls.performAndroidTlsHack(client).newCall(request).execute()
             } catch (e: SSLHandshakeException) {
                 // BOREALIS: surface a pinned-certificate mismatch as its own type (host.failure)
-                throw if (certificateMismatch && e.cause is CertificateException) {
+                throw if (tls.certificateMismatch && e.cause is CertificateException) {
                     CertificateMismatchException(e)
                 } else {
                     e
@@ -909,16 +777,11 @@ constructor(
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_NOT_FOUND = 404
         private const val HTTP_SYNTHETIC_OTHER_CLIENT = 599
-        private const val STATUS_OK = 200
-        private const val STATUS_AUDIO_CAPTURE_ERROR = 418
         private const val SERVER_VERSION_PARTS = 4
         private const val MAX_PORT = 65535
         private const val RESOLUTION_720P = 1280 * 720
         private const val RESOLUTION_1080P = 1920 * 1080
         private const val RESOLUTION_4K = 3840 * 2160
-        private const val NIBBLE_BITS = 4
-        private const val BYTE_MASK = 0xFF
-        private const val NIBBLE_MASK = 0x0F
 
         private const val HDR_QUERY =
             "&hdrMode=1&clientHdrCapVersion=0&clientHdrCapSupportedFlagsInUint32=0" +
@@ -929,133 +792,11 @@ constructor(
         // Kept (BORE-100): HttpFailureTest switches this field by reflection; it must stay a var.
         @Suppress("VarCouldBeVal") private var verbose = BuildConfig.DEBUG
 
-        private val hexArray = "0123456789ABCDEF".toCharArray()
-
         private val unreadableHeaders = Interceptor { chain ->
             try {
                 chain.proceed(chain.request())
             } catch (e: NumberFormatException) {
                 throw MalformedAnswerException("Malformed header in host response", e)
-            }
-        }
-
-        // Kept (BORE-178): the RuntimeException wraps a trust manager failure that can happen.
-        @Suppress("TooGenericExceptionThrown")
-        private fun getDefaultTrustManager(): X509TrustManager {
-            try {
-                val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-                tmf.init(null as KeyStore?)
-
-                for (tm in tmf.trustManagers) {
-                    if (tm is X509TrustManager) {
-                        return tm
-                    }
-                }
-            } catch (e: GeneralSecurityException) {
-                throw RuntimeException(e)
-            }
-
-            error("No X509 trust manager found")
-        }
-
-        @JvmStatic
-        @Throws(XmlPullParserException::class, IOException::class)
-        internal fun getXmlString(r: Reader, tagname: String, throwIfMissing: Boolean): String? {
-            val factory = XmlPullParserFactory.newInstance()
-            factory.isNamespaceAware = true
-            val xpp = factory.newPullParser()
-
-            xpp.setInput(r)
-            var eventType = xpp.eventType
-            val currentTag = Stack<String>()
-
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                when (eventType) {
-                    XmlPullParser.START_TAG -> {
-                        if (xpp.name == "root") {
-                            verifyResponseStatus(xpp)
-                        }
-                        currentTag.push(xpp.name)
-                    }
-                    XmlPullParser.END_TAG -> {
-                        currentTag.pop()
-                    }
-                    XmlPullParser.TEXT -> {
-                        if (currentTag.peek() == tagname) {
-                            return xpp.text
-                        }
-                    }
-                }
-                eventType = xpp.nextFromHost()
-            }
-
-            if (throwIfMissing) {
-                // We throw an XmlPullParserException here for ease of handling in all the various
-                // callers.
-                // We could also throw an IOException, but some callers expect those in cases where
-                // the
-                // host may not be reachable. We want to distinguish unreachable hosts vs. hosts
-                // that
-                // are returning garbage XML to us, so we use XmlPullParserException instead.
-                throw XmlPullParserException("Missing mandatory field in host response: $tagname")
-            }
-
-            return null
-        }
-
-        @JvmStatic
-        @Throws(XmlPullParserException::class, IOException::class)
-        internal fun getXmlString(str: String, tagname: String, throwIfMissing: Boolean): String? =
-            getXmlString(StringReader(str), tagname, throwIfMissing)
-
-        // Kept (BORE-187): the parser throws a bare RuntimeException for an undefined prefix.
-        @Suppress("TooGenericExceptionCaught")
-        @Throws(XmlPullParserException::class, IOException::class)
-        private fun XmlPullParser.nextFromHost(): Int =
-            try {
-                next()
-            } catch (e: RuntimeException) {
-                throw MalformedAnswerException("Malformed XML in host response", e)
-            }
-
-        private fun malformedValue(field: String) =
-            MalformedAnswerException("Malformed value in host response: $field")
-
-        private fun hostLong(field: String, text: String): Long =
-            text.toLongOrNull() ?: throw malformedValue(field)
-
-        private fun hostInt(
-            field: String,
-            text: String,
-            range: IntRange = Int.MIN_VALUE..Int.MAX_VALUE,
-        ): Int = text.toIntOrNull()?.takeIf { it in range } ?: throw malformedValue(field)
-
-        /** A field that the host must send: [getXmlString] with `throwIfMissing` set. */
-        @Throws(XmlPullParserException::class, IOException::class)
-        private fun requireXmlString(str: String, tagname: String): String =
-            checkNotNull(getXmlString(str, tagname, true))
-
-        @Throws(IOException::class)
-        private fun verifyResponseStatus(xpp: XmlPullParser) {
-            // We use Long.parseLong() because in rare cases GFE can send back a status code of
-            // 0xFFFFFFFF, which will cause Integer.parseInt() to throw a NumberFormatException due
-            // to exceeding Integer.MAX_VALUE. We'll get the desired error code of -1 by just
-            // casting
-            // the resulting long into an int. A missing attribute fails the request too.
-            var statusCode =
-                xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_code")
-                    ?.toLongOrNull()
-                    ?.toInt() ?: throw malformedValue("status_code")
-            if (statusCode != STATUS_OK) {
-                var statusMsg: String? =
-                    xpp.getAttributeValue(XmlPullParser.NO_NAMESPACE, "status_message")
-                if (statusCode == -1 && "Invalid" == statusMsg) {
-                    // Special case handling an audio capture error which GFE doesn't
-                    // provide any useful status message for.
-                    statusCode = STATUS_AUDIO_CAPTURE_ERROR
-                    statusMsg = "Missing audio capture device. Reinstall GeForce Experience."
-                }
-                throw HostHttpResponseException(statusCode, statusMsg)
             }
         }
 
@@ -1070,81 +811,8 @@ constructor(
             return AddressTuple(address, port)
         }
 
-        private fun readAppText(app: NvApp, tag: String, text: String?) {
-            if (tag == "AppTitle") {
-                app.appName = text
-            } else if (tag == "ID") {
-                app.setAppId(text)
-            } else if (tag == "IsHdrSupported") {
-                app.isHdrSupported = text == "1"
-            }
-        }
-
         @JvmStatic
         @Throws(XmlPullParserException::class, IOException::class)
-        fun getAppListByReader(r: Reader): LinkedList<NvApp> {
-            val factory = XmlPullParserFactory.newInstance()
-            factory.isNamespaceAware = true
-            val xpp = factory.newPullParser()
-
-            xpp.setInput(r)
-            var eventType = xpp.eventType
-            val appList = LinkedList<NvApp>()
-            val currentTag = Stack<String>()
-            var rootTerminated = false
-
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                when (eventType) {
-                    XmlPullParser.START_TAG -> {
-                        if (xpp.name == "root") {
-                            verifyResponseStatus(xpp)
-                        }
-                        currentTag.push(xpp.name)
-                        if (xpp.name == "App") {
-                            appList.addLast(NvApp())
-                        }
-                    }
-                    XmlPullParser.END_TAG -> {
-                        currentTag.pop()
-                        if (xpp.name == "root") {
-                            rootTerminated = true
-                        }
-                    }
-                    // Text before the first app belongs to no app and is ignored.
-                    XmlPullParser.TEXT ->
-                        appList.lastOrNull()?.let { readAppText(it, currentTag.peek(), xpp.text) }
-                }
-                eventType = xpp.nextFromHost()
-            }
-
-            // Throw a malformed XML exception if we've not seen the root tag ended
-            if (!rootTerminated) {
-                throw XmlPullParserException("Malformed XML: Root tag was not terminated")
-            }
-
-            // Ensure that all apps in the list are initialized
-            val i = appList.listIterator()
-            while (i.hasNext()) {
-                val app = i.next()
-
-                // Remove uninitialized apps
-                if (!app.isInitialized) {
-                    LimeLog.warning("GFE returned incomplete app: " + app.appId + " " + app.appName)
-                    i.remove()
-                }
-            }
-
-            return appList
-        }
-
-        private fun bytesToHex(bytes: ByteArray): String {
-            val hexChars = CharArray(bytes.size * 2)
-            for (j in bytes.indices) {
-                val v = bytes[j].toInt() and BYTE_MASK
-                hexChars[j * 2] = hexArray[v ushr NIBBLE_BITS]
-                hexChars[j * 2 + 1] = hexArray[v and NIBBLE_MASK]
-            }
-            return String(hexChars)
-        }
+        fun getAppListByReader(r: Reader): LinkedList<NvApp> = HostXml.getAppListByReader(r)
     }
 }

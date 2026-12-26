@@ -118,6 +118,11 @@ class StaleInterruptTest {
         check(interruptMade.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
             "the interrupt was not made; calls: ${ShadowRecordingBridge.names}"
         }
+        // The second start must have reached the bridge: before its first call to the listener its
+        // thread is not among those that awaitEnded waits for.
+        check(secondStartBegan.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
+            "the second start did not begin; calls: ${ShadowRecordingBridge.names}"
+        }
         secondStartGate.countDown()
         stop.join(WAIT_MS)
         secondListener.awaitEnded()

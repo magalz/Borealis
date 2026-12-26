@@ -3,6 +3,7 @@ package io.github.magalz.borealis.connection
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.NvConnection
 import io.github.magalz.borealis.host.launch.ConflictChoice
+import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.nvhttp.HostReply
 import io.github.magalz.borealis.nvhttp.SeenRequest
 import java.util.concurrent.CountDownLatch
@@ -35,6 +36,7 @@ import org.robolectric.annotation.Config
 )
 class LeaveCancelsLaunchTest {
     @get:Rule val rig = ConnectionRig()
+    @get:Rule val log = RecordingLog()
 
     private val listener
         get() = rig.listener
@@ -278,6 +280,140 @@ class LeaveCancelsLaunchTest {
         leaveAndStartAgain(first, second, "/resume") { rig.script.running(DESKTOP_ID) }
 
         assertThat(steps()).containsExactly("/launch", "/resume").inOrder()
+    }
+
+    /** Nobody left: the start failed, and what becomes of the app is the host's business. */
+    @Test
+    fun `a native connection that fails without a leave sends no cancel`() {
+        ShadowRecordingBridge.onStartConnection = { -1 }
+
+        rig.start(rig.connection())
+        ShadowRecordingBridge.await("startConnection")
+        listener.awaitEnded()
+
+        assertThat(steps()).containsExactly("/launch")
+    }
+
+    @Test
+    fun `a leave while the host holds a launch that it then does not take sends no cancel`() {
+        rig.script.launchReplies += HostReply.root("<gamesession>0</gamesession>")
+        val connection = rig.connection()
+        holdLaunch()
+
+        startAndLeave(connection) { connection.cancelLaunch() }
+
+        assertThat(steps()).containsExactly("/launch")
+    }
+
+    @Test
+    fun `a leave while the native connection starts sends no cancel when the stream starts anyway`() {
+        val gate = CountDownLatch(1)
+        ShadowRecordingBridge.onStartConnection = {
+            check(gate.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "never interrupted" }
+            0
+        }
+        ShadowRecordingBridge.onInterrupt = { gate.countDown() }
+        val connection = rig.connection()
+        rig.start(connection)
+        ShadowRecordingBridge.await("startConnection")
+
+        connection.stop()
+        listener.awaitEnded()
+
+        assertThat(steps()).containsExactly("/launch")
+    }
+
+    /** The generation goes up before the request goes out, not when the host has answered it. */
+    @Test
+    fun `a leave sends no cancel while the launch of the next connection is still on its way`() {
+        val secondHeld = CountDownLatch(1)
+        val secondRelease = CountDownLatch(1)
+        val launches = AtomicInteger()
+        rig.script.onLaunch = {
+            if (launches.incrementAndGet() == 1) {
+                hold()
+            } else {
+                secondHeld.countDown()
+                check(secondRelease.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "never released" }
+            }
+        }
+        val first = rig.connection()
+        val second = rig.connection()
+        rig.start(first)
+        awaitHeld()
+        first.cancelLaunch()
+        val secondListener = rig.newListener()
+        rig.start(second, listener = secondListener)
+        check(secondHeld.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "no second launch" }
+        release.countDown()
+        listener.awaitEnded()
+
+        assertThat(steps()).containsExactly("/launch", "/launch").inOrder()
+        second.cancelLaunch()
+        secondRelease.countDown()
+        secondListener.awaitEnded()
+    }
+
+    @Test
+    fun `a second start of a connection forgets the launch that the host accepted in the first`() {
+        ShadowRecordingBridge.onStartConnection = { -1 }
+        val connection = rig.connection()
+        rig.start(connection)
+        ShadowRecordingBridge.await("startConnection")
+        listener.awaitEnded()
+        rig.script.onServerInfo = { connection.cancelLaunch() }
+
+        rig.start(connection)
+        listener.awaitCount("stageStarting", 2)
+        listener.awaitEnded()
+
+        assertThat(rig.paths()).containsExactly("/serverinfo", "/launch", "/serverinfo").inOrder()
+    }
+
+    /** A start that nobody left does not use up the one cancel of the connection. */
+    @Test
+    fun `a leave of a second start cancels its launch after a first start that failed`() {
+        ShadowRecordingBridge.onStartConnection = { -1 }
+        val connection = rig.connection()
+        rig.start(connection)
+        ShadowRecordingBridge.await("startConnection")
+        listener.awaitEnded()
+        holdLaunch()
+
+        rig.start(connection)
+        awaitHeld()
+        connection.cancelLaunch()
+        release.countDown()
+        listener.awaitEnded()
+
+        assertThat(steps()).containsExactly("/launch", "/launch", "/cancel").inOrder()
+    }
+
+    private fun cancelFailures(): List<String> =
+        log.records
+            .filter { it.message == "launch cancel failed" }
+            .map { "${it.level} ${it.fields}" }
+
+    @Test
+    fun `a cancel that the host refuses is logged with the class of the error`() {
+        rig.script.cancelReplies += HostReply.failure("500", "boom")
+        val connection = rig.connection()
+        holdLaunch()
+
+        startAndLeave(connection) { connection.cancelLaunch() }
+
+        assertThat(cancelFailures()).containsExactly("WARN [(error, HostHttpResponseException)]")
+    }
+
+    @Test
+    fun `an answer to the cancel without its field is logged with the class of the error`() {
+        rig.script.cancelReplies += HostReply.root("<other>1</other>")
+        val connection = rig.connection()
+        holdLaunch()
+
+        startAndLeave(connection) { connection.cancelLaunch() }
+
+        assertThat(cancelFailures()).containsExactly("WARN [(error, XmlPullParserException)]")
     }
 
     private companion object {

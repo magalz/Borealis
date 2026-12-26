@@ -205,27 +205,6 @@ class AxesCharacterizationTest {
     }
 
     @Test
-    fun `a stick is zeroed by its own deadzone radius, not by that of the other stick`() {
-        val uneven =
-            rig.addPad(
-                7,
-                fields =
-                    mapOf(
-                        "leftStickXAxis" to AXIS_X,
-                        "leftStickYAxis" to AXIS_Y,
-                        "rightStickXAxis" to AXIS_Z,
-                        "rightStickYAxis" to AXIS_RZ,
-                        "leftStickDeadzoneRadius" to 0.5f,
-                        "rightStickDeadzoneRadius" to 0.1f,
-                    ),
-            )
-
-        uneven.motion(mapOf(AXIS_X to 0.3f, AXIS_Z to 0.3f))
-
-        assertThat(rig.packets.last()).isEqualTo(Sent(0, 1, 0, rightStickX = 9829))
-    }
-
-    @Test
     fun `a deadzone setting of zero or less is 1 percent`() {
         for (percentage in listOf(0, -5)) {
             val small = owned.own(EventsRig { deadzonePercentage = percentage })

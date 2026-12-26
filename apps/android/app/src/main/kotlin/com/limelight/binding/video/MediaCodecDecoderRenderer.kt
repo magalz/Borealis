@@ -28,7 +28,6 @@ import io.github.magalz.borealis.stream.PerfSnapshotSink
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 // The markers of the import groups of the Java, which ktfmt sorts together:
@@ -51,18 +50,14 @@ private const val CR_FLAG_ALL =
     CR_FLAG_INPUT_THREAD or CR_FLAG_RENDER_THREAD or CR_FLAG_CHOREOGRAPHER
 
 private const val EXCEPTION_REPORT_DELAY_MS = 3000
-private const val OUTPUT_BUFFER_QUEUE_LIMIT = 2
 
 internal const val MAX_AVC_DIMENSION = 4096
 private const val INPUT_BUFFER_TIMEOUT_US = 10000L
-private const val OUTPUT_BUFFER_TIMEOUT_US = 50000L
 private const val QUIESCE_WAIT_MS = 1000L
 private const val LONG_DEQUEUE_MS = 20
 private const val DECODER_HUNG_MS = 5000
 internal const val MICROS_PER_MILLI = 1000
 
-// Within 80% of the next frame, in nanoseconds of a second.
-private const val FRAME_DUE_NUMERATOR_NS = 800000000
 private const val SPS_NAL_HEADER: Byte = 0x67
 private const val EARLY_OUTPUT_SECONDS = 30
 
@@ -102,6 +97,15 @@ class MediaCodecDecoderRenderer(
     private val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
     private val decodeTimings = DecodeTimings()
     private val stats = VideoStatsWindows(decodeTimings, ::getDecoderName)
+    private val output =
+        DecoderOutput(
+            prefs,
+            stats,
+            decodeTimings,
+            firstFrameSignal,
+            ::requireDecoder,
+            ::handleDecoderException,
+        )
 
     // BOREALIS: setHdrMode (control stream thread) and setup each write one of currentHdrMetadata
     // and videoDecoder and read the other, so both are volatile: a stale read on both sides would
@@ -131,7 +135,6 @@ class MediaCodecDecoderRenderer(
     private var codecRecoveryAttempts = 0
 
     private var inputFormat: MediaFormat? = null
-    private var outputFormat: MediaFormat? = null
     private var configuredFormat: MediaFormat? = null
 
     private var initialException: RendererException? = null
@@ -140,13 +143,10 @@ class MediaCodecDecoderRenderer(
     private var lastTimestampUs = 0L
     private var baseTimestampUs = 0L
 
-    private val outputBufferQueue = LinkedBlockingQueue<Int>()
-    private var lastRenderedFrameTimeNanos = 0L
     private var choreographerHandlerThread: HandlerThread? = null
     private var choreographerHandler: Handler? = null
 
     private var numFramesIn = 0
-    private var numFramesOut = 0
 
     // The inherited Java used these without a check, so a call before the field was set failed
     // with a NullPointerException at that point. Keep the exception.
@@ -496,7 +496,7 @@ class MediaCodecDecoderRenderer(
         // Input and output buffers are invalidated by stop() and reset().
         nextInputBuffer = null
         nextInputBufferIndex = -1
-        outputBufferQueue.clear()
+        output.dropBuffers()
         // BOREALIS: stream.perf
         decodeTimings.clear()
     }
@@ -750,7 +750,7 @@ class MediaCodecDecoderRenderer(
         val vsyncOffset = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
         val frameTime = frameTimeNanos - vsyncOffset
 
-        releaseDueFrame(frameTime, video.refreshRate)
+        output.releaseDueFrame(frameTime, video.refreshRate)
 
         // Attempt codec recovery even if we have nothing to render right now. Recovery can still
         // be required even if the codec died before giving any output.
@@ -758,46 +758,6 @@ class MediaCodecDecoderRenderer(
 
         // Request another callback for next frame
         Choreographer.getInstance().postFrameCallback(this)
-    }
-
-    private fun releaseDueFrame(frameTime: Long, refreshRate: Int) {
-        // Don't render unless a new frame is due. This prevents microstutter when streaming
-        // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
-        val actualFrameTimeDeltaNs = frameTime - lastRenderedFrameTimeNanos
-        val expectedFrameTimeDeltaNs = (FRAME_DUE_NUMERATOR_NS / refreshRate).toLong()
-        if (actualFrameTimeDeltaNs >= expectedFrameTimeDeltaNs) {
-            // Render up to one frame when in frame pacing mode.
-            //
-            // NB: Since the queue limit is 2, we won't starve the decoder of output buffers
-            // by holding onto them for too long. This also ensures we will have that 1 extra
-            // frame of buffer to smooth over network/rendering jitter.
-            val nextOutputBuffer = outputBufferQueue.poll()
-            if (nextOutputBuffer != null) {
-                try {
-                    requireDecoder().releaseOutputBuffer(nextOutputBuffer, frameTime)
-
-                    lastRenderedFrameTimeNanos = frameTime
-                    stats.countRendered()
-                    // BOREALIS: first-frame signal
-                    firstFrameSignal.frameRendered()
-                } catch (ignored: IllegalStateException) {
-                    try {
-                        // Try to avoid leaking the output buffer by releasing it without rendering
-                        requireDecoder().releaseOutputBuffer(nextOutputBuffer, false)
-                    } catch (e: IllegalStateException) {
-                        // This will leak nextOutputBuffer, but there's really nothing else we can
-                        // do
-                        BorealisLog.log(
-                            LogLevel.DEBUG,
-                            LogTag.VIDEO,
-                            "Could not release an output buffer, it is leaked",
-                            throwable = e,
-                        )
-                        handleDecoderException(e)
-                    }
-                }
-            }
-        }
     }
 
     private fun startChoreographerThread() {
@@ -838,7 +798,7 @@ class MediaCodecDecoderRenderer(
     private fun renderLoop(info: MediaCodec.BufferInfo) {
         while (!stopping) {
             try {
-                if (!processOutput(info)) {
+                if (!output.processOutput(info)) {
                     return
                 }
             } catch (e: IllegalStateException) {
@@ -847,99 +807,6 @@ class MediaCodecDecoderRenderer(
                 doCodecRecoveryIfRequired(CR_FLAG_RENDER_THREAD)
             }
         }
-    }
-
-    // One pass: try to output a frame. Answers false when the thread must end.
-    private fun processOutput(info: MediaCodec.BufferInfo): Boolean {
-        val outIndex = requireDecoder().dequeueOutputBuffer(info, OUTPUT_BUFFER_TIMEOUT_US)
-        if (outIndex >= 0) {
-            return handleOutputFrame(outIndex, info)
-        } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-            // INFO_TRY_AGAIN_LATER and any other negative index need nothing.
-            LimeLog.info("Output format changed")
-            outputFormat = requireDecoder().outputFormat
-            LimeLog.info("New output format: $outputFormat")
-        }
-        return true
-    }
-
-    // The frame in [outIndex] is out, and [info] describes it. Answers false when the thread must
-    // end.
-    private fun handleOutputFrame(outIndex: Int, info: MediaCodec.BufferInfo): Boolean {
-        var presentationTimeUs = info.presentationTimeUs
-        // BOREALIS: stream.perf
-        var matchedDecodeUs = decodeTimings.matchOutput(presentationTimeUs)
-        var lastIndex = outIndex
-
-        numFramesOut++
-
-        // Render the latest frame now if frame pacing isn't in balanced mode
-        if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
-            // Get the last output buffer in the queue
-            while (true) {
-                val nextIndex = requireDecoder().dequeueOutputBuffer(info, 0)
-                if (nextIndex < 0) {
-                    break
-                }
-                requireDecoder().releaseOutputBuffer(lastIndex, false)
-
-                numFramesOut++
-
-                lastIndex = nextIndex
-                presentationTimeUs = info.presentationTimeUs
-                // BOREALIS: stream.perf
-                matchedDecodeUs = decodeTimings.matchOutput(presentationTimeUs)
-            }
-
-            showNewestFrame(lastIndex)
-        } else if (!queueForFramePacing(lastIndex)) {
-            return false
-        }
-
-        stats.addDecodeTime(matchedDecodeUs, presentationTimeUs)
-        return true
-    }
-
-    private fun showNewestFrame(lastIndex: Int) {
-        if (
-            prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS ||
-                prefs.framePacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS
-        ) {
-            // In max smoothness or cap FPS mode, we want to never drop frames. Use a PTS that will
-            // cause this frame to never be dropped
-            requireDecoder().releaseOutputBuffer(lastIndex, 0L)
-        } else {
-            // Use a PTS that will cause this frame to be dropped if another comes in within the
-            // same V-sync period
-            requireDecoder().releaseOutputBuffer(lastIndex, System.nanoTime())
-        }
-
-        stats.countRendered()
-        // BOREALIS: first-frame signal
-        firstFrameSignal.frameRendered()
-    }
-
-    // For the balanced frame pacing case, the Choreographer callback will handle rendering. We just
-    // put all frames into the output buffer queue and let it handle things. Answers false when the
-    // thread was interrupted while it took the oldest buffer, and must end.
-    private fun queueForFramePacing(lastIndex: Int): Boolean {
-        // Discard the oldest buffer if we've exceeded our limit.
-        //
-        // NB: We have to do this on the producer side because the consumer may not run for a while
-        // (if there is a huge mismatch between stream FPS and display refresh rate).
-        if (outputBufferQueue.size == OUTPUT_BUFFER_QUEUE_LIMIT) {
-            try {
-                requireDecoder().releaseOutputBuffer(outputBufferQueue.take(), false)
-            } catch (e: InterruptedException) {
-                // We're shutting down, so we can just drop this buffer on the floor and it will be
-                // reclaimed when the codec is released.
-                return false
-            }
-        }
-
-        // Add this buffer
-        outputBufferQueue.add(lastIndex)
-        return true
     }
 
     private fun fetchNextInputBuffer(): Boolean {
@@ -1462,11 +1329,13 @@ class MediaCodecDecoderRenderer(
                 "PrePPSError"
             } else if (renderer.parameterSets.numPpsIn > 0 && renderer.numFramesIn == 0) {
                 "PreIFrameError"
-            } else if (renderer.numFramesIn > 0 && renderer.outputFormat == null) {
+            } else if (renderer.numFramesIn > 0 && renderer.output.outputFormat == null) {
                 "PreOutputConfigError"
-            } else if (renderer.outputFormat != null && renderer.numFramesOut == 0) {
+            } else if (renderer.output.outputFormat != null && renderer.output.numFramesOut == 0) {
                 "PreOutputError"
-            } else if (renderer.numFramesOut <= renderer.video.refreshRate * EARLY_OUTPUT_SECONDS) {
+            } else if (
+                renderer.output.numFramesOut <= renderer.video.refreshRate * EARLY_OUTPUT_SECONDS
+            ) {
                 "EarlyOutputError"
             } else {
                 "ErrorWhileStreaming"
@@ -1515,7 +1384,7 @@ class MediaCodecDecoderRenderer(
             var str = ""
             str += "Configured format: ${renderer.configuredFormat}$DELIMITER"
             str += "Input format: ${renderer.inputFormat}$DELIMITER"
-            str += "Output format: ${renderer.outputFormat}$DELIMITER"
+            str += "Output format: ${renderer.output.outputFormat}$DELIMITER"
             str += "Adaptive playback: ${renderer.adaptivePlayback}$DELIMITER"
             str += "GL Renderer: ${renderer.glRenderer}$DELIMITER"
             // str += "Build fingerprint: " + Build.FINGERPRINT + DELIMITER
@@ -1534,7 +1403,8 @@ class MediaCodecDecoderRenderer(
             str += "Bitrate: ${renderer.prefs.bitrate} Kbps$DELIMITER"
             str +=
                 "CSD stats: ${renderer.parameterSets.numVpsIn}, ${renderer.parameterSets.numSpsIn}, ${renderer.parameterSets.numPpsIn}$DELIMITER"
-            str += "Frames in-out: ${renderer.numFramesIn}, ${renderer.numFramesOut}$DELIMITER"
+            str +=
+                "Frames in-out: ${renderer.numFramesIn}, ${renderer.output.numFramesOut}$DELIMITER"
             str +=
                 "Total frames received: ${renderer.stats.globalVideoStats.totalFramesReceived}$DELIMITER"
             str +=

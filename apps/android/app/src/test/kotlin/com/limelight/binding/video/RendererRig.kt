@@ -485,6 +485,7 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     }
 
     /** True while [waiter] waits to enter the monitor of [lock], and of no other object. */
+    @Suppress("DEPRECATION") // Thread.threadId() is not of Java 17.
     protected fun isBlockedOn(waiter: Thread, lock: Any): Boolean {
         val info = ManagementFactory.getThreadMXBean().getThreadInfo(waiter.id) ?: return false
         return info.threadState == Thread.State.BLOCKED &&

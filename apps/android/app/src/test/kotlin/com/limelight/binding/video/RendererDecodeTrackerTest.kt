@@ -51,13 +51,14 @@ class RendererDecodeTrackerTest : RendererTestBase() {
     @Test
     fun `an output is matched under the lock of the tracker, at a time read under it`() {
         val renderer = counting()
-        // The thread starts before the frame is queued: its start is no part of the decode time.
+        // The start of the thread and its first pass, which finds the change of the output format,
+        // come before the frame is queued: they are no part of the decode time.
         renderer.beginStepped()
-        assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_OK)
-        val queuedBy = System.nanoTime()
-        // The first pass finds the change of the output format, the second takes the frame.
         ShadowRecordingVideoCodec.stepOutput()
         ShadowRecordingVideoCodec.awaitParked()
+        assertThat(log.lines()).contains("INFO: Output format changed")
+        assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_OK)
+        val queuedBy = System.nanoTime()
         val rendererThread = checkNotNull(threadNamed(RENDERER_THREAD_NAME))
         val tracker = renderer.tracker()
         var releasedAt = 0L
@@ -65,10 +66,10 @@ class RendererDecodeTrackerTest : RendererTestBase() {
         synchronized(tracker) {
             ShadowRecordingVideoCodec.stepOutput()
             await("the renderer thread to stop at the tracker") {
-                rendererThread.state == Thread.State.BLOCKED ||
-                    events<CodecEvent.Output>().isNotEmpty()
+                isBlockedOn(rendererThread, tracker) || events<CodecEvent.Output>().isNotEmpty()
             }
-            Thread.sleep(HELD_MS)
+            // A clock read before the lock was given back is at least this much too early.
+            Thread.sleep(CLOCK_GAP_MS)
             assertThat(events<CodecEvent.Output>()).isEmpty()
             releasedAt = System.nanoTime()
         }
@@ -99,6 +100,7 @@ class RendererDecodeTrackerTest : RendererTestBase() {
     }
 
     private companion object {
+        const val CLOCK_GAP_MS = 50L
         const val NANOS_PER_MS = 1_000_000L
     }
 }

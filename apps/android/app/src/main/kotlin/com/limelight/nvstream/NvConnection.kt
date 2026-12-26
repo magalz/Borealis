@@ -35,10 +35,9 @@ import org.xmlpull.v1.XmlPullParserException
 // BOREALIS: typed failure causes (host.failure)
 // BOREALIS: LuminalShine launch retries (host.launch)
 
-// What is left of the inherited Java's suppressions waits for later sprints:
-// - TooManyFunctions, LargeClass and LongParameterList: the class waits for its split
-//   (Sprint 18d backlog).
-@Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
+// Kept (BORE-217): 18 of the 38 functions are the input calls of the stream; the others start and
+// stop it, ask for a keyframe and tell why a start failed.
+@Suppress("TooManyFunctions")
 open class NvConnection(
     // Context parameters
     appContext: Context,
@@ -505,6 +504,9 @@ open class NvConnection(
         }
     }
 
+    // Kept (BORE-217): these are the parameters of the native call; an object for them would be
+    // made for each input event.
+    @Suppress("LongParameterList")
     open fun sendControllerInput(
         controllerNumber: Short,
         activeGamepadMask: Short,
@@ -561,6 +563,9 @@ open class NvConnection(
         }
     }
 
+    // Kept (BORE-217): these are the parameters of the native call; an object for them would be
+    // made for each input event.
+    @Suppress("LongParameterList")
     fun sendTouchEvent(
         eventType: Byte,
         pointerId: Int,
@@ -586,6 +591,9 @@ open class NvConnection(
             MoonBridge.LI_ERR_UNSUPPORTED
         }
 
+    // Kept (BORE-217): these are the parameters of the native call; an object for them would be
+    // made for each input event.
+    @Suppress("LongParameterList")
     fun sendPenEvent(
         eventType: Byte,
         toolType: Byte,
@@ -630,6 +638,9 @@ open class NvConnection(
             capabilities,
         )
 
+    // Kept (BORE-217): these are the parameters of the native call; an object for them would be
+    // made for each input event.
+    @Suppress("LongParameterList")
     open fun sendControllerTouchEvent(
         controllerNumber: Byte,
         eventType: Byte,

@@ -51,9 +51,10 @@ class RendererDecodeTrackerTest : RendererTestBase() {
     @Test
     fun `an output is matched under the lock of the tracker, at a time read under it`() {
         val renderer = counting()
+        // The thread starts before the frame is queued: its start is no part of the decode time.
+        renderer.beginStepped()
         assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_OK)
         val queuedBy = System.nanoTime()
-        renderer.beginStepped()
         // The first pass finds the change of the output format, the second takes the frame.
         ShadowRecordingVideoCodec.stepOutput()
         ShadowRecordingVideoCodec.awaitParked()

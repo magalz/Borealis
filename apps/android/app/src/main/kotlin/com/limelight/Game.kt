@@ -35,7 +35,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
@@ -248,9 +247,7 @@ class Game :
     private var lastAbsTouchDownX = 0f
     private var lastAbsTouchDownY = 0f
 
-    private var isHidingOverlays = false
-    private lateinit var notificationOverlayView: TextView
-    private var requestedNotificationOverlayVisibility = View.GONE
+    private lateinit var connectionWarning: ConnectionWarning
 
     private lateinit var decoderRenderer: MediaCodecDecoderRenderer
 
@@ -332,7 +329,6 @@ class Game :
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
-        private const val SLOW_CONNECTION_BITRATE_KBPS = 5000
         private const val REFRESH_RATE_TOLERANCE = 3
         private const val BOGUS_REFRESH_RATE_LIMIT = 49
         private const val MAX_SAFE_DISPLAY_WIDTH = 4096
@@ -498,13 +494,14 @@ class Game :
             )
         }
 
-        notificationOverlayView = findViewById(R.id.notificationOverlay)
-
         inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this)
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
             handleMotionEvent(view, motionEvent)
         }
+
+        connectionWarning =
+            ConnectionWarning(this, prefConfig, findViewById(R.id.notificationOverlay))
     }
 
     private fun warnIfMetered() {
@@ -1011,11 +1008,11 @@ class Game :
 
         // Hide on-screen overlays in PiP mode
         if (isInPictureInPictureMode) {
-            noteHiding(true)
+            connectionWarning.noteHiding(true)
 
             virtualController?.hide()
 
-            hide()
+            connectionWarning.hide()
 
             // Disable sensors while in PiP mode
             controllerHandler.disableSensors()
@@ -1023,13 +1020,13 @@ class Game :
             // Update GameManager state to indicate we're in PiP (still gaming, but interruptible)
             UiHelper.notifyStreamEnteringPiP(this)
         } else {
-            noteHiding(false)
+            connectionWarning.noteHiding(false)
 
             // Restore overlays to previous state when leaving PiP
 
             virtualController?.show()
 
-            show()
+            connectionWarning.show()
 
             // Enable sensors again after exiting PiP
             controllerHandler.enableSensors()
@@ -3640,41 +3637,7 @@ class Game :
         stopRan || displayedFailureDialog || isFinishing || isDestroyed
 
     override fun connectionStatusUpdate(connectionStatus: Int) {
-        runOnUiThread { update(connectionStatus) }
-    }
-
-    private fun update(connectionStatus: Int) {
-        if (prefConfig.disableWarnings) {
-            return
-        }
-
-        if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
-            if (prefConfig.bitrate > SLOW_CONNECTION_BITRATE_KBPS) {
-                notificationOverlayView.text = resources.getString(R.string.slow_connection_msg)
-            } else {
-                notificationOverlayView.text = resources.getString(R.string.poor_connection_msg)
-            }
-
-            requestedNotificationOverlayVisibility = View.VISIBLE
-        } else if (connectionStatus == MoonBridge.CONN_STATUS_OKAY) {
-            requestedNotificationOverlayVisibility = View.GONE
-        }
-
-        if (!isHidingOverlays) {
-            notificationOverlayView.visibility = requestedNotificationOverlayVisibility
-        }
-    }
-
-    private fun noteHiding(hiding: Boolean) {
-        isHidingOverlays = hiding
-    }
-
-    private fun hide() {
-        notificationOverlayView.visibility = View.GONE
-    }
-
-    private fun show() {
-        notificationOverlayView.visibility = requestedNotificationOverlayVisibility
+        runOnUiThread { connectionWarning.update(connectionStatus) }
     }
 
     override fun connectionStarted() {

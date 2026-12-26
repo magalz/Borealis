@@ -389,6 +389,31 @@ class LeaveCancelsLaunchTest {
         assertThat(steps()).containsExactly("/launch", "/launch", "/cancel").inOrder()
     }
 
+    /**
+     * A start that restarts can run beside the one it restarts from. Here two starts of one
+     * connection are both past their launch when the user leaves: one of them sends the cancel.
+     */
+    @Test
+    fun `two starts of one connection that end after a leave send one cancel`() {
+        val complete = CountDownLatch(1)
+        listener.onEvent = { event ->
+            if (event.startsWith("stageComplete")) {
+                check(complete.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "never released" }
+            }
+        }
+        val connection = rig.connection()
+        rig.start(connection)
+        listener.awaitCount("stageComplete", 1)
+        rig.start(connection)
+        listener.awaitCount("stageComplete", 2)
+
+        connection.cancelLaunch()
+        complete.countDown()
+        listener.awaitEnded()
+
+        assertThat(steps()).containsExactly("/launch", "/launch", "/cancel").inOrder()
+    }
+
     private fun cancelFailures(): List<String> =
         log.records
             .filter { it.message == "launch cancel failed" }

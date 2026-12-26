@@ -1132,6 +1132,21 @@ class RendererRecoveryTest : RendererTestBase() {
     }
 
     @Test
+    fun `a recovery forgets the waiting output buffers before it touches the codec`() {
+        val renderer = prepared()
+        var stopsBefore: Int? = null
+        renderer.writeMember(
+            "outputBufferQueue",
+            QueueThatMeetsAStop { stopsBefore = events<CodecEvent.Stopped>().size },
+        )
+
+        renderer.recoverAsLastThread(RECOVERY_RESTART)
+
+        assertThat(stopsBefore).isEqualTo(0)
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+    }
+
+    @Test
     fun `a recovery forgets the frames that were queued to the codec it replaces`() {
         val renderer = prepared()
         val tracker = renderer.readMember<DecodeTimeTracker>("decodeTimeTracker")

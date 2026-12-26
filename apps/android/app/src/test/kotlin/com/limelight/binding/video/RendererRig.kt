@@ -13,6 +13,7 @@ import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
+import java.lang.management.ManagementFactory
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -466,23 +467,29 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     }
 
     /**
-     * Holds [lock] while [call] runs on a thread of its own, waits until that thread stops at a
-     * lock or ends, runs [whileHeld] and gives the lock back. It fails when the call fails.
+     * Holds [lock] while [call] runs on a thread of its own, waits until that thread stops at
+     * [lock] or ends, runs [whileHeld] and gives the lock back. It fails when the call fails.
      */
     protected fun callWhileHolding(lock: Any, call: () -> Unit, whileHeld: () -> Unit) {
         var result: Result<Unit>? = null
         val caller: Thread
         synchronized(lock) {
             caller = thread { result = runCatching(call) }
-            await("the call to stop at the lock") {
-                caller.state == Thread.State.BLOCKED || !caller.isAlive
-            }
+            await("the call to stop at the lock") { isBlockedOn(caller, lock) || !caller.isAlive }
             // A call that the lock does not stop ends in this time.
             caller.join(HELD_MS)
             whileHeld()
         }
         caller.join(TimeUnit.NANOSECONDS.toMillis(AWAIT_NANOS))
         checkNotNull(result) { "The call is still blocked" }.getOrThrow()
+    }
+
+    /** True while [waiter] waits to enter the monitor of [lock], and of no other object. */
+    @Suppress("DEPRECATION") // Thread.threadId() is not of Java 17.
+    protected fun isBlockedOn(waiter: Thread, lock: Any): Boolean {
+        val info = ManagementFactory.getThreadMXBean().getThreadInfo(waiter.id) ?: return false
+        return info.threadState == Thread.State.BLOCKED &&
+            info.lockInfo?.identityHashCode == System.identityHashCode(lock)
     }
 
     /**

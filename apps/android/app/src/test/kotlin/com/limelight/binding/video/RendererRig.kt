@@ -466,6 +466,26 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     }
 
     /**
+     * Holds [lock] while [call] runs on a thread of its own, waits until that thread stops at a
+     * lock or ends, runs [whileHeld] and gives the lock back. It fails when the call fails.
+     */
+    protected fun callWhileHolding(lock: Any, call: () -> Unit, whileHeld: () -> Unit) {
+        var result: Result<Unit>? = null
+        val caller: Thread
+        synchronized(lock) {
+            caller = thread { result = runCatching(call) }
+            await("the call to stop at the lock") {
+                caller.state == Thread.State.BLOCKED || !caller.isAlive
+            }
+            // A call that the lock does not stop ends in this time.
+            caller.join(HELD_MS)
+            whileHeld()
+        }
+        caller.join(TimeUnit.NANOSECONDS.toMillis(AWAIT_NANOS))
+        checkNotNull(result) { "The call is still blocked" }.getOrThrow()
+    }
+
+    /**
      * Starts [this] with a renderer thread that makes a pass only when
      * `ShadowRecordingVideoCodec.stepOutput` says so, and waits until that thread is parked at the
      * codec, before its first pass.
@@ -534,6 +554,9 @@ internal const val RENDERER_THREAD_NAME = "Video - Renderer (MediaCodec)"
 internal const val CHOREOGRAPHER_THREAD_NAME = "Video - Choreographer"
 private const val AWAIT_NANOS = 30_000_000_000L
 private const val POLL_MS = 2L
+
+/** How long a test holds a lock to see that a call waits for it. */
+internal const val HELD_MS = 200L
 
 /** The bits of the threads that touch the codec, which the renderer prints in its log. */
 internal const val INPUT_THREAD = 1

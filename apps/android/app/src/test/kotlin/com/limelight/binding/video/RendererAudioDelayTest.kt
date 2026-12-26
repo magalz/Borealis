@@ -104,6 +104,19 @@ class RendererAudioDelayTest : RendererTestBase() {
     }
 
     @Test
+    fun `a snapshot goes to the sink that was there when it was begun`() {
+        val renderer = counting()
+        renderer.setAudioDelaySource {
+            renderer.setPerfSink(null)
+            37
+        }
+
+        renderer.closeWindow(1)
+
+        assertThat(snapshots.single().audioDelayMs).isEqualTo(37)
+    }
+
+    @Test
     fun `the source is not asked when the overlay is off`() {
         val renderer = counting()
         renderer.setPerfEnabled(false)

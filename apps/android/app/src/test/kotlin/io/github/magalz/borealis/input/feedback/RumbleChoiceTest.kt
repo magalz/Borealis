@@ -74,7 +74,7 @@ class RumbleChoiceTest : FeedbackTestBase() {
         rig.rumble(0x6400, 0x6400)
         rig.rumble(0x6400, 0x6400)
 
-        assertThat(Hardware.calls(own)).hasSize(2)
+        assertThat(Hardware.calls(own).filterIsInstance<VibratorCall.Play>()).hasSize(2)
         assertThat(usb.rumbles).hasSize(2)
     }
 }

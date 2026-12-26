@@ -750,10 +750,21 @@ class MediaCodecDecoderRenderer(
         val vsyncOffset = ContextCompat.getDisplayOrDefault(activity).appVsyncOffsetNanos
         val frameTime = frameTimeNanos - vsyncOffset
 
+        releaseDueFrame(frameTime, video.refreshRate)
+
+        // Attempt codec recovery even if we have nothing to render right now. Recovery can still
+        // be required even if the codec died before giving any output.
+        doCodecRecoveryIfRequired(CR_FLAG_CHOREOGRAPHER)
+
+        // Request another callback for next frame
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    private fun releaseDueFrame(frameTime: Long, refreshRate: Int) {
         // Don't render unless a new frame is due. This prevents microstutter when streaming
         // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
         val actualFrameTimeDeltaNs = frameTime - lastRenderedFrameTimeNanos
-        val expectedFrameTimeDeltaNs = (FRAME_DUE_NUMERATOR_NS / video.refreshRate).toLong()
+        val expectedFrameTimeDeltaNs = (FRAME_DUE_NUMERATOR_NS / refreshRate).toLong()
         if (actualFrameTimeDeltaNs >= expectedFrameTimeDeltaNs) {
             // Render up to one frame when in frame pacing mode.
             //
@@ -787,13 +798,6 @@ class MediaCodecDecoderRenderer(
                 }
             }
         }
-
-        // Attempt codec recovery even if we have nothing to render right now. Recovery can still
-        // be required even if the codec died before giving any output.
-        doCodecRecoveryIfRequired(CR_FLAG_CHOREOGRAPHER)
-
-        // Request another callback for next frame
-        Choreographer.getInstance().postFrameCallback(this)
     }
 
     private fun startChoreographerThread() {

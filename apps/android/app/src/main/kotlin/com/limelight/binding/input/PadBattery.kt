@@ -111,15 +111,15 @@ internal class PadBattery(
 
     // The pad has no battery to read. From Android S the system says whether the pad has a
     // battery: tell the host that its number has none, once, if the pad claimed a battery in its
-    // arrival (an external pad, see sendControllerArrival): the host has nothing to correct for a
-    // pad that did not. The same goes for a device without joystick axes, the touchpad of a pad: it
-    // takes the number of its joystick, which owns the battery. With a single controller pads that
-    // claimed one share the number, and the host keeps one battery for it: the pad that has none
-    // stays silent while another one on the number has reported a battery, or it would wipe it and
-    // the poll sends only a change. What the host holds is the number's state, not the pad's: the
-    // first pad polled speaks for the number, a pad without a battery speaks again when the pad
-    // that had one leaves, and not when it takes the number of a pad that said none. Before S we
-    // cannot know, and the pad claims no battery.
+    // arrival (an external pad, see PadArrival.feedbackCapabilitiesOf): the host has nothing to
+    // correct for a pad that did not. The same goes for a device without joystick axes, the
+    // touchpad of a pad: it takes the number of its joystick, which owns the battery. With a single
+    // controller pads that claimed one share the number, and the host keeps one battery for it: the
+    // pad that has none stays silent while another one on the number has reported a battery, or it
+    // would wipe it and the poll sends only a change. What the host holds is the number's state,
+    // not the pad's: the first pad polled speaks for the number, a pad without a battery speaks
+    // again when the pad that had one leaves, and not when it takes the number of a pad that said
+    // none. Before S we cannot know, and the pad claims no battery.
     private fun reportNoBattery(context: InputDeviceContext) {
         val speaksForNumber = claimsBattery(context) && !sharesNumberWithBattery(context)
         val number = context.controllerNumber.toInt()

@@ -25,13 +25,19 @@ class AbsoluteTouchContextTest {
 
     /**
      * What a touch at [x], [y] at [time] sends once the dead zone has passed, after a first tap at
-     * (100, 100) that was lifted at `T0 + 50`.
+     * (100, 100) that was lifted at [liftX], [liftY] at `T0 + 50`.
      */
-    private fun secondTouchAfterTap(x: Int, y: Int, time: Long): List<String> {
+    private fun secondTouchAfterTap(
+        x: Int,
+        y: Int,
+        time: Long,
+        liftX: Int = 100,
+        liftY: Int = 100,
+    ): List<String> {
         val rig = TouchRig()
         val context = rig.absolute()
         context.start(100, 100)
-        context.touchUpEvent(100, 100, T0 + 50)
+        context.touchUpEvent(liftX, liftY, T0 + 50)
         rig.advance(100)
         rig.forget()
 
@@ -300,6 +306,15 @@ class AbsoluteTouchContextTest {
         assertThat(secondTouchAfterTap(136, 149, T0 + 300))
             .containsExactly(position(136, 149), "down LEFT")
             .inOrder()
+    }
+
+    @Test
+    fun `the double tap distance runs from where the last touch lifted, not where it went down`() {
+        // Each second touch is 40 px from the lift and 80 px from the touch down of the first tap
+        assertThat(secondTouchAfterTap(180, 100, T0 + 300, liftX = 140))
+            .containsExactly("down LEFT")
+        assertThat(secondTouchAfterTap(100, 180, T0 + 300, liftY = 140))
+            .containsExactly("down LEFT")
     }
 
     @Test

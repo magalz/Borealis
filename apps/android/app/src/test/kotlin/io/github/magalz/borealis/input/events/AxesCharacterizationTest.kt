@@ -38,8 +38,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * `handleMotionEvent` and `handleAxisSet`: sticks to signed shorts, triggers to bytes, the hat to
- * the D-pad, the deadzones, and which axes a context reads. Events of device id 0 reach the default
+ * `handleMotionEvent` and `applyAxes`: sticks to signed shorts, triggers to bytes, the hat to the
+ * D-pad, the deadzones, and which axes a context reads. Events of device id 0 reach the default
  * context, which reads the left stick from X and Y, the right stick from Z and RZ, the triggers
  * from BRAKE and GAS and the hat from HAT_X and HAT_Y; it has a stick deadzone from the setting and
  * no trigger deadzone. A USB pad reports its floats through `reportControllerState`, which makes
@@ -629,6 +629,47 @@ class AxesCharacterizationTest {
 
         assertThat(rig.packets.last()).isEqualTo(Sent(0, 1, 0, leftTrigger = 5, rightTrigger = 6))
         assertThat(half.getBoolean("leftTriggerAxisUsed")).isFalse()
+    }
+
+    @Test
+    fun `a stick or a trigger pair that has only its other axis is not read either`() {
+        val half =
+            rig.addPad(
+                7,
+                fields =
+                    mapOf(
+                        "leftStickXAxis" to -1,
+                        "leftStickYAxis" to AXIS_Y,
+                        "rightStickXAxis" to AXIS_Z,
+                        "rightStickYAxis" to -1,
+                        "leftTriggerAxis" to -1,
+                        "rightTriggerAxis" to AXIS_GAS,
+                        "leftStickX" to 111.toShort(),
+                        "leftStickY" to 222.toShort(),
+                        "rightStickX" to 333.toShort(),
+                        "rightStickY" to 444.toShort(),
+                        "leftTrigger" to 5.toByte(),
+                        "rightTrigger" to 6.toByte(),
+                    ),
+            )
+
+        half.motion(mapOf(AXIS_Y to 1f, AXIS_Z to 1f, AXIS_GAS to 1f))
+
+        assertThat(rig.packets.last())
+            .isEqualTo(
+                Sent(
+                    0,
+                    1,
+                    0,
+                    leftTrigger = 5,
+                    rightTrigger = 6,
+                    leftStickX = 111,
+                    leftStickY = 222,
+                    rightStickX = 333,
+                    rightStickY = 444,
+                )
+            )
+        assertThat(half.getBoolean("rightTriggerAxisUsed")).isFalse()
     }
 
     @Test

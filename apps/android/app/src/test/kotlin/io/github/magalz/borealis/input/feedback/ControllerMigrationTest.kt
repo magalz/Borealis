@@ -74,6 +74,23 @@ class ControllerMigrationTest : FeedbackTestBase() {
     }
 
     @Test
+    fun `after the change one poll reads the battery, once and then every 120 seconds`() {
+        val rig = migrationRig()
+        val pad = rig.connectPad(features = padFeatures)
+        rig.wake(pad)
+        val state = Hardware.batteryState(battery)
+
+        change(rig, pad)
+        assertThat(state.reads).isEqualTo(2)
+        repeat(2) {
+            rig.advanceBackgroundBy(120_000)
+            rig.awaitBackground()
+        }
+
+        assertThat(state.reads).isEqualTo(4)
+    }
+
+    @Test
     fun `the sensors that were on are turned on again after a second`() {
         val rig = migrationRig()
         val pad = rig.connectPad(features = padFeatures)

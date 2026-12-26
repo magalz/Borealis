@@ -2,6 +2,7 @@ package io.github.magalz.borealis.stream.game
 
 import android.content.res.Configuration
 import android.view.View
+import android.widget.Button
 import com.google.common.truth.Truth.assertThat
 import com.limelight.R
 import com.limelight.binding.input.virtual_controller.VirtualController
@@ -15,6 +16,16 @@ import org.robolectric.util.ReflectionHelpers
 /** How the stream activity follows its window: the pointer grab, focus and PiP mode. */
 internal class GameWindowTest : GameTestBase() {
     private fun idle(millis: Long) = ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
+
+    private fun switchPictureInPicture(on: Boolean) {
+        if (on) {
+            rig.game.enterPictureInPictureMode()
+        } else {
+            // The platform tells that the activity left it with a configuration change alone.
+            ReflectionHelpers.setField(shadowOf(rig.game), "isInPictureInPictureMode", false)
+        }
+        rig.game.onConfigurationChanged(Configuration())
+    }
 
     @Test
     fun `the pointer is grabbed half a second after the stream connected, whoever held it before`() {
@@ -86,6 +97,60 @@ internal class GameWindowTest : GameTestBase() {
         assertThat(configure.visibility).isEqualTo(View.VISIBLE)
         assertThat(rig.game.findViewById<View>(R.id.notificationOverlay).visibility)
             .isEqualTo(View.VISIBLE)
+    }
+
+    @Test
+    fun `a poor connection that comes in picture in picture shows its notice only on the return`() {
+        rig.streaming()
+        val notice = rig.game.findViewById<View>(R.id.notificationOverlay)
+        switchPictureInPicture(on = true)
+
+        rig.game.connectionStatusUpdate(MoonBridge.CONN_STATUS_POOR)
+
+        assertThat(notice.visibility).isEqualTo(View.GONE)
+        switchPictureInPicture(on = false)
+        assertThat(notice.visibility).isEqualTo(View.VISIBLE)
+    }
+
+    @Test
+    fun `a connection that is okay again in picture in picture has no notice on the return`() {
+        rig.streaming()
+        val notice = rig.game.findViewById<View>(R.id.notificationOverlay)
+        rig.game.connectionStatusUpdate(MoonBridge.CONN_STATUS_POOR)
+        switchPictureInPicture(on = true)
+
+        rig.game.connectionStatusUpdate(MoonBridge.CONN_STATUS_OKAY)
+        switchPictureInPicture(on = false)
+
+        assertThat(notice.visibility).isEqualTo(View.GONE)
+    }
+
+    @Test
+    fun `a switch of picture in picture notes it, then changes the controller, then the notice`() {
+        rig.preference("checkbox_show_onscreen_controls", true)
+        rig.streaming()
+        val notice = rig.game.findViewById<View>(R.id.notificationOverlay)
+        rig.game.connectionStatusUpdate(MoonBridge.CONN_STATUS_POOR)
+        // Whether the overlays are held and what the notice shows, each time the on-screen
+        // controller changes the visibility of its button.
+        val seen = mutableListOf<Pair<Boolean, Int>>()
+        val configure =
+            object : Button(rig.game) {
+                override fun setVisibility(visibility: Int) {
+                    seen += rig.field<Boolean>("isHidingOverlays") to notice.visibility
+                    super.setVisibility(visibility)
+                }
+            }
+        ReflectionHelpers.setField(
+            rig.field<VirtualController>("virtualController"),
+            "buttonConfigure",
+            configure,
+        )
+
+        switchPictureInPicture(on = true)
+        switchPictureInPicture(on = false)
+
+        assertThat(seen).containsExactly(true to View.VISIBLE, false to View.GONE).inOrder()
     }
 
     private companion object {

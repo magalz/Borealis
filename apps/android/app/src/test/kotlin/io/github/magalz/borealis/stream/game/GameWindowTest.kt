@@ -21,7 +21,7 @@ internal class GameWindowTest : GameTestBase() {
         rig.create()
         // The user had let the pointer go before the chrome took the input: the chrome gives
         // nothing back, and only the timer of the connection grabs.
-        ReflectionHelpers.setField(rig.game, "grabbedBeforeCapture", false)
+        rig.put("grabbedBeforeCapture", false)
         rig.game.connectionStarted()
         rig.firstFrame()
         // The clock moves a few milliseconds with each frame of the chrome, so the check keeps a
@@ -37,7 +37,7 @@ internal class GameWindowTest : GameTestBase() {
     @Test
     fun `focus that changes forgets the modifier keys that were held`() {
         rig.create()
-        ReflectionHelpers.setField(rig.game, "modifierFlags", MODIFIERS_HELD)
+        rig.put("modifierFlags", MODIFIERS_HELD)
 
         rig.game.onWindowFocusChanged(false)
 

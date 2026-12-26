@@ -28,6 +28,7 @@ import io.github.magalz.borealis.logging.AuditEvent
 import io.github.magalz.borealis.logging.AuditSink
 import io.github.magalz.borealis.logging.BorealisAudit
 import io.github.magalz.borealis.logging.Redactor
+import io.github.magalz.borealis.stream.game.session.joinThreadsNamed
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -41,6 +42,7 @@ import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
  * The extras of the intent that starts the stream, under the literal key names of the persistent
@@ -119,7 +121,8 @@ internal const val AVC_DECODER = "c2.test.avc.decoder"
 /** The connection starts and, this long after, the activity grabs the input. */
 internal const val GRAB_DELAY_MS = 500L
 
-private const val STOP_WAIT_MS = 30_000L
+/** The package of the objects that may hold state of the stream activity. */
+private const val OWNER_PACKAGE = "com.limelight"
 private const val GL_3_2 = 0x30002
 private const val HDR_NITS = 500f
 private const val SHIELD_PACKAGE = "com.nvidia.blakepairing"
@@ -141,8 +144,9 @@ private const val SHIELD_SERVICE = "com.nvidia.blakepairing.AccessoryService"
  * animations are off, because the frames of the moving background keep the looper from going idle
  * for minutes.
  *
- * The rig reads the private state of the activity by name ([field]) where the activity gives no
- * other way to see what it built. A conversion of `Game` keeps those names.
+ * The rig reads and writes the private state of the activity by name ([field], [put], [call]) where
+ * the activity gives no other way to see what it built, in the activity or in the object that owns
+ * it, see [fieldHolder]. A split of `Game` keeps those names.
  */
 @Suppress("DEPRECATION") // The preferences of the app are the default shared preferences.
 internal class GameRig {
@@ -369,8 +373,21 @@ internal class GameRig {
     val renderer: MediaCodecDecoderRenderer
         get() = field("decoderRenderer")
 
-    /** A private field of the activity, by name. */
-    fun <T> field(name: String): T = ReflectionHelpers.getField(game, name)
+    /** A private field of the activity or of the owner that has it, by name. */
+    fun <T> field(name: String): T =
+        ReflectionHelpers.getField(game.fieldHolder(name, OWNER_PACKAGE), name)
+
+    /** Writes the private field that [field] reads. */
+    fun put(name: String, value: Any?) =
+        ReflectionHelpers.setField(game.fieldHolder(name, OWNER_PACKAGE), name, value)
+
+    /** Calls a private function of the activity or of the owner that has it, by name. */
+    fun <T> call(name: String, vararg arguments: ClassParameter<*>): T =
+        ReflectionHelpers.callInstanceMethod(
+            game.methodHolder(name, OWNER_PACKAGE),
+            name,
+            *arguments,
+        )
 
     /** The activity goes out of the foreground, as when the user leaves: `onPause`. */
     fun pause() {
@@ -409,13 +426,7 @@ internal class GameRig {
      * reached the native library after one of them calls this first, and [destroy] calls it, so
      * that a late record never lands in the next test.
      */
-    fun awaitStop() {
-        val threads = Thread.getAllStackTraces().keys.filter { it.name == Game.STOP_THREAD_NAME }
-        for (thread in threads) {
-            thread.join(STOP_WAIT_MS)
-            check(!thread.isAlive) { "the thread that stops the connection did not end" }
-        }
-    }
+    fun awaitStop() = joinThreadsNamed(Game.STOP_THREAD_NAME)
 
     /**
      * Ends the activity, if the test made one, and leaves nothing of the rig behind. Every step

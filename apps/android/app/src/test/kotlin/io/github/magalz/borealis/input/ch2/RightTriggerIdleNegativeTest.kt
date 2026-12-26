@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * `handleAxisSet` for triggers that rest at -1, when the right trigger is the one that is touched
+ * `applyAxes` for triggers that rest at -1, when the right trigger is the one that is touched
  * first. `AxesCharacterizationTest` has the left trigger touched first; each trigger keeps its own
  * flag, so the right one is mapped to 0 to 1 while the left one is still read as it comes.
  */

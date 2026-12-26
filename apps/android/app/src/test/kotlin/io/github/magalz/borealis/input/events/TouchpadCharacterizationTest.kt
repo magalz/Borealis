@@ -5,6 +5,7 @@ import android.view.InputDevice.SOURCE_KEYBOARD
 import android.view.InputDevice.SOURCE_MOUSE
 import android.view.InputDevice.SOURCE_TOUCHPAD
 import android.view.InputDevice.SOURCE_TOUCHSCREEN
+import android.view.MotionEvent
 import android.view.MotionEvent.ACTION_BUTTON_PRESS
 import android.view.MotionEvent.ACTION_BUTTON_RELEASE
 import android.view.MotionEvent.ACTION_CANCEL
@@ -264,6 +265,58 @@ class TouchpadCharacterizationTest {
         assertThat(touches).containsExactly(touch(type = down).copy(controller = 5))
     }
 
+    @Test
+    fun `a batched move sends one touch for each finger, at its latest values`() {
+        val older = listOf(finger(id = 4, x = 100f), finger(id = 9, x = 200f))
+        val latest = listOf(finger(id = 4, x = 500f, y = 250f), finger(id = 9, x = 1000f, y = 500f))
+        val event = batchedMove(older, latest)
+        assertThat(event.historySize).isEqualTo(1)
+
+        assertThat(rig.handler.tryHandleTouchpadEvent(event)).isTrue()
+
+        assertThat(touches)
+            .containsExactly(
+                touch(type = move, id = 4, x = 0.5f, y = 0.5f),
+                touch(type = move, id = 9, x = 1f, y = 1f),
+            )
+            .inOrder()
+    }
+
+    /** A move of the pad that carries an older sample before its latest one. */
+    private fun batchedMove(older: List<PointerState>, latest: List<PointerState>): MotionEvent {
+        fun coords(sample: List<PointerState>) =
+            sample
+                .map { pointer ->
+                    MotionEvent.PointerCoords().apply {
+                        pointer.axes.forEach { (axis, value) -> setAxisValue(axis, value) }
+                    }
+                }
+                .toTypedArray()
+        val properties =
+            latest
+                .map { pointer -> MotionEvent.PointerProperties().apply { id = pointer.id } }
+                .toTypedArray()
+        val event =
+            MotionEvent.obtain(
+                0L,
+                0L,
+                ACTION_MOVE,
+                properties.size,
+                properties,
+                coords(older),
+                0,
+                0,
+                1f,
+                1f,
+                pad.deviceId,
+                0,
+                SOURCE_TOUCHPAD,
+                0,
+            )
+        event.addBatch(1L, coords(latest), 0)
+        return event
+    }
+
     // ----- Coordinates and pressure -----
 
     @Test
@@ -441,6 +494,23 @@ class TouchpadCharacterizationTest {
         assertThat(yOnly.touch(ACTION_DOWN, listOf(finger()))).isFalse()
 
         assertThat(touches).isEmpty()
+    }
+
+    @Test
+    fun `the mouse setting is read at each event, so a change applies to a connected pad`() {
+        val click = TouchExtras(actionButton = BUTTON_PRIMARY)
+
+        rig.prefs.gamepadTouchpadAsMouse = true
+        assertThat(pad.touch(ACTION_DOWN, listOf(finger()))).isFalse()
+        assertThat(pad.touch(ACTION_BUTTON_PRESS, listOf(finger()), extras = click)).isFalse()
+        assertThat(mouseSource(ACTION_UP)).isFalse()
+        assertThat(touches).isEmpty()
+
+        rig.prefs.gamepadTouchpadAsMouse = false
+        assertThat(pad.touch(ACTION_DOWN, listOf(finger()))).isTrue()
+        assertThat(pad.touch(ACTION_BUTTON_PRESS, listOf(finger()), extras = click)).isTrue()
+        assertThat(mouseSource(ACTION_UP)).isTrue()
+        assertThat(touches).containsExactly(touch(type = down))
     }
 
     // ----- The clickpad button of a touchpad -----

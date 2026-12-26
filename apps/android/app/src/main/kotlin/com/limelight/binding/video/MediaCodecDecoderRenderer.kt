@@ -1464,6 +1464,17 @@ class MediaCodecDecoderRenderer(
      * second has passed. Runs for every unit of every frame.
      */
     private fun countUnit(frameNumber: Int, frameType: Int, length: Int) {
+        countLoss(frameNumber)
+
+        // Reset CSD data for each IDR frame
+        if (isNewFrame(frameNumber) && frameType == MoonBridge.FRAME_TYPE_IDR) {
+            parameterSets.clear()
+        }
+
+        countBytes(frameNumber, length)
+    }
+
+    private fun countLoss(frameNumber: Int) {
         if (!gotFrameNumber) {
             // The first frame, whatever its number (it may be 0), starts the first window
             activeWindowVideoStats.measurementStartTimestamp = SystemClock.uptimeMillis()
@@ -1475,12 +1486,11 @@ class MediaCodecDecoderRenderer(
             activeWindowVideoStats.totalFrames += frameNumber - lastFrameNumber - 1
             activeWindowVideoStats.frameLossEvents++
         }
+    }
 
-        // Reset CSD data for each IDR frame
-        if (lastFrameNumber != frameNumber && frameType == MoonBridge.FRAME_TYPE_IDR) {
-            parameterSets.clear()
-        }
+    private fun isNewFrame(frameNumber: Int): Boolean = lastFrameNumber != frameNumber
 
+    private fun countBytes(frameNumber: Int, length: Int) {
         lastFrameNumber = frameNumber
         // BOREALIS: stream.perf
         activeWindowVideoStats.totalBytes += length

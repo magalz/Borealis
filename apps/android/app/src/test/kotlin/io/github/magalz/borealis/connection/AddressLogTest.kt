@@ -3,7 +3,9 @@ package io.github.magalz.borealis.connection
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
+import com.limelight.nvstream.ConnectionContext
 import com.limelight.nvstream.NvConnection
+import com.limelight.nvstream.ServerConnectionType
 import com.limelight.nvstream.http.ComputerDetails
 import io.github.magalz.borealis.crypto.TestIdentities
 import io.github.magalz.borealis.crypto.providerOf
@@ -56,7 +58,7 @@ class AddressLogTest {
     private val secondLoopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))
 
     private fun firstOfTheTwo(port: Int): InetAddress =
-        connectionTo("127.0.0.1", port)
+        ServerConnectionType(ApplicationProvider.getApplicationContext(), ConnectionContext())
             .firstAnsweringAddress(arrayOf(firstLoopback, secondLoopback), port)
 
     private val noAnswer =

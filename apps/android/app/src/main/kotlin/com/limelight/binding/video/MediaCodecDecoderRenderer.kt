@@ -24,7 +24,6 @@ import io.github.magalz.borealis.host.video.HevcSpsMonitor
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.stream.DecodeTimeCounts
 import io.github.magalz.borealis.stream.DecodeTimeLog
 import io.github.magalz.borealis.stream.DecodeTimeTracker
 import io.github.magalz.borealis.stream.PerfSnapshotSink
@@ -42,7 +41,6 @@ import java.util.concurrent.atomic.AtomicInteger
 // BOREALIS: HEVC SPS diagnostics (host.video)
 // BOREALIS: stream.perf
 // BOREALIS: logs what the decoder did per window (stream.perf)
-// BOREALIS: pairs outputs with inputs by timestamp (stream.perf)
 // BOREALIS: structured performance numbers (stream.perf)
 
 private const val CR_MAX_TRIES = 10
@@ -111,6 +109,7 @@ class MediaCodecDecoderRenderer(
     private val video = VideoStreamParameters()
     private val spsPatcher = H264SpsPatcher()
     private val parameterSets = ParameterSets(video, spsPatcher, hevcSpsMonitor)
+    private val decodeTimings = DecodeTimings()
 
     // BOREALIS: setHdrMode (control stream thread) and setup each write one of currentHdrMetadata
     // and videoDecoder and read the other, so both are volatile: a stale read on both sides would
@@ -165,9 +164,6 @@ class MediaCodecDecoderRenderer(
     private var baseTimestampUs = 0L
 
     private val outputBufferQueue = LinkedBlockingQueue<Int>()
-    // BOREALIS: input timestamps of the frames in the decoder, guarded by its own monitor
-    // (stream.perf)
-    private val decodeTimeTracker = DecodeTimeTracker()
     private var lastRenderedFrameTimeNanos = 0L
     private var choreographerHandlerThread: HandlerThread? = null
     private var choreographerHandler: Handler? = null
@@ -569,7 +565,7 @@ class MediaCodecDecoderRenderer(
         nextInputBufferIndex = -1
         outputBufferQueue.clear()
         // BOREALIS: stream.perf
-        clear()
+        decodeTimings.clear()
     }
 
     private fun restartCodec() {
@@ -935,7 +931,7 @@ class MediaCodecDecoderRenderer(
     private fun handleOutputFrame(outIndex: Int, info: MediaCodec.BufferInfo): Boolean {
         var presentationTimeUs = info.presentationTimeUs
         // BOREALIS: stream.perf
-        var matchedDecodeUs = matchOutput(presentationTimeUs)
+        var matchedDecodeUs = decodeTimings.matchOutput(presentationTimeUs)
         var lastIndex = outIndex
 
         numFramesOut++
@@ -955,7 +951,7 @@ class MediaCodecDecoderRenderer(
                 lastIndex = nextIndex
                 presentationTimeUs = info.presentationTimeUs
                 // BOREALIS: stream.perf
-                matchedDecodeUs = matchOutput(presentationTimeUs)
+                matchedDecodeUs = decodeTimings.matchOutput(presentationTimeUs)
             }
 
             showNewestFrame(lastIndex)
@@ -1223,30 +1219,6 @@ class MediaCodecDecoderRenderer(
         clearIfStopping()
     }
 
-    // BOREALIS: the tracker is not thread-safe, and the input and the output run on different
-    // threads (stream.perf)
-    private fun drainDecodeWindow(): DecodeTimeCounts { // BOREALIS: stream.perf
-        return synchronized(decodeTimeTracker) { // BOREALIS: stream.perf
-            decodeTimeTracker.drainWindow()
-        }
-    }
-
-    private fun matchOutput(presentationTimeUs: Long): Long { // BOREALIS: stream.perf
-        return synchronized(decodeTimeTracker) { // BOREALIS: stream.perf
-            decodeTimeTracker.onOutput(presentationTimeUs, System.nanoTime())
-        }
-    }
-
-    private fun clear() {
-        synchronized(decodeTimeTracker) { decodeTimeTracker.clear() }
-    }
-
-    private fun onInput(timestampUs: Long) {
-        synchronized(decodeTimeTracker) {
-            decodeTimeTracker.onInput(timestampUs, System.nanoTime())
-        }
-    }
-
     private fun queueNextInputBuffer(timestampUs: Long, codecFlags: Int): Boolean {
         val codecRecovered: Boolean
 
@@ -1254,7 +1226,7 @@ class MediaCodecDecoderRenderer(
             // BOREALIS: stream.perf
             if ((codecFlags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                 // BOREALIS: before the queue, so a fast output finds it (stream.perf)
-                onInput(timestampUs)
+                decodeTimings.onInput(timestampUs)
             }
             requireDecoder()
                 .queueInputBuffer(
@@ -1517,7 +1489,7 @@ class MediaCodecDecoderRenderer(
                 pushPerfSnapshot()
             }
             // BOREALIS: stream.perf
-            DecodeTimeLog.window(getDecoderName(), drainDecodeWindow())
+            DecodeTimeLog.window(getDecoderName(), decodeTimings.drainDecodeWindow())
 
             globalVideoStats.add(activeWindowVideoStats)
             lastWindowVideoStats.copy(activeWindowVideoStats)

@@ -30,10 +30,6 @@ import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
 import com.limelight.utils.Vector2d
 import io.github.magalz.borealis.designsystem.adaptive.isStreamControllerDevice
-import io.github.magalz.borealis.logging.BorealisLog
-import io.github.magalz.borealis.logging.LogLevel
-import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.stream.input.ButtonState
 import io.github.magalz.borealis.stream.input.CaptureEnd
 import io.github.magalz.borealis.stream.input.ChromeKeySink
 import io.github.magalz.borealis.stream.input.GamepadChrome
@@ -90,6 +86,8 @@ class ControllerHandler(
     private val padRumble: PadRumble
     private val padInputSender: PadInputSender
     private val padTouchpad: PadTouchpad
+    private val padKeySteps: PadKeySteps
+    private val padButtons: PadButtons
     private var stopped = false
     @Volatile private var menuChordListener: MenuChordListener? = null
     @Volatile private var chromeKeySink: ChromeKeySink? = null
@@ -178,6 +176,11 @@ class ControllerHandler(
             sendControllerInputPacket(context, eventTime, changed)
         }
         padTouchpad = PadTouchpad(conn, prefConfig, padInputSender)
+        padKeySteps = PadKeySteps(prefConfig) { captured }
+        padButtons =
+            PadButtons(activityContext, prefConfig, captureEnd, padKeySteps, padInputSender) {
+                sleeper
+            }
 
         // Initialize the default context for events with no device
         defaultContext.leftStickXAxis = MotionEvent.AXIS_X
@@ -1133,170 +1136,6 @@ class ControllerHandler(
         }
     }
 
-    // Return a valid keycode, -2 to consume, or -1 to not consume the event
-    // Device MAY BE NULL
-    private fun handleRemapping(context: InputDeviceContext, event: KeyEvent): Int {
-        // The first step that has an answer ends the remapping: the steps after it never see the
-        // key, which keeps the flags of the pad that they would change as they are
-        var keyCode = remapSpecialKey(context, event)
-        if (keyCode == REMAP_NONE) {
-            keyCode = remapByScanCode(context, event)
-        }
-        if (keyCode == REMAP_NONE) {
-            keyCode = fixUpKeyCode(context, event)
-        }
-        return keyCode
-    }
-
-    // The keys that no scan code table decides: Back on a pad that ignores it, the Share button,
-    // the clickpad of a Sony pad and the Mode button of an 8BitDo pad. REMAP_NONE for the others
-    private fun remapSpecialKey(context: InputDeviceContext, event: KeyEvent): Int =
-        when {
-            // Don't capture the back button if configured
-            context.ignoreBack && event.keyCode == KeyEvent.KEYCODE_BACK -> REMAP_IGNORE
-
-            // If we know this gamepad has a share button and receive an unmapped
-            // KEY_RECORD event, report that as a share button press.
-            context.hasShare &&
-                event.keyCode == KeyEvent.KEYCODE_UNKNOWN &&
-                event.scanCode == KEY_RECORD -> KeyEvent.KEYCODE_MEDIA_RECORD
-
-            isSonyClickpadSelect(context, event) -> KeyEvent.KEYCODE_BUTTON_1
-
-            // Override mode button for 8BitDo controllers
-            context.vendorId == VENDOR_8BITDO && event.scanCode == BTN_C ->
-                KeyEvent.KEYCODE_BUTTON_MODE
-            else -> REMAP_NONE
-        }
-
-    // The Shield's key layout files map the DualShock 4 clickpad button to
-    // BUTTON_SELECT instead of something sane like BUTTON_1 as the standard AOSP
-    // mapping does. If we get a button from a Sony device reported as BUTTON_SELECT
-    // that matches the keycode used by hid-sony for the clickpad or it's from the
-    // separate touchpad input device, remap it to BUTTON_1 to match the current AOSP
-    // layout and trigger our touchpad button logic.
-    private fun isSonyClickpadSelect(context: InputDeviceContext, event: KeyEvent): Boolean {
-        if (context.vendorId != VENDOR_SONY || event.keyCode != KeyEvent.KEYCODE_BUTTON_SELECT) {
-            return false
-        }
-        return event.scanCode == BTN_THUMBL || context.isDualShockStandaloneTouchpad
-    }
-
-    // The scan code tables of the pads whose key layout is wrong or missing, in the order they
-    // apply: the first table that has an answer ends the search. REMAP_NONE when none has
-    private fun remapByScanCode(context: InputDeviceContext, event: KeyEvent): Int {
-        var keyCode = if (hasSwitchLayout(context)) switchButton(event.scanCode) else REMAP_NONE
-        if (keyCode == REMAP_NONE && context.usesLinuxGamepadStandardFaceButtons) {
-            keyCode = linuxFaceButton(event.scanCode)
-        }
-        if (keyCode == REMAP_NONE) {
-            keyCode = remapQuirkyPad(context, event)
-        }
-        if (keyCode == REMAP_NONE) {
-            keyCode = rawDpadButton(context, event)
-        }
-        return keyCode
-    }
-
-    // This mapping was adding in Android 10, then changed based on
-    // kernel changes (adding hid-nintendo) in Android 11. If we're
-    // on anything newer than Pie, just use the built-in mapping.
-    private fun hasSwitchLayout(context: InputDeviceContext): Boolean {
-        // The Switch Pro controller
-        val switchPro =
-            context.vendorId == VENDOR_NINTENDO &&
-                context.productId == PRODUCT_SWITCH_PRO &&
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-
-        // The HORIPAD for Switch
-        val horipad = context.vendorId == VENDOR_HORI && context.productId == PRODUCT_HORIPAD_SWITCH
-        return switchPro || horipad
-    }
-
-    // At most one quirk applies to a pad, the first that fits, and a quirk whose table has no
-    // answer ends the chain: the quirks after it are not tried
-    private fun remapQuirkyPad(context: InputDeviceContext, event: KeyEvent): Int =
-        when {
-            context.isNonStandardDualShock4 -> dualShock4Button(event.scanCode)
-
-            // If this is a Serval controller sending an unknown key code, it's probably
-            // the start and select buttons
-            context.isServal && event.keyCode == KeyEvent.KEYCODE_UNKNOWN ->
-                servalButton(event.scanCode)
-            context.isNonStandardXboxBtController -> xboxBluetoothButton(event)
-            isAsusKunai(context) -> kunaiButton(event.scanCode)
-            else -> REMAP_NONE
-        }
-
-    private fun isAsusKunai(context: InputDeviceContext) =
-        context.vendorId == VENDOR_ASUS && // ASUS
-            (context.productId == PRODUCT_KUNAI_USB || // Kunai - USB
-                context.productId == PRODUCT_KUNAI_BLUETOOTH) // Kunai - Bluetooth
-
-    /* FIXME There's no good way to know for sure if xpad is bound
-    to this device, so we won't use the name to validate if these
-    scancodes should be mapped to DPAD
-
-    context.isXboxController &&
-    */
-    private fun rawDpadButton(context: InputDeviceContext, event: KeyEvent): Int {
-        if (
-            context.hatXAxis == -1 &&
-                context.hatYAxis == -1 &&
-                event.keyCode == KeyEvent.KEYCODE_UNKNOWN
-        ) {
-            // If there's not a proper Xbox controller mapping, we'll translate the raw d-pad
-            // scan codes into proper key codes
-            return when (event.scanCode) {
-                BTN_TRIGGER_HAPPY1 -> KeyEvent.KEYCODE_DPAD_LEFT
-                BTN_TRIGGER_HAPPY2 -> KeyEvent.KEYCODE_DPAD_RIGHT
-                BTN_TRIGGER_HAPPY3 -> KeyEvent.KEYCODE_DPAD_UP
-                BTN_TRIGGER_HAPPY4 -> KeyEvent.KEYCODE_DPAD_DOWN
-                else -> REMAP_NONE
-            }
-        }
-        return REMAP_NONE
-    }
-
-    // Past here we can fixup the keycode and potentially trigger another special case so we need
-    // to remember what keycode we're using
-    private fun fixUpKeyCode(context: InputDeviceContext, event: KeyEvent): Int {
-        // This is a hack for (at least) the "Tablet Remote" app
-        // which sends BACK with META_ALT_ON instead of KEYCODE_BUTTON_B
-        val keyCode = if (isSoftKeyboardBack(event)) KeyEvent.KEYCODE_BUTTON_B else event.keyCode
-
-        return when {
-            keyCode == KeyEvent.KEYCODE_BUTTON_START || keyCode == KeyEvent.KEYCODE_MENU -> {
-                // Ensure that we never use back as start if we have a real start
-                context.backIsStart = false
-                keyCode
-            }
-            keyCode == KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                // Don't use mode as select if we have a select
-                context.modeIsSelect = false
-                keyCode
-            }
-            // Emulate the start button with back
-            context.backIsStart && keyCode == KeyEvent.KEYCODE_BACK -> KeyEvent.KEYCODE_BUTTON_START
-            // Emulate the select button with mode
-            context.modeIsSelect && keyCode == KeyEvent.KEYCODE_BUTTON_MODE ->
-                KeyEvent.KEYCODE_BUTTON_SELECT
-            // Emulate the mode button with search
-            context.searchIsMode && keyCode == KeyEvent.KEYCODE_SEARCH ->
-                KeyEvent.KEYCODE_BUTTON_MODE
-            else -> keyCode
-        }
-    }
-
-    private fun isSoftKeyboardBack(event: KeyEvent) =
-        event.keyCode == KeyEvent.KEYCODE_BACK &&
-            !event.hasNoModifiers() &&
-            (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) != 0
-
-    // What a key event can change of what a pad sends: its buttons and its two digital triggers
-    private fun keyState(context: GenericControllerContext) =
-        Triple(context.inputMap, context.leftTrigger, context.rightTrigger)
-
     fun tryHandleTouchpadEvent(event: MotionEvent): Boolean {
         // Bail if this is not a touchpad or mouse event
         if (
@@ -1408,321 +1247,14 @@ class ControllerHandler(
         padLed.setColor(controllerNumber, r, g, b)
     }
 
-    // What a key event did to the pad, for handleButtonDown and handleButtonUp: it changed the
-    // buttons, it is a duplicate of an axis that the pad reports (the hat, an analog trigger), or
-    // it
-    // is none of the buttons the handler knows
-    private enum class KeyStep {
-        APPLIED,
-        SUPPRESSED,
-        UNHANDLED,
-    }
-
     fun handleButtonUp(event: KeyEvent): Boolean {
         val context = getContextForEvent(event) ?: return true
-        val stateBefore = keyState(context)
-
-        val keyCode = buttonKeyCode(context, event)
-        if (keyCode < 0) {
-            return (keyCode == REMAP_CONSUME)
-        }
-
-        waitBeforeRelease(event)
-
-        val step = releaseKey(context, event, keyCode)
-        if (step == KeyStep.APPLIED) {
-            endEmulatedSelect(context)
-
-            // Check if we're emulating the special button
-            val special = GuideChord.onButtonUp(context.inputMap, context.emulatingButtonFlags)
-            context.inputMap = special.inputMap
-            context.emulatingButtonFlags = special.emulatingFlags
-
-            endEmulatedClickpad(context)
-
-            sendControllerInputPacket(context, event.eventTime, keyState(context) != stateBefore)
-
-            if (context.pendingExit && context.inputMap == 0) {
-                // All buttons from the quit combo are lifted. Finish the activity now.
-                activityContext.finish()
-            }
-        }
-
-        // A suppressed key is taken and sends nothing; a key that is none of the buttons goes on to
-        // the system
-        return step != KeyStep.UNHANDLED
+        return padButtons.up(context, event)
     }
 
     fun handleButtonDown(event: KeyEvent): Boolean {
         val context = getContextForEvent(event) ?: return true
-        val stateBefore = keyState(context)
-
-        // A key that went down while the chrome had the input does nothing until it is let go
-        val keyCode =
-            if (captureEnd.began(event.downTime)) REMAP_CONSUME else buttonKeyCode(context, event)
-        if (keyCode < 0) {
-            return (keyCode == REMAP_CONSUME)
-        }
-
-        val step = pressKey(context, event, keyCode)
-        if (step == KeyStep.APPLIED) {
-            // Start+Back+LB+RB is the quit combo
-            if (
-                context.inputMap ==
-                    (ControllerPacket.BACK_FLAG or
-                        ControllerPacket.PLAY_FLAG or
-                        ControllerPacket.LB_FLAG or
-                        ControllerPacket.RB_FLAG)
-            ) {
-                // Wait for the combo to lift and then finish the activity
-                context.pendingExit = true
-            }
-
-            emulateSelectOrClickpad(context, event)
-
-            // If there is a physical select button, we'll use Start+Select as the special button
-            // combo otherwise we'll use Start+RB.
-            val special =
-                GuideChord.onButtonDown(
-                    ButtonState(context.inputMap, context.emulatingButtonFlags),
-                    context.hasSelect,
-                    context.hasMode,
-                    event.eventTime,
-                    context.lastRbUpTime,
-                )
-            context.inputMap = special.inputMap
-            context.emulatingButtonFlags = special.emulatingFlags
-
-            // A repeat sends nothing when it changes nothing. The platform also sends events that
-            // claim to be repeats but come from different devices: each device has its own context,
-            // so its first event changes that context.
-            sendControllerInputPacket(context, event.eventTime, keyState(context) != stateBefore)
-        }
-
-        // A suppressed key is taken and sends nothing; a key that is none of the buttons goes on to
-        // the system
-        return step != KeyStep.UNHANDLED
-    }
-
-    // The key code of an event once the remapping tables and the swap of the face buttons have had
-    // it, or a negative REMAP_ value when the event is not a button of the pad
-    private fun buttonKeyCode(context: InputDeviceContext, event: KeyEvent): Int {
-        val keyCode = handleRemapping(context, event)
-        if (keyCode >= 0 && prefConfig.flipFaceButtons) {
-            return handleFlipFaceButtons(keyCode)
-        }
-        return keyCode
-    }
-
-    // If the button hasn't been down long enough, sleep for a bit before sending the up event.
-    // This allows "instant" button presses (like OUYA's virtual menu button) to work. This path
-    // should not be triggered during normal usage.
-    private fun waitBeforeRelease(event: KeyEvent) {
-        val waitMs = waitBeforeReleaseMs(event.eventTime - event.downTime)
-        if (waitMs > 0) {
-            // Since our sleep time is so short (<= 25 ms), it shouldn't cause a problem doing this
-            // in the UI thread.
-            try {
-                sleeper(waitMs)
-            } catch (e: InterruptedException) {
-                BorealisLog.log(
-                    LogLevel.DEBUG,
-                    LogTag.INPUT,
-                    "Interrupted while waiting before a button release",
-                    throwable = e,
-                )
-
-                // InterruptedException clears the thread's interrupt status. Since we can't
-                // handle that here, we will re-interrupt the thread to set the interrupt
-                // status back to true.
-                Thread.currentThread().interrupt()
-            }
-        }
-    }
-
-    private fun pressKey(context: InputDeviceContext, event: KeyEvent, keyCode: Int): KeyStep =
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L2,
-            KeyEvent.KEYCODE_BUTTON_R2 -> setDigitalTrigger(context, keyCode, 0xFF.toByte())
-            KeyEvent.KEYCODE_UNKNOWN -> setPaddle(context, event.scanCode, down = true)
-            else -> pressButton(context, event, keyCode)
-        }
-
-    private fun releaseKey(context: InputDeviceContext, event: KeyEvent, keyCode: Int): KeyStep =
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L2,
-            KeyEvent.KEYCODE_BUTTON_R2 -> setDigitalTrigger(context, keyCode, 0)
-            KeyEvent.KEYCODE_UNKNOWN -> setPaddle(context, event.scanCode, down = false)
-            else -> releaseButton(context, event, keyCode)
-        }
-
-    private fun pressButton(context: InputDeviceContext, event: KeyEvent, keyCode: Int): KeyStep {
-        val flag = buttonFlag(keyCode)
-        if (flag == 0) {
-            return KeyStep.UNHANDLED
-        }
-        if (hatReports(context, keyCode)) {
-            // Suppress this duplicate event if we have a hat
-            return KeyStep.SUPPRESSED
-        }
-
-        notePress(context, event, keyCode)
-        setButtons(context, flag, down = true)
-        return KeyStep.APPLIED
-    }
-
-    private fun releaseButton(context: InputDeviceContext, event: KeyEvent, keyCode: Int): KeyStep {
-        val flag = buttonFlag(keyCode)
-        if (flag == 0) {
-            return KeyStep.UNHANDLED
-        }
-        if (hatReports(context, keyCode)) {
-            // Suppress this duplicate event if we have a hat
-            return KeyStep.SUPPRESSED
-        }
-
-        if (startUpTogglesMouse(context, event, keyCode)) {
-            context.toggleMouseEmulation()
-        }
-        setButtons(context, flag, down = false)
-        noteBumperUp(context, event, keyCode)
-        return KeyStep.APPLIED
-    }
-
-    // Paddles aren't mapped in any of the Android key layout files, so we need to handle the evdev
-    // key codes directly. Another scan code is no paddle: it is ignored and the event goes on.
-    private fun setPaddle(context: InputDeviceContext, scanCode: Int, down: Boolean): KeyStep {
-        if (!context.hasPaddles) {
-            return KeyStep.UNHANDLED
-        }
-
-        setButtons(context, paddleFlag(scanCode), down)
-        return KeyStep.APPLIED
-    }
-
-    private fun setDigitalTrigger(context: InputDeviceContext, keyCode: Int, value: Byte): KeyStep {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_L2) {
-            if (context.leftTriggerAxisUsed) {
-                // Suppress this digital event if an analog trigger is active
-                return KeyStep.SUPPRESSED
-            }
-            context.leftTrigger = value
-        } else {
-            if (context.rightTriggerAxisUsed) {
-                // Suppress this digital event if an analog trigger is active
-                return KeyStep.SUPPRESSED
-            }
-            context.rightTrigger = value
-        }
-        return KeyStep.APPLIED
-    }
-
-    // What a key down tells the context about the pad: it has a Mode or a Select button, and when
-    // Start went down
-    private fun notePress(context: InputDeviceContext, event: KeyEvent, keyCode: Int) {
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_MODE -> context.hasMode = true
-            KeyEvent.KEYCODE_BUTTON_START,
-            KeyEvent.KEYCODE_MENU -> {
-                if (event.repeatCount == 0) {
-                    context.startDownTime = event.eventTime
-                }
-            }
-            KeyEvent.KEYCODE_BACK,
-            KeyEvent.KEYCODE_BUTTON_SELECT -> context.hasSelect = true
-        }
-    }
-
-    private fun noteBumperUp(context: InputDeviceContext, event: KeyEvent, keyCode: Int) {
-        when (keyCode) {
-            KeyEvent.KEYCODE_BUTTON_L1 -> context.lastLbUpTime = event.eventTime
-            KeyEvent.KEYCODE_BUTTON_R1 -> context.lastRbUpTime = event.eventTime
-        }
-    }
-
-    // A Start let go after a long hold turns the gamepad mouse on or off, when the setting is on,
-    // unless the chrome has the input, the quit combo is armed or the menu chord holds that Start
-    private fun startUpTogglesMouse(
-        context: InputDeviceContext,
-        event: KeyEvent,
-        keyCode: Int,
-    ): Boolean =
-        (keyCode == KeyEvent.KEYCODE_BUTTON_START || keyCode == KeyEvent.KEYCODE_MENU) &&
-            startHeldLongEnough(context, event) &&
-            mouseEmulationMayToggle(context)
-
-    // Sometimes we'll get a spurious key up event on controller disconnect. Make sure it's real by
-    // checking that the key is actually down before taking any action.
-    private fun startHeldLongEnough(context: InputDeviceContext, event: KeyEvent): Boolean =
-        (context.inputMap and ControllerPacket.PLAY_FLAG) != 0 &&
-            event.eventTime - context.startDownTime > START_DOWN_TIME_MOUSE_MODE_MS
-
-    private fun mouseEmulationMayToggle(context: InputDeviceContext): Boolean =
-        prefConfig.mouseEmulation &&
-            !captured &&
-            !context.pendingExit &&
-            !context.menuChord.claims(ControllerPacket.PLAY_FLAG)
-
-    // Start+LB acts like select for controllers with one button, and Select+LB acts like the
-    // clickpad when we're faking a PS4 controller for motion support
-    private fun emulateSelectOrClickpad(context: InputDeviceContext, event: KeyEvent) {
-        if (!context.hasSelect) {
-            if (withLeftBumper(context, ControllerPacket.PLAY_FLAG, event.eventTime)) {
-                context.inputMap =
-                    context.inputMap and
-                        (ControllerPacket.PLAY_FLAG or ControllerPacket.LB_FLAG).inv()
-                context.inputMap = context.inputMap or ControllerPacket.BACK_FLAG
-
-                context.emulatingButtonFlags = context.emulatingButtonFlags or EMULATING_SELECT
-            }
-        } else if (context.needsClickpadEmulation) {
-            if (withLeftBumper(context, ControllerPacket.BACK_FLAG, event.eventTime)) {
-                context.inputMap =
-                    context.inputMap and
-                        (ControllerPacket.BACK_FLAG or ControllerPacket.LB_FLAG).inv()
-                context.inputMap = context.inputMap or ControllerPacket.TOUCHPAD_FLAG
-
-                context.emulatingButtonFlags = context.emulatingButtonFlags or EMULATING_TOUCHPAD
-            }
-        }
-    }
-
-    // [button] held with the left bumper, or alone just after the bumper was let go
-    private fun withLeftBumper(context: InputDeviceContext, button: Int, eventTime: Long): Boolean =
-        context.inputMap == (button or ControllerPacket.LB_FLAG) ||
-            (context.inputMap == button &&
-                eventTime - context.lastLbUpTime <= MAXIMUM_BUMPER_UP_DELAY_MS)
-
-    // Check if we're emulating the select button
-    private fun endEmulatedSelect(context: InputDeviceContext) {
-        if ((context.emulatingButtonFlags and EMULATING_SELECT) != 0) {
-            // If either start or LB is up, select comes up too
-            if (
-                (context.inputMap and ControllerPacket.PLAY_FLAG) == 0 ||
-                    (context.inputMap and ControllerPacket.LB_FLAG) == 0
-            ) {
-                context.inputMap = context.inputMap and ControllerPacket.BACK_FLAG.inv()
-
-                context.emulatingButtonFlags =
-                    context.emulatingButtonFlags and EMULATING_SELECT.inv()
-            }
-        }
-    }
-
-    // Check if we're emulating the touchpad button
-    private fun endEmulatedClickpad(context: InputDeviceContext) {
-        if ((context.emulatingButtonFlags and EMULATING_TOUCHPAD) != 0) {
-            // If either select or LB is up, touchpad comes up too
-            if (
-                (context.inputMap and ControllerPacket.BACK_FLAG) == 0 ||
-                    (context.inputMap and ControllerPacket.LB_FLAG) == 0
-            ) {
-                context.inputMap = context.inputMap and ControllerPacket.TOUCHPAD_FLAG.inv()
-
-                context.emulatingButtonFlags =
-                    context.emulatingButtonFlags and EMULATING_TOUCHPAD.inv()
-            }
-        }
+        return padButtons.down(context, event)
     }
 
     // Kept (BORE-181): the on-screen controller hands over the values of one controller packet.
@@ -2318,16 +1850,7 @@ class ControllerHandler(
     }
 
     companion object {
-        private const val MAXIMUM_BUMPER_UP_DELAY_MS = 100
-
-        private const val START_DOWN_TIME_MOUSE_MODE_MS = 750
-
-        private const val MINIMUM_BUTTON_DOWN_TIME_MS = 25
-
         private const val GUIDE_TAP_MS = 50
-
-        private const val EMULATING_SELECT = 0x2
-        private const val EMULATING_TOUCHPAD = 0x4
 
         internal const val MAX_GAMEPADS: Short = 16 // Limited by bits in activeGamepadMask
 
@@ -2336,11 +1859,6 @@ class ControllerHandler(
         private const val BATTERY_RECHECK_INTERVAL_MS = 120 * 1000
 
         private const val PERCENT = 100
-
-        // How long a key held for heldMs still waits before its release goes out: what is missing
-        // of 25 ms, whatever the times of the event say (a key can come up before it went down)
-        internal fun waitBeforeReleaseMs(heldMs: Long): Long =
-            MINIMUM_BUTTON_DOWN_TIME_MS - heldMs.coerceIn(0L, MINIMUM_BUTTON_DOWN_TIME_MS.toLong())
 
         // The stream's rule lives with the layout's, in :borealis:designsystem.
         @JvmStatic

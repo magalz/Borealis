@@ -77,7 +77,6 @@ import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.stream.AudioOutput
 import io.github.magalz.borealis.stream.AudioOutputs
 import io.github.magalz.borealis.stream.ChromeMode
 import io.github.magalz.borealis.stream.GameStreamActions
@@ -92,7 +91,6 @@ import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.StreamSession
 import io.github.magalz.borealis.stream.StreamSessionFactory
-import io.github.magalz.borealis.stream.SurroundLayout
 import io.github.magalz.borealis.stream.TouchContexts
 import io.github.magalz.borealis.stream.TouchMode
 import io.github.magalz.borealis.stream.host.HeldKeys
@@ -211,23 +209,7 @@ class Game :
     private var appName: String? = null
     private lateinit var app: NvApp
     private var desiredRefreshRate = 0f
-    // BOREALIS: the configuration that the settings asked for, when the stream asked the host for
-    // stereo because the output has two channels; null when it asked for what the settings say.
-    // Decided at the start; the notices of the stream read it (audio)
-    internal var stereoFallback: MoonBridge.AudioConfiguration? = null
-        private set
-
-    // BOREALIS: the audio went to a Bluetooth output when the stream started (audio)
-    internal var startedOnBluetooth = false
-        private set
-
-    // BOREALIS: the audio goes to a Bluetooth output now. The route listener sets it on the main
-    // thread; the perf sink reads it on the video thread (audio)
-    @Volatile private var audioOnBluetooth = false
-
-    // BOREALIS: where the audio goes; while the stream runs it tells when that moves to a Bluetooth
-    // output (audio)
-    private lateinit var audioOutputs: AudioOutputs
+    private lateinit var streamAudio: StreamAudio
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -746,10 +728,10 @@ class Game :
     ): StreamConfiguration {
         // BOREALIS: the output that the audio goes to when the stream starts decides the audio that
         // the host is asked for (audio)
-        audioOutputs = AudioOutputs(applicationContext)
+        val audioOutputs = AudioOutputs(applicationContext)
         val audioOutput = audioOutputs.current()
-        startedOnBluetooth = audioOutput.bluetooth
-        audioOnBluetooth = startedOnBluetooth
+        streamAudio =
+            StreamAudio(audioOutputs, audioOutput, prefConfig, { streamSession }, { stopRan })
         // BOREALIS: absent, as in a shortcut of an older version, it is false (stream)
         val resumeChosen = intent.getBooleanExtra(EXTRA_RESUME_CHOSEN, false)
 
@@ -767,7 +749,7 @@ class Game :
             .setSupportedVideoFormats(videoFormats)
             .setAttachedGamepadMask(gamepadMask)
             .setClientRefreshRateX100((displayRefreshRate * X100).toInt())
-            .setAudioConfiguration(audioConfigurationFor(audioOutput))
+            .setAudioConfiguration(streamAudio.audioConfigurationFor(audioOutput))
             .setColorSpace(decoderRenderer.getPreferredColorSpace())
             .setColorRange(decoderRenderer.getPreferredColorRange())
             .setPersistGamepadsAfterDisconnect(!prefConfig.multiController)
@@ -891,7 +873,7 @@ class Game :
         controllerHandler.setChromeKeySink(chromeHost::dispatchUsbPadKey)
         // BOREALIS: each snapshot says whether the audio goes out over Bluetooth (audio)
         decoderRenderer.setPerfSink {
-            streamSession.onPerf(it.copy(audioBluetooth = audioOnBluetooth))
+            streamSession.onPerf(it.copy(audioBluetooth = streamAudio.audioOnBluetooth))
         }
         audioRenderer = AndroidAudioRenderer(this, prefConfig.enableAudioFx)
         decoderRenderer.setAudioDelaySource(audioRenderer::audioDelayMs)
@@ -1205,62 +1187,6 @@ class Game :
             (prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED &&
                 prefConfig.reduceRefreshRate)
     }
-
-    // BOREALIS: a 2-channel output gets stereo from the host when the settings ask for 5.1 or
-    // 7.1: a track for more channels on it leaves the fast path of the audio mixer and adds
-    // latency. The setting is kept when the output has more channels or does not say (audio)
-    private fun audioConfigurationFor(output: AudioOutput): MoonBridge.AudioConfiguration? {
-        val asked = prefConfig.audioConfiguration
-        val stereo = MoonBridge.AUDIO_CONFIGURATION_STEREO
-        val channels = output.channelCount
-        val stereoOutput = channels != null && channels <= stereo.channelCount
-        if (asked == null || !stereoOutput || asked.channelCount <= stereo.channelCount) {
-            return asked
-        }
-
-        stereoFallback = asked
-        val label =
-            when (asked) {
-                MoonBridge.AUDIO_CONFIGURATION_51_SURROUND -> "5.1"
-                MoonBridge.AUDIO_CONFIGURATION_71_SURROUND -> "7.1"
-                else -> "${asked.channelCount} channels"
-            }
-        BorealisLog.i(
-            LogTag.APP,
-            "audio output has two channels, stereo asked of the host",
-            "asked" to label,
-            "used" to "stereo",
-        )
-        return stereo
-    }
-
-    // BOREALIS: tells the viewer what the audio start decided and, while the stream runs, each
-    // time the sound moves to a Bluetooth output. Called once, on the main thread, when the
-    // connection is up and the stop has not run: the card of a notice waits for the stream on
-    // screen, so nothing is lost by giving the notices before the first frame. The listener reads
-    // the session when it runs, and a stop closes it. It also keeps audioOnBluetooth, which the
-    // snapshots of the overlay carry (audio)
-    private fun announceAudio() {
-        stereoFallback?.let {
-            streamSession.notify(StreamNotice.StereoFallback(surroundLayout(it)))
-        }
-        if (startedOnBluetooth) streamSession.notify(StreamNotice.BluetoothOutput)
-        audioOutputs.onChange { output ->
-            if (stopRan) return@onChange
-            if (output.bluetooth && !audioOnBluetooth) {
-                streamSession.notify(StreamNotice.BluetoothOutput)
-            }
-            audioOnBluetooth = output.bluetooth
-        }
-    }
-
-    // The configurations that the settings offer above stereo are 5.1 and 7.1
-    private fun surroundLayout(asked: MoonBridge.AudioConfiguration): SurroundLayout =
-        if (asked == MoonBridge.AUDIO_CONFIGURATION_71_SURROUND) {
-            SurroundLayout.SURROUND_7_1
-        } else {
-            SurroundLayout.SURROUND_5_1
-        }
 
     private fun prepareDisplayForRendering(): Float {
         val display = ContextCompat.getDisplayOrDefault(this)
@@ -3387,7 +3313,7 @@ class Game :
     private fun stopConnection(done: Runnable? = null) {
         stopRan = true // BOREALIS: no stream starts after this (leave)
         // BOREALIS: the audio output tells nobody after the stop; closing twice is no harm (audio)
-        if (::audioOutputs.isInitialized) audioOutputs.close()
+        if (::streamAudio.isInitialized) streamAudio.close()
         if (!stopClaimed.compareAndSet(false, true)) {
             // BOREALIS: the stop of a Disconnect after another exit still gets its callback (leave)
             done?.let { connectionStopped.thenRun(it) }
@@ -3657,7 +3583,7 @@ class Game :
                 )
             )
             startupGuard.onConnectionStarted() // BOREALIS: first-frame watchdog
-            announceAudio() // BOREALIS: the notices of the sound (audio)
+            streamAudio.announceAudio() // BOREALIS: the notices of the sound (audio)
             // BOREALIS: audit trail
             SessionAudit.started(
                 pcName,

@@ -38,6 +38,7 @@ class StaleInterruptTest {
     private val firstStartBegan = CountDownLatch(1)
     private val interruptEntered = CountDownLatch(1)
     private val interruptGate = CountDownLatch(1)
+    private val interruptMade = CountDownLatch(1)
     private val firstStartGate = CountDownLatch(1)
     private val secondStartBegan = CountDownLatch(1)
     private val secondStartGate = CountDownLatch(1)
@@ -64,11 +65,13 @@ class StaleInterruptTest {
             result
         }
         ShadowRecordingBridge.onInterrupt = {
-            if (firstInterrupt.getAndSet(false)) {
+            val first = firstInterrupt.getAndSet(false)
+            if (first) {
                 interruptEntered.countDown()
                 check(interruptGate.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "never let go" }
             }
             nativeFlag.set(true)
+            if (first) interruptMade.countDown()
         }
     }
 
@@ -112,7 +115,14 @@ class StaleInterruptTest {
             secondStartBegan.count == 0L || waitsFor(rig.listener.threads.single(), stop)
         }
         interruptGate.countDown()
-        awaitUntil("the interrupt to be made") { nativeFlag.get() }
+        check(interruptMade.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
+            "the interrupt was not made; calls: ${ShadowRecordingBridge.names}"
+        }
+        // The second start must have reached the bridge: before its first call to the listener its
+        // thread is not among those that awaitEnded waits for.
+        check(secondStartBegan.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
+            "the second start did not begin; calls: ${ShadowRecordingBridge.names}"
+        }
         secondStartGate.countDown()
         stop.join(WAIT_MS)
         secondListener.awaitEnded()

@@ -837,7 +837,7 @@ class MediaCodecDecoderRenderer(
                     requireDecoder().releaseOutputBuffer(nextOutputBuffer, frameTime)
 
                     lastRenderedFrameTimeNanos = frameTime
-                    activeWindowVideoStats.totalFramesRendered++
+                    countRendered()
                     // BOREALIS: first-frame signal
                     firstFrameSignal.frameRendered()
                 } catch (ignored: IllegalStateException) {
@@ -981,9 +981,13 @@ class MediaCodecDecoderRenderer(
             requireDecoder().releaseOutputBuffer(lastIndex, System.nanoTime())
         }
 
-        activeWindowVideoStats.totalFramesRendered++
+        countRendered()
         // BOREALIS: first-frame signal
         firstFrameSignal.frameRendered()
+    }
+
+    private fun countRendered() {
+        activeWindowVideoStats.totalFramesRendered++
     }
 
     // For the balanced frame pacing case, the Choreographer callback will handle rendering. We just

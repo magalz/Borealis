@@ -1,6 +1,6 @@
 package com.limelight.binding.video
 
-// Package-private in the Java: only the renderer and, by field name, its tests reach it.
+// Package-private in the Java: only the video code and, by field name, its tests reach it.
 internal class VideoStats {
     var decoderTimeMs = 0L
     // BOREALIS: the decode time in microseconds, for the overlay (stream.perf)

@@ -169,7 +169,10 @@ class RendererThreadsTest : RendererTestBase() {
         await("the frame to wait for its frame time") {
             ShadowRecordingVideoCodec.dequeueOutputCalls.get() > polls
         }
-        ShadowRecordingVideoCodec.failNext(CodecPoint.RELEASE_OUTPUT, 2) {
+        ShadowRecordingVideoCodec.failNext(CodecPoint.RELEASE_OUTPUT) {
+            IllegalStateException("cannot render")
+        }
+        ShadowRecordingVideoCodec.failNext(CodecPoint.RELEASE_OUTPUT) {
             IllegalStateException("surface gone")
         }
         // The input thread comes once the frame time, which runs on the test thread, waits.
@@ -196,6 +199,12 @@ class RendererThreadsTest : RendererTestBase() {
         assertThat(events<CodecEvent.Reset>()).hasSize(1)
         assertThat(recoveriesAsked())
             .contains(LogLevel.WARN to "Decoder requires reset for IllegalStateException")
+        // The recovery is asked for the second failure, the one that leaks the buffer.
+        val asked =
+            videoRecords().single {
+                it.message == "Decoder requires reset for IllegalStateException"
+            }
+        assertThat(asked.stackTrace).contains("java.lang.IllegalStateException: surface gone")
     }
 
     // A recovery that fails
@@ -281,7 +290,7 @@ class RendererThreadsTest : RendererTestBase() {
         val renderer =
             renderer(prefs { framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED })
         assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
-        ReflectionHelpers.setField(renderer, "outputBufferQueue", QueueThatTakesInterrupted())
+        renderer.writeMember("outputBufferQueue", QueueThatTakesInterrupted())
         for (number in 1..3) assertThat(renderer.submit(pFrame(number))).isEqualTo(0)
         renderer.beginStepped()
         // The change of the output format, then the first two frames: the queue is full.

@@ -201,7 +201,18 @@ class ButtonFlagsCharacterizationTest {
 
         pad.press(KEYCODE_BUTTON_R2)
 
+        assertThat(rig.packets).isNotEmpty()
         assertThat(rig.packets.last().rightTrigger).isEqualTo(-1)
+    }
+
+    @Test
+    fun `an analog right trigger does not silence the digital left trigger`() {
+        pad.set("rightTriggerAxisUsed", true)
+
+        pad.press(KEYCODE_BUTTON_L2)
+
+        assertThat(rig.packets).isNotEmpty()
+        assertThat(rig.packets.last().leftTrigger).isEqualTo(-1)
     }
 
     @Test

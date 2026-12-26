@@ -516,6 +516,29 @@ class RendererRecoveryTest : RendererTestBase() {
         assertThat(events<CodecEvent.Queued>()).isEmpty()
     }
 
+    @Test
+    fun `the parameter sets held before a restart are not sent after it`() {
+        install(
+            codec("vendor.test.avc.decoder") { mime = "video/avc" },
+            codec("c2.test.hevc.decoder") { mime = "video/hevc" },
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H265)).isEqualTo(0)
+        renderer.begin()
+        renderer.metByRendererThread(recoverable)
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_VPS, "00000001 4001"))
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_SPS, "00000001 4201"))
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_PPS, "00000001 4401"))
+        assertThat(renderer.submit(idrSlice())).isEqualTo(MoonBridge.DR_NEED_IDR)
+
+        // The same frame number, so nothing but the restart can have cleared the lists.
+        renderer.submit(parameterSet(MoonBridge.BUFFER_TYPE_PPS, "00000001 4401 c172"))
+        assertThat(renderer.submit(idrSlice())).isEqualTo(MoonBridge.DR_OK)
+
+        assertThat(events<CodecEvent.Queued>().first().hex)
+            .isEqualTo(hex(bytes("00000001 4401 c172")))
+    }
+
     // The records of the recoveries
 
     private fun assertRecord(level: LogLevel, message: String, thrown: String) {
@@ -1099,8 +1122,7 @@ class RendererRecoveryTest : RendererTestBase() {
     @Test
     fun `a recovery forgets the output buffers that were waiting for the codec it replaces`() {
         val renderer = prepared()
-        val queue =
-            ReflectionHelpers.getField<LinkedBlockingQueue<Int>>(renderer, "outputBufferQueue")
+        val queue = renderer.readMember<LinkedBlockingQueue<Int>>("outputBufferQueue")
         queue += listOf(3, 4)
 
         renderer.recoverAsLastThread(RECOVERY_RESTART)
@@ -1110,9 +1132,24 @@ class RendererRecoveryTest : RendererTestBase() {
     }
 
     @Test
+    fun `a recovery forgets the waiting output buffers before it touches the codec`() {
+        val renderer = prepared()
+        var stopsBefore: Int? = null
+        renderer.writeMember(
+            "outputBufferQueue",
+            QueueThatMeetsAStop { stopsBefore = events<CodecEvent.Stopped>().size },
+        )
+
+        renderer.recoverAsLastThread(RECOVERY_RESTART)
+
+        assertThat(stopsBefore).isEqualTo(0)
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+    }
+
+    @Test
     fun `a recovery forgets the frames that were queued to the codec it replaces`() {
         val renderer = prepared()
-        val tracker = ReflectionHelpers.getField<DecodeTimeTracker>(renderer, "decodeTimeTracker")
+        val tracker = renderer.readMember<DecodeTimeTracker>("decodeTimeTracker")
         synchronized(tracker) { tracker.onInput(FRAME_US, 0) }
 
         renderer.recoverAsLastThread(RECOVERY_RESTART)
@@ -1124,14 +1161,25 @@ class RendererRecoveryTest : RendererTestBase() {
     }
 
     @Test
+    fun `a recovery forgets those frames under the lock of their tracker`() {
+        val renderer = prepared()
+        val tracker = renderer.readMember<DecodeTimeTracker>("decodeTimeTracker")
+
+        callWhileHolding(tracker, { renderer.recoverAsLastThread(RECOVERY_RESTART) }) {
+            assertThat(events<CodecEvent.Stopped>()).isEmpty()
+        }
+
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+    }
+
+    @Test
     fun `a recovery that was cancelled before it began is not counted and does nothing`() {
         val renderer = prepared()
         // The stop comes after this thread passed the check for a recovery, as the renderer
         // thread of a stop does while the last thread is on its way to the monitor. The case
         // relies on the buffers being dropped before the attempt is counted, the order of the
         // recovery: the stop arrives while the output queue is cleared.
-        ReflectionHelpers.setField(
-            renderer,
+        renderer.writeMember(
             "outputBufferQueue",
             QueueThatMeetsAStop { renderer.recoveryType().set(RECOVERY_NONE) },
         )

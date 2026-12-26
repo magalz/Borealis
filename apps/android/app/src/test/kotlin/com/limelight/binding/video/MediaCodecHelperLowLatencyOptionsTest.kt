@@ -3,9 +3,12 @@ package com.limelight.binding.video
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
+import com.google.common.truth.Truth.assertThat
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterizes `setDecoderLowLatencyOptions`: for each try number, which keys the helper sets on
@@ -17,8 +20,12 @@ class MediaCodecHelperLowLatencyOptionsTest : MediaCodecHelperTestBase() {
     /** What a call did: whether it reported a new option and the integer keys that it added. */
     private data class Applied(val newOption: Boolean, val options: Map<String, Int>)
 
-    private fun applied(helper: HelperHandle, decoder: MediaCodecInfo, tryNumber: Int): Applied {
-        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
+    private fun applied(
+        helper: HelperHandle,
+        decoder: MediaCodecInfo,
+        tryNumber: Int,
+        format: MediaFormat = MediaFormat.createVideoFormat("video/avc", 1920, 1080),
+    ): Applied {
         val before = format.keys.toSet()
         val newOption = helper.lowLatencyOptions(format, decoder, tryNumber)
         return Applied(newOption, (format.keys - before).associateWith { format.getInteger(it) })
@@ -230,6 +237,83 @@ class MediaCodecHelperLowLatencyOptionsTest : MediaCodecHelperTestBase() {
             Applied(true, mapOf(LOW_LATENCY to 1)),
         ) {
             applied(helper(), avc("OMX.MTK.VIDEO.DECODER.AVC") { lowLatency = true }, 0)
+        }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `the decoder is asked for FEATURE_LowLatency of the type of the format`() {
+        val rows = Rows()
+        val decoder =
+            codec("OMX.MTK.VIDEO.DECODER.HEVC") {
+                mime = "video/hevc"
+                lowLatency = true
+            }
+
+        rows.check("an HEVC format", Applied(true, mapOf(LOW_LATENCY to 1))) {
+            applied(helper(), decoder, 0, MediaFormat.createVideoFormat("video/hevc", 1920, 1080))
+        }
+        rows.check(
+            "a format without a type",
+            Applied(true, mapOf(LOW_LATENCY to 1, VDEC_LOW_LATENCY to 1, PRIORITY to 0)),
+        ) {
+            applied(
+                helper(),
+                avc("OMX.MTK.VIDEO.DECODER.AVC") { lowLatency = true },
+                0,
+                MediaFormat(),
+            )
+        }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `before Android 11 the capabilities of the decoder are not read`() {
+        val helper = helper(DeviceBuild(sdk = Build.VERSION_CODES.Q))
+        val reads = AtomicInteger()
+
+        applied(helper, avc("c2.vendor.avc") { capabilityReads = reads }, 0)
+
+        assertThat(reads.get()).isEqualTo(0)
+    }
+
+    /**
+     * The keys that a try adds, in the order that they are set. The map of a format keeps no order,
+     * so the format gets one that does.
+     */
+    private fun keysInOrder(helper: HelperHandle, decoder: MediaCodecInfo): List<String> {
+        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
+        val keys = LinkedHashMap(ReflectionHelpers.getField<Map<String, Any>>(format, "mMap"))
+        ReflectionHelpers.setField(format, "mMap", keys)
+        val before = keys.keys.toSet()
+        helper.lowLatencyOptions(format, decoder, 0)
+        return keys.keys.filterNot { it in before }
+    }
+
+    @Test
+    fun `the options are set from the official key to the vendor keys`() {
+        val helper = helper()
+        val rows = Rows()
+
+        rows.check(
+            "Qualcomm",
+            listOf(
+                LOW_LATENCY,
+                VDEC_LOW_LATENCY,
+                OPERATING_RATE,
+                QTI_PICTURE_ORDER,
+                QTI_LOW_LATENCY,
+            ),
+        ) {
+            keysInOrder(helper, avc("c2.qti.avc.decoder"))
+        }
+        rows.check(
+            "Kirin",
+            listOf(LOW_LATENCY, VDEC_LOW_LATENCY, PRIORITY, KIRIN_REQUEST, KIRIN_READY),
+        ) {
+            keysInOrder(helper, avc("c2.hisi.avc.decoder"))
         }
 
         rows.verify()

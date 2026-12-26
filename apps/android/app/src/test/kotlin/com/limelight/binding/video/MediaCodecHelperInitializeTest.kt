@@ -151,6 +151,11 @@ class MediaCodecHelperInitializeTest : MediaCodecHelperTestBase() {
                 Outcome(MODERN),
             ),
             scenario(
+                "Adreno 1005 is not low end: a model of four digits is a newer generation",
+                GlFacts(GlFacts.GL_3_2, "Adreno (TM) 1005"),
+                Outcome(MODERN),
+            ),
+            scenario(
                 "Adreno 6620 is not an Adreno 620",
                 GlFacts(GlFacts.GL_3_2, "Adreno (TM) 6620"),
                 Outcome(MODERN),

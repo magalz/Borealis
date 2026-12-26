@@ -1,5 +1,6 @@
 package com.limelight.binding.video
 
+import android.os.Build
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.jni.MoonBridge
 import java.nio.ByteBuffer
@@ -38,6 +39,16 @@ class RendererHdrTest : RendererTestBase() {
         return submit(idrSlice(number))
     }
 
+    /** Runs [action] inside the next call of kind [point] to a codec, which then works. */
+    @Suppress("UNCHECKED_CAST")
+    private fun runNext(point: CodecPoint, action: () -> Unit) {
+        val hook: () -> Throwable? = {
+            action()
+            null
+        }
+        ShadowRecordingVideoCodec.failNext(point, 1, hook as () -> Throwable)
+    }
+
     // The releases of frames belong to the renderer thread, which a test does not time.
     private fun names() = journal.filterNot { it is CodecEvent.Output }.map { it::class.simpleName }
 
@@ -65,6 +76,34 @@ class RendererHdrTest : RendererTestBase() {
         // The codec was made with the static info, so the first frame meets no restart.
         assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_OK)
         assertThat(events<CodecEvent.Stopped>()).isEmpty()
+    }
+
+    @Test
+    fun `HDR metadata that arrives while the codec is made goes into its first format`() {
+        install(codec("vendor.test.avc.decoder") { mime = "video/avc" })
+        val renderer = renderer()
+        runNext(CodecPoint.CREATE) { renderer.setHdrMode(true, metadata()) }
+
+        renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
+        renderer.begin()
+
+        assertThat(configuredFormats.single()[hdrKey]).isEqualTo(staticInfo(metadata()))
+        assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_OK)
+        assertThat(events<CodecEvent.Stopped>()).isEmpty()
+    }
+
+    @Test
+    fun `HDR metadata that arrives while the codec is configured restarts it`() {
+        install(codec("vendor.test.avc.decoder") { mime = "video/avc" })
+        val renderer = renderer()
+        runNext(CodecPoint.CONFIGURE) { renderer.setHdrMode(true, metadata()) }
+
+        renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)
+        renderer.begin()
+
+        assertThat(configuredFormats.single().keys).doesNotContain(hdrKey)
+        assertThat(renderer.submit(pFrame(1))).isEqualTo(MoonBridge.DR_NEED_IDR)
+        assertThat(configuredFormats.last()[hdrKey]).isEqualTo(staticInfo(metadata()))
     }
 
     @Test
@@ -191,6 +230,37 @@ class RendererHdrTest : RendererTestBase() {
     }
 
     @Test
+    fun `on Android 10 turning HDR off takes the static info out of the format`() {
+        device(DeviceBuild(sdk = Build.VERSION_CODES.Q))
+        val renderer = ready()
+        renderer.begin()
+        renderer.setHdrMode(true, metadata())
+        renderer.submit(pFrame(1))
+
+        renderer.setHdrMode(false, null)
+        renderer.submit(pFrame(2))
+
+        assertThat(events<CodecEvent.Stopped>()).hasSize(2)
+        assertThat(configuredFormats.last().keys).doesNotContain(hdrKey)
+    }
+
+    @Test
+    fun `before Android 10 the static info stays in the format after HDR is turned off`() {
+        device(DeviceBuild(sdk = Build.VERSION_CODES.P))
+        val renderer = ready()
+        renderer.begin()
+        renderer.setHdrMode(true, metadata())
+        renderer.submit(pFrame(1))
+
+        renderer.setHdrMode(false, null)
+        renderer.submit(pFrame(2))
+
+        // The restart reuses the format, and the key cannot be removed there.
+        assertThat(events<CodecEvent.Stopped>()).hasSize(2)
+        assertThat(configuredFormats.last()[hdrKey]).isEqualTo(staticInfo(metadata()))
+    }
+
+    @Test
     fun `HDR on with no metadata after it was on also restarts without the static info`() {
         val renderer = ready()
         renderer.begin()
@@ -219,6 +289,55 @@ class RendererHdrTest : RendererTestBase() {
         val (config, frame) = events<CodecEvent.Queued>()
         assertThat(config.flags).isEqualTo(CODEC_CONFIG)
         assertThat(config.hex).isEqualTo(hex(bytes("00000001 68ce3c80")))
+        assertThat(frame.flags).isEqualTo(SYNC_FRAME)
+        assertThat(frame.hex).isEqualTo(hex(bytes("00000001 6588 8400 33ff")))
+    }
+
+    @Test
+    fun `the HEVC parameter sets kept across the restart are queued in the order VPS, SPS, PPS`() {
+        install(
+            codec("vendor.test.avc.decoder") { mime = "video/avc" },
+            codec("c2.test.hevc.decoder") { mime = "video/hevc" },
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H265)).isEqualTo(0)
+        renderer.begin()
+        renderer.setHdrMode(true, metadata())
+        val sets =
+            listOf(
+                MoonBridge.BUFFER_TYPE_VPS to "00000001 4001",
+                MoonBridge.BUFFER_TYPE_SPS to "00000001 4201",
+                MoonBridge.BUFFER_TYPE_PPS to "00000001 4401",
+            )
+        for ((type, data) in sets) renderer.submit(parameterSet(type, data))
+
+        val result = renderer.submit(idrSlice())
+
+        assertThat(result).isEqualTo(MoonBridge.DR_OK)
+        assertThat(events<CodecEvent.Stopped>()).hasSize(1)
+        assertThat(events<CodecEvent.Queued>().first().hex)
+            .isEqualTo(hex(bytes(sets.joinToString("") { it.second })))
+    }
+
+    @Test
+    fun `a fused decoder that was restarted gets the parameter sets alone again`() {
+        install(
+            codec("vendor.test.avc.decoder") {
+                mime = "video/avc"
+                adaptivePlayback = true
+            }
+        )
+        val renderer = renderer()
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
+        renderer.begin()
+        assertThat(renderer.sendIdr(number = 1)).isEqualTo(MoonBridge.DR_OK)
+        renderer.setHdrMode(true, metadata())
+        assertThat(renderer.submit(pFrame(2))).isEqualTo(MoonBridge.DR_NEED_IDR)
+
+        assertThat(renderer.sendIdr(number = 3)).isEqualTo(MoonBridge.DR_OK)
+
+        val (config, frame) = events<CodecEvent.Queued>().takeLast(2)
+        assertThat(config.flags).isEqualTo(CODEC_CONFIG)
         assertThat(frame.flags).isEqualTo(SYNC_FRAME)
         assertThat(frame.hex).isEqualTo(hex(bytes("00000001 6588 8400 33ff")))
     }

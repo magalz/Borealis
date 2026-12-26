@@ -13,6 +13,7 @@ import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.testing.LimeLogCapture
+import java.lang.management.ManagementFactory
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -466,6 +467,32 @@ abstract class RendererTestBase : MediaCodecHelperTestBase() {
     }
 
     /**
+     * Holds [lock] while [call] runs on a thread of its own, waits until that thread stops at
+     * [lock] or ends, runs [whileHeld] and gives the lock back. It fails when the call fails.
+     */
+    protected fun callWhileHolding(lock: Any, call: () -> Unit, whileHeld: () -> Unit) {
+        var result: Result<Unit>? = null
+        val caller: Thread
+        synchronized(lock) {
+            caller = thread { result = runCatching(call) }
+            await("the call to stop at the lock") { isBlockedOn(caller, lock) || !caller.isAlive }
+            // A call that the lock does not stop ends in this time.
+            caller.join(HELD_MS)
+            whileHeld()
+        }
+        caller.join(TimeUnit.NANOSECONDS.toMillis(AWAIT_NANOS))
+        checkNotNull(result) { "The call is still blocked" }.getOrThrow()
+    }
+
+    /** True while [waiter] waits to enter the monitor of [lock], and of no other object. */
+    @Suppress("DEPRECATION") // Thread.threadId() is not of Java 17.
+    protected fun isBlockedOn(waiter: Thread, lock: Any): Boolean {
+        val info = ManagementFactory.getThreadMXBean().getThreadInfo(waiter.id) ?: return false
+        return info.threadState == Thread.State.BLOCKED &&
+            info.lockInfo?.identityHashCode == System.identityHashCode(lock)
+    }
+
+    /**
      * Starts [this] with a renderer thread that makes a pass only when
      * `ShadowRecordingVideoCodec.stepOutput` says so, and waits until that thread is parked at the
      * codec, before its first pass.
@@ -534,6 +561,9 @@ internal const val RENDERER_THREAD_NAME = "Video - Renderer (MediaCodec)"
 internal const val CHOREOGRAPHER_THREAD_NAME = "Video - Choreographer"
 private const val AWAIT_NANOS = 30_000_000_000L
 private const val POLL_MS = 2L
+
+/** How long a test holds a lock to see that a call waits for it. */
+internal const val HELD_MS = 200L
 
 /** The bits of the threads that touch the codec, which the renderer prints in its log. */
 internal const val INPUT_THREAD = 1

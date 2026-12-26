@@ -1,10 +1,14 @@
 package com.limelight.binding.video
 
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
+import io.github.magalz.borealis.testing.LimeLogCapture
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Pins what `MediaCodecHelper` does before `initialize` has run: every public decision throws
@@ -145,6 +149,26 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
     }
 
     @Test
+    fun `the low latency options throw before initialize without a key set or a decoder asked`() {
+        val helper = fresh()
+        val rows = Rows()
+        val reads = AtomicInteger()
+        val decoder =
+            codec("c2.vendor.avc") {
+                lowLatency = true
+                capabilityReads = reads
+            }
+        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
+        val keys = format.keys.toSet()
+
+        rows.throwsNotInitialized("try 0") { helper.lowLatencyOptions(format, decoder, 0) }
+        rows.check("the keys of the format", keys) { format.keys.toSet() }
+        rows.check("the reads of the capabilities", 0) { reads.get() }
+
+        rows.verify()
+    }
+
+    @Test
     fun `finding the first decoder throws before initialize even with no decoder`() {
         val helper = fresh()
         val rows = Rows()
@@ -164,6 +188,65 @@ class MediaCodecHelperUninitializedTest : MediaCodecHelperTestBase() {
         rows.throwsNotInitialized("a hardware decoder") {
             installCodecs(codec("c2.vendor.avc"))
             helper.findFirstDecoder("video/avc")
+        }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `finding the decoder when all throw throws before initialize even with no decoder`() {
+        val helper = fresh()
+        val rows = Rows()
+        val search = { helper.findDecoderWhenAllThrow("video/avc") }
+
+        rows.throwsNotInitialized("no decoder") {
+            installCodecs()
+            search()
+        }
+        rows.throwsNotInitialized("a software only decoder") {
+            installCodecs(codec("c2.android.avc.decoder") { softwareOnly = true })
+            search()
+        }
+        rows.throwsNotInitialized("a decoder that reads") {
+            installCodecs(codec("c2.vendor.avc"))
+            search()
+        }
+        rows.throwsNotInitialized("a decoder that throws") {
+            installCodecs(codec("c2.vendor.buggy") { brokenCapabilities = true })
+            search()
+        }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `no search logs, lists the codecs or reads a capability before initialize`() {
+        val helper = fresh()
+        val rows = Rows()
+        val reads = AtomicInteger()
+        installCodecs(
+            codec("c2.android.avc.decoder") { softwareOnly = true },
+            codec("c2.vendor.avc") { capabilityReads = reads },
+        )
+
+        val logged =
+            LimeLogCapture().start().use { capture ->
+                rows.throwsNotInitialized("the first decoder") {
+                    helper.findFirstDecoder("video/avc")
+                }
+                rows.throwsNotInitialized("the probable safe decoder") {
+                    helper.findProbableSafeDecoder("video/avc", -1)
+                }
+                rows.throwsNotInitialized("when all throw") {
+                    helper.findDecoderWhenAllThrow("video/avc")
+                }
+                capture.messages
+            }
+        rows.check("the lines logged", emptyList<String>()) { logged }
+        rows.check("the reads of the capabilities", 0) { reads.get() }
+        // The framework keeps the list that it read first, and installCodecs forgets it.
+        rows.check<Any?>("the list of the codecs was not read", null) {
+            ReflectionHelpers.getStaticField(MediaCodecList::class.java, "sRegularCodecInfos")
         }
 
         rows.verify()

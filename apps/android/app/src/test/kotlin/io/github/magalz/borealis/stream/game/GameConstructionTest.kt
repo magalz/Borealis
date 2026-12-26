@@ -11,6 +11,7 @@ import com.limelight.binding.input.KeyboardTranslator
 import com.limelight.binding.input.touch.AbsoluteTouchContext
 import com.limelight.binding.input.touch.RelativeTouchContext
 import com.limelight.binding.input.virtual_controller.VirtualController
+import com.limelight.binding.video.readMember
 import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.stream.Panel
 import io.github.magalz.borealis.stream.PerfSnapshot
@@ -179,7 +180,7 @@ internal class GameConstructionTest : GameTestBase() {
         rig.create()
         val snapshot = PerfSnapshot(59.9f, 60f, 59.8f, 0.5f, 3, 1, null, 4.5f, 20f)
 
-        ReflectionHelpers.getField<PerfSnapshotSink>(rig.renderer, "perfSink").onPerf(snapshot)
+        rig.renderer.readMember<PerfSnapshotSink>("perfSink").onPerf(snapshot)
 
         assertThat(rig.session.perf.value).isEqualTo(snapshot)
     }
@@ -187,13 +188,13 @@ internal class GameConstructionTest : GameTestBase() {
     @Test
     fun `the decoder counts its numbers only while the overlay or the menu shows them`() {
         streaming()
-        assertThat(ReflectionHelpers.getField<Boolean>(rig.renderer, "perfEnabled")).isFalse()
+        assertThat(rig.renderer.readMember<Boolean>("perfEnabled")).isFalse()
 
         rig.session.openMenu()
-        assertThat(ReflectionHelpers.getField<Boolean>(rig.renderer, "perfEnabled")).isTrue()
+        assertThat(rig.renderer.readMember<Boolean>("perfEnabled")).isTrue()
 
         rig.session.closePanel()
-        assertThat(ReflectionHelpers.getField<Boolean>(rig.renderer, "perfEnabled")).isFalse()
+        assertThat(rig.renderer.readMember<Boolean>("perfEnabled")).isFalse()
     }
 
     @Test

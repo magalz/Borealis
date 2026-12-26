@@ -325,6 +325,9 @@ class RendererOutputTest : RendererTestBase() {
         // The failed frame did not count as shown, so the next frame time is due at once.
         renderer.doFrame(FRAME_TIME + 1)
         assertThat(outputs().last().index).isEqualTo(queuedIndexes()[2])
+        advanceClock(1_000)
+        renderer.submit(pFrame(4))
+        assertThat(snapshots.single().renderedFps).isEqualTo(1f)
     }
 
     // One pass of the renderer thread at a time: it waits at the codec until the test steps it. The
@@ -336,11 +339,10 @@ class RendererOutputTest : RendererTestBase() {
         ShadowRecordingVideoCodec.awaitParked()
     }
 
-    private fun MediaCodecDecoderRenderer.framesOut() =
-        ReflectionHelpers.getField<Int>(this, "numFramesOut")
+    private fun MediaCodecDecoderRenderer.framesOut() = readMember<Int>("numFramesOut")
 
     private fun MediaCodecDecoderRenderer.waitingForFrameTime() =
-        ReflectionHelpers.getField<LinkedBlockingQueue<Int>>(this, "outputBufferQueue").toList()
+        readMember<LinkedBlockingQueue<Int>>("outputBufferQueue").toList()
 
     @Test
     fun `a pass counts the frame it takes and each one it takes after it`() {
@@ -413,10 +415,93 @@ class RendererOutputTest : RendererTestBase() {
         step()
 
         assertThat(log.lines()).doesNotContain("INFO: Output format changed")
-        assertThat(ReflectionHelpers.getField<Any?>(renderer, "outputFormat")).isNull()
+        assertThat(renderer.readMember<Any?>("outputFormat")).isNull()
         step()
         assertThat(log.lines().filter { it == "INFO: Output format changed" }).hasSize(1)
-        assertThat(ReflectionHelpers.getField<Any?>(renderer, "outputFormat")).isNotNull()
+        assertThat(renderer.readMember<Any?>("outputFormat")).isNotNull()
+    }
+
+    @Test
+    fun `the frame pacing is read at each frame, also when it changes during the stream`() {
+        install(codec("vendor.test.avc.decoder") { mime = "video/avc" })
+        val chosen = prefs { framePacing = PreferenceConfiguration.FRAME_PACING_MIN_LATENCY }
+        val renderer = renderer(chosen)
+        assertThat(renderer.prepare(MoonBridge.VIDEO_FORMAT_H264)).isEqualTo(0)
+        renderer.beginStepped()
+        step()
+        fun decode(pacing: Int, number: Int) {
+            chosen.framePacing = pacing
+            renderer.submit(pFrame(number))
+            step()
+        }
+
+        decode(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, 1)
+        assertThat(outputs().last().atNs).isGreaterThan(0L)
+        decode(PreferenceConfiguration.FRAME_PACING_CAP_FPS, 2)
+        assertThat(outputs().last().atNs).isEqualTo(0L)
+        decode(PreferenceConfiguration.FRAME_PACING_BALANCED, 3)
+        assertThat(outputs()).hasSize(2)
+        assertThat(renderer.waitingForFrameTime()).containsExactly(queuedIndexes()[2])
+        decode(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, 4)
+
+        assertThat(outputs()).hasSize(3)
+        assertThat(outputs().last().atNs).isGreaterThan(0L)
+    }
+
+    @Test
+    fun `a pass takes every waiting frame, also the one in the first buffer of the codec`() {
+        val renderer = withFrames(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, frames = 2)
+        renderer.beginStepped()
+        step()
+        step()
+        // The two buffers that are free again come after the eight that were never used.
+        for (number in 3..11) assertThat(renderer.submit(pFrame(number))).isEqualTo(0)
+        assertThat(queuedIndexes().last()).isEqualTo(0)
+
+        step()
+
+        assertThat(outputs()).hasSize(11)
+        assertThat(outputs().last().index).isEqualTo(0)
+        assertThat(outputs().last().atNs).isGreaterThan(0L)
+    }
+
+    @Test
+    fun `a newest frame whose release fails is not counted and raises no signal`() {
+        val renderer = withFrames(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY, frames = 1)
+        renderer.beginStepped()
+        step()
+        // A transient failure, which asks for no recovery.
+        ShadowRecordingVideoCodec.failNext(CodecPoint.RELEASE_OUTPUT) {
+            codecException(0, ACTION_TRANSIENT)
+        }
+
+        step()
+
+        assertThat(frameSignals.get()).isEqualTo(0)
+        advanceClock(1_000)
+        renderer.submit(pFrame(2))
+        assertThat(snapshots.single().renderedFps).isEqualTo(0f)
+    }
+
+    @Test
+    fun `the oldest frame is dropped by the codec that was there before the queue gave it`() {
+        val renderer = withFrames(PreferenceConfiguration.FRAME_PACING_BALANCED, frames = 3)
+        val replacement = MediaCodec.createByCodecName("vendor.test.avc.decoder")
+        renderer.writeMember(
+            "outputBufferQueue",
+            object : LinkedBlockingQueue<Int>() {
+                override fun take(): Int {
+                    renderer.writeMember("videoDecoder", replacement)
+                    return super.take()
+                }
+            },
+        )
+        renderer.beginStepped()
+
+        // The change of the output format, two frames that wait, and the one that is too many.
+        repeat(4) { step() }
+
+        assertThat(outputs().single().codec).isEqualTo(events<CodecEvent.Started>().single().codec)
     }
 
     /** Makes the default display report [nanos] as the offset of the vsync that the app gets. */

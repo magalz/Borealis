@@ -91,6 +91,9 @@ class DevicesConnection(activity: Activity) : NvConnection(activity, null, 0, nu
     /** `"arrival <controller>"` and `"packet <controller>"` in the order the handler sent them. */
     val log = CopyOnWriteArrayList<String>()
 
+    /** Runs while the arrival report is being sent, on the thread that sends it. */
+    var onArrival: () -> Unit = {}
+
     override fun sendControllerInput(
         controllerNumber: Short,
         activeGamepadMask: Short,
@@ -124,6 +127,7 @@ class DevicesConnection(activity: Activity) : NvConnection(activity, null, 0, nu
         supportedButtonFlags: Int,
         capabilities: Short,
     ): Int {
+        onArrival()
         log += "arrival $controllerNumber"
         arrivals +=
             Arrival(
@@ -310,6 +314,9 @@ class DevicesRig(
     multiController: Boolean = false,
     devices: List<Pad> = emptyList(),
     configure: PreferenceConfiguration.() -> Unit = {},
+    activityOf: () -> Activity = {
+        Robolectric.buildActivity(Activity::class.java).create().get()
+    },
 ) {
     init {
         // The SHIELD extension service does not exist here; without this the bind answers with no
@@ -321,7 +328,7 @@ class DevicesRig(
         devices.forEach(::connectPad)
     }
 
-    val activity: Activity = Robolectric.buildActivity(Activity::class.java).create().get()
+    val activity: Activity = activityOf()
     val connection = DevicesConnection(activity)
     val prefs =
         PreferenceConfiguration().apply {

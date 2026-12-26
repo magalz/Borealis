@@ -3,7 +3,11 @@ package com.limelight.binding.video
 import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.os.Build
+import com.google.common.truth.Truth.assertThat
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.logging.Handler
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -153,6 +157,17 @@ class MediaCodecHelperSelectionTest : MediaCodecHelperTestBase() {
         }
 
         rows.verify()
+    }
+
+    @Test
+    fun `Android 10 itself skips a software only decoder`() {
+        val helper = helper(DeviceBuild(sdk = Build.VERSION_CODES.Q))
+        installCodecs(
+            codec("c2.android.avc.decoder") { softwareOnly = true },
+            codec("c2.vendor.avc"),
+        )
+
+        assertThat(first(helper)).isEqualTo("c2.vendor.avc")
     }
 
     @Test
@@ -703,6 +718,52 @@ class MediaCodecHelperSelectionTest : MediaCodecHelperTestBase() {
         }
 
         rows.verify()
+    }
+
+    @Test
+    fun `a blacklisted decoder is never asked for its capabilities`() {
+        val rows = Rows()
+        fun readsOfTheBlacklisted(search: (HelperHandle) -> Unit): Int {
+            val helper = helper()
+            val reads = AtomicInteger()
+            installCodecs(codec("OMX.google.h264.decoder") { capabilityReads = reads })
+            search(helper)
+            return reads.get()
+        }
+
+        rows.check("the probable safe decoder", 0) { readsOfTheBlacklisted { probable(it) } }
+        rows.check("when all throw", 0) { readsOfTheBlacklisted { allThrow(it) } }
+
+        rows.verify()
+    }
+
+    @Test
+    fun `the second round reads the codec list of the device again`() {
+        val helper = helper()
+        installCodecs(codec("c2.vendor.first"))
+        // The list changes when the first round skips its only decoder.
+        val change =
+            object : Handler() {
+                override fun publish(record: LogRecord) {
+                    if (record.message.startsWith("Skipping decoder that lacks")) {
+                        installCodecs(codec("c2.vendor.second"))
+                    }
+                }
+
+                override fun flush() = Unit
+
+                override fun close() = Unit
+            }
+        val logger = Logger.getLogger("com.limelight.LimeLog")
+        logger.addHandler(change)
+        val chosen =
+            try {
+                probable(helper)
+            } finally {
+                logger.removeHandler(change)
+            }
+
+        assertThat(chosen).isEqualTo("c2.vendor.second")
     }
 
     private fun allThrow(helper: HelperHandle, mime: String = avc) =

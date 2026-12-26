@@ -182,10 +182,12 @@ class RendererCapabilitiesTest : RendererTestBase() {
     fun `an odd number of earlier crashes turns reference frame invalidation off`() {
         install(avc("c2.qti.avc.decoder"), hevc("c2.qti.hevc.decoder"))
 
-        val renderer = renderer(crashCount = 1)
+        for (crashes in listOf(1, 3)) {
+            val renderer = renderer(crashCount = crashes)
 
-        assertThat(renderer.getCapabilities())
-            .isEqualTo((1 shl slicesShift) or MoonBridge.CAPABILITY_DIRECT_SUBMIT)
+            assertThat(renderer.getCapabilities())
+                .isEqualTo((1 shl slicesShift) or MoonBridge.CAPABILITY_DIRECT_SUBMIT)
+        }
         assertThat(log.lines()).contains("WARNING: Disabling RFI due to previous crash")
     }
 

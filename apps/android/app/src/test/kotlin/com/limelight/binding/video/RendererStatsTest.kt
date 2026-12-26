@@ -267,7 +267,7 @@ class RendererStatsTest : RendererTestBase() {
 
         renderer.feed(pFrame(11))
 
-        val global = ReflectionHelpers.getField<Any>(renderer, "globalVideoStats")
+        val global = renderer.readMember<Any>("globalVideoStats")
         assertThat(ReflectionHelpers.getField<Int>(global, "frameLossEvents")).isEqualTo(2)
         assertThat(ReflectionHelpers.getField<Int>(global, "framesLost")).isEqualTo(4)
     }
@@ -282,8 +282,8 @@ class RendererStatsTest : RendererTestBase() {
 
         // Two units of 9 bytes: the second closed the window and its bytes are in it, but it is
         // not a received frame of it yet.
-        val closed = ReflectionHelpers.getField<Any>(renderer, "lastWindowVideoStats")
-        val open = ReflectionHelpers.getField<Any>(renderer, "activeWindowVideoStats")
+        val closed = renderer.readMember<Any>("lastWindowVideoStats")
+        val open = renderer.readMember<Any>("activeWindowVideoStats")
         assertThat(ReflectionHelpers.getField<Long>(closed, "totalBytes")).isEqualTo(18L)
         assertThat(ReflectionHelpers.getField<Int>(closed, "totalFramesReceived")).isEqualTo(1)
         assertThat(ReflectionHelpers.getField<Long>(open, "totalBytes")).isEqualTo(0L)
@@ -291,8 +291,7 @@ class RendererStatsTest : RendererTestBase() {
     }
 
     /** The stats of the open window, by field name as the other tests of the renderer read them. */
-    private fun MediaCodecDecoderRenderer.open(): Any =
-        ReflectionHelpers.getField(this, "activeWindowVideoStats")
+    private fun MediaCodecDecoderRenderer.open(): Any = readMember("activeWindowVideoStats")
 
     private fun Any.long(field: String) = ReflectionHelpers.getField<Long>(this, field)
 
@@ -556,6 +555,56 @@ class RendererStatsTest : RendererTestBase() {
 
         // 4 ms over frame 1, then 8 ms over frame 2: 12 ms over 2 frames.
         assertThat(renderer.getAverageEndToEndLatency()).isEqualTo(6)
+    }
+
+    // The record of what the decoder did
+
+    private fun decoderWindows() =
+        videoRecords().filter { it.message == "Decoder window" }.map { it.fields.toMap() }
+
+    @Test
+    fun `each window that closes logs what the decoder did in it, after the overlay has it`() {
+        val renderer = counting()
+        val recordsAtEachSnapshot = mutableListOf<Int>()
+        renderer.setPerfSink { recordsAtEachSnapshot += decoderWindows().size }
+        renderer.submit(h264Pps(1))
+        renderer.feed(idrSlice(1))
+        renderer.feed(pFrame(2))
+        advanceClock(1_000)
+        renderer.feed(pFrame(3))
+        advanceClock(1_000)
+
+        renderer.feed(pFrame(4))
+
+        // The config is no frame, and the unit that closes a window is queued after its record.
+        assertThat(decoderWindows().map { it["codec"] to it["in"] })
+            .containsExactly(
+                "vendor.test.avc.decoder" to "2",
+                "vendor.test.avc.decoder" to "1",
+            )
+            .inOrder()
+        assertThat(recordsAtEachSnapshot).containsExactly(0, 1).inOrder()
+    }
+
+    @Test
+    fun `the next window starts when the closing of the last one is done`() {
+        val renderer = counting()
+        renderer.setPerfSink {
+            snapshots += it
+            // An overlay that takes its time.
+            advanceClock(400)
+        }
+        renderer.feed(pFrame(1))
+        advanceClock(1_000)
+        renderer.feed(pFrame(2))
+
+        advanceClock(999)
+        renderer.feed(pFrame(3))
+        assertThat(snapshots).hasSize(1)
+
+        advanceClock(1)
+        renderer.feed(pFrame(4))
+        assertThat(snapshots).hasSize(2)
     }
 
     private companion object {

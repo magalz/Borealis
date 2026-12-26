@@ -9,6 +9,8 @@ import android.media.MediaFormat
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertWithMessage
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,20 +90,60 @@ class BuildFacts : ExternalResource() {
  * leaves the rest to the Robolectric sandbox. The copy runs its static initializer when it is
  * loaded, so the `Build` fields set before the load decide the class-load branches, and no test
  * leaves state behind for another.
+ *
+ * With [paths], the loader also owns `ChipFacts`, and in the two classes each path of the map is
+ * replaced by its value, so a test can stand in for a file of the system. Each path must be in
+ * exactly one of the two.
  */
-private class FreshClassLoader(private val original: Class<*>, sandbox: ClassLoader) :
-    ClassLoader(sandbox) {
-    private val bytes =
-        checkNotNull(sandbox.getResourceAsStream(original.name.replace('.', '/') + ".class")).use {
-            it.readBytes()
+private class FreshClassLoader(
+    private val original: Class<*>,
+    sandbox: ClassLoader,
+    paths: Map<String, String>,
+) : ClassLoader(sandbox) {
+    private val owned: Map<String, ByteArray>
+
+    init {
+        val names =
+            if (paths.isEmpty()) listOf(original.name) else listOf(original.name, CHIP_FACTS_CLASS)
+        val originals = names.mapNotNull { owned ->
+            sandbox.getResourceAsStream(owned.replace('.', '/') + ".class")?.use {
+                owned to String(it.readBytes(), Charsets.ISO_8859_1)
+            }
         }
+        paths.keys.forEach { path ->
+            val found = originals.sumOf { it.second.split(constant(path)).size - 1 }
+            check(found == 1) { "$path is in ${names.joinToString()} $found times, not once" }
+        }
+        owned = originals.associate { (owned, bytes) ->
+            val redirected =
+                paths.entries.fold(bytes) { text, (path, other) ->
+                    text.replace(constant(path), constant(other))
+                }
+            owned to redirected.toByteArray(Charsets.ISO_8859_1)
+        }
+    }
+
+    /** The entry of a text in the constant pool of a class file: its tag, length and bytes. */
+    private fun constant(text: String): String {
+        val entry = ByteArrayOutputStream()
+        DataOutputStream(entry).apply {
+            writeByte(CONSTANT_UTF8)
+            writeUTF(text)
+        }
+        return entry.toString(Charsets.ISO_8859_1.name())
+    }
 
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        if (name != original.name) return super.loadClass(name, resolve)
+        val bytes = owned[name] ?: return super.loadClass(name, resolve)
         synchronized(this) {
             return findLoadedClass(name)
                 ?: defineClass(name, bytes, 0, bytes.size, original.protectionDomain)
         }
+    }
+
+    private companion object {
+        const val CONSTANT_UTF8 = 1
+        const val CHIP_FACTS_CLASS = "com.limelight.binding.video.ChipFacts"
     }
 }
 
@@ -209,6 +251,9 @@ class HelperHandle(private val type: Class<*>) {
     fun findProbableSafeDecoder(mime: String, requiredProfile: Int) =
         call("findProbableSafeDecoder", mime, requiredProfile) as MediaCodecInfo?
 
+    fun findDecoderWhenAllThrow(mime: String) =
+        call("findDecoderWhenAllThrow", mime) as MediaCodecInfo?
+
     val bypassesSoftwareBlock: Boolean
         get() = flag("SHOULD_BYPASS_SOFTWARE_BLOCK")
 
@@ -225,11 +270,6 @@ class HelperHandle(private val type: Class<*>) {
                 "refFrameInvalidationAvcPrefixes",
                 "refFrameInvalidationHevcPrefixes",
                 "useFourSlicesPrefixes",
-                "qualcommDecoderPrefixes",
-                "kirinDecoderPrefixes",
-                "exynosDecoderPrefixes",
-                "amlogicDecoderPrefixes",
-                "knownVendorLowLatencyOptions",
             )
 
         /** Every private static flag of the helper, by field name. */
@@ -238,13 +278,15 @@ class HelperHandle(private val type: Class<*>) {
         /** The message of the exception that a decision throws before `initialize` has run. */
         const val NOT_INITIALIZED = "MediaCodecHelper must be initialized before use"
 
-        /** Loads a copy of the helper, running its static initializer now. */
-        fun load(): HelperHandle {
+        /**
+         * Loads a copy of the helper, running its static initializer now. [paths] replaces paths of
+         * the system that the copy reads (see [FreshClassLoader]).
+         */
+        fun load(paths: Map<String, String> = emptyMap()): HelperHandle {
             val original = Class.forName(HELPER_CLASS)
             val sandbox = checkNotNull(original.classLoader)
-            return HelperHandle(
-                Class.forName(HELPER_CLASS, true, FreshClassLoader(original, sandbox))
-            )
+            val loader = FreshClassLoader(original, sandbox, paths)
+            return HelperHandle(Class.forName(HELPER_CLASS, true, loader))
         }
 
         private const val HELPER_CLASS = "com.limelight.binding.video.MediaCodecHelper"

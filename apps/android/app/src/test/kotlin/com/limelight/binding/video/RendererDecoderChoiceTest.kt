@@ -1,5 +1,6 @@
 package com.limelight.binding.video
 
+import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.os.Build
 import com.google.common.truth.Truth.assertThat
@@ -7,6 +8,7 @@ import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration.FormatOption
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * Characterizes which decoders the `MediaCodecDecoderRenderer` constructor picks for H.264, HEVC
@@ -629,6 +631,90 @@ class RendererDecoderChoiceTest : RendererTestBase() {
                 "HEVC Decoder: c2.test.hevc.decoder",
                 "HEVC capabilities: UNREADABLE!",
             )
+    }
+
+    @Test
+    fun `HEVC that is not whitelisted stays out when H264 cannot be asked what it reaches`() {
+        install(buggy("c2.test.avc.decoder", "video/avc"), fastHevc)
+
+        val renderer = renderer()
+
+        assertThat(renderer.isAvcSupported()).isTrue()
+        assertThat(renderer.isHevcSupported()).isFalse()
+    }
+
+    /** [this] with capabilities that can be read and have nothing to say about video. */
+    private fun MediaCodecInfo.withoutVideoCapabilities(mime: String) = also {
+        val capabilities =
+            ReflectionHelpers.getField<Map<String, MediaCodecInfo.CodecCapabilities>>(it, "mCaps")
+        ReflectionHelpers.setField(capabilities.getValue(mime), "mVideoCaps", null)
+    }
+
+    @Test
+    fun `the HEVC video capabilities are needed only when H264 cannot reach the frame rate`() {
+        fun hevc() =
+            codec("vendor.test.hevc.decoder") { mime = "video/hevc" }
+                .withoutVideoCapabilities("video/hevc")
+        install(limitedCodec("vendor.fast.avc.decoder", "video/avc"), hevc())
+        assertThat(renderer().isHevcSupported()).isFalse()
+
+        install(slowAvc, hevc())
+        val thrown = assertThrows(NullPointerException::class.java) { renderer() }
+
+        assertThat(thrown)
+            .hasMessageThat()
+            .isEqualTo("The HEVC video capabilities is not available")
+    }
+
+    @Test
+    fun `the lines that making a renderer writes come in this order`() {
+        install(
+            codec("c2.qti.avc.decoder") { mime = "video/avc" },
+            codec("vendor.test.hevc.decoder") {
+                mime = "video/hevc"
+                lowLatency = true
+            },
+            codec("c2.test.av1.decoder") {
+                mime = "video/av01"
+                lowLatency = true
+            },
+        )
+        val written = log.lines().size
+
+        renderer(prefs { videoFormat = FormatOption.FORCE_AV1 }, crashCount = 1)
+
+        assertThat(log.lines().drop(written))
+            .containsExactly(
+                "INFO: Examining decoder capabilities of c2.qti.avc.decoder (round 1)",
+                "INFO: Skipping decoder that lacks FEATURE_LowLatency for round 1",
+                "INFO: Examining decoder capabilities of c2.qti.avc.decoder (round 2)",
+                "INFO: Decoder c2.qti.avc.decoder supports required profile",
+                "INFO: Selected AVC decoder: c2.qti.avc.decoder",
+                "INFO: Examining decoder capabilities of vendor.test.hevc.decoder (round 1)",
+                "INFO: Low latency decoding mode supported (FEATURE_LowLatency)",
+                "INFO: Media performance class: 0",
+                "INFO: Low latency decoding mode supported (FEATURE_LowLatency)",
+                "INFO: Allowing HEVC based on FEATURE_LowLatency support",
+                "INFO: Selected HEVC decoder: vendor.test.hevc.decoder",
+                "INFO: Examining decoder capabilities of c2.test.av1.decoder (round 1)",
+                "INFO: Low latency decoding mode supported (FEATURE_LowLatency)",
+                "INFO: Found AV1 decoder, but it's not whitelisted - c2.test.av1.decoder",
+                "INFO: Forcing AV1 enabled despite non-whitelisted decoder",
+                "INFO: Selected AV1 decoder: c2.test.av1.decoder",
+                "INFO: Decoder c2.qti.avc.decoder will use direct submit",
+                "INFO: Decoder c2.qti.avc.decoder will use reference frame invalidation for AVC",
+                "INFO: Decoder c2.qti.avc.decoder wants 1 slices per frame",
+                "INFO: Low latency decoding mode supported (FEATURE_LowLatency)",
+                "INFO: Enabling HEVC RFI based on low latency option support",
+                "INFO: Decoder vendor.test.hevc.decoder will use reference frame invalidation for HEVC",
+                "INFO: Decoder vendor.test.hevc.decoder wants 1 slices per frame",
+                "INFO: Low latency decoding mode supported (FEATURE_LowLatency)",
+                "INFO: Enabling AV1 RFI based on low latency option support",
+                "INFO: Decoder c2.test.av1.decoder will use reference frame invalidation for AV1",
+                "INFO: Requesting 1 slices per frame",
+                "WARNING: Disabling RFI due to previous crash",
+            )
+            .inOrder()
     }
 
     // The name of the decoder of the active format

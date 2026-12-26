@@ -54,6 +54,23 @@ class MediaCodecHelperRecordsTest : MediaCodecHelperTestBase() {
     }
 
     @Test
+    @Config(shadows = [ShadowBrokenFeatureCheckCapabilities::class])
+    fun `a FEATURE_LowLatency question that throws is one warning and the options still go on`() {
+        val helper = helper()
+        val info = codec("c2.vendor.avc") { brokenFeatureCheck = true }
+        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
+        recorded.records.clear()
+
+        assertThat(helper.lowLatencyOptions(format, info, 0)).isTrue()
+
+        assertThat(format.containsKey("vdec-lowlatency")).isTrue()
+        assertOneWarning(
+            "Could not check FEATURE_LowLatency of c2.vendor.avc",
+            "java.lang.IllegalStateException: buggy feature check",
+        )
+    }
+
+    @Test
     fun `vendor parameters that cannot be read are one warning and the probe answers false`() {
         val helper = helper()
         ShadowVendorParametersMediaCodec.failure = IllegalStateException("no parameters")

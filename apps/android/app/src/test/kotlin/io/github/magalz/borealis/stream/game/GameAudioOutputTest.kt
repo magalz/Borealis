@@ -2,6 +2,7 @@ package io.github.magalz.borealis.stream.game
 
 import android.media.AudioDeviceInfo
 import com.google.common.truth.Truth.assertThat
+import com.limelight.binding.video.readMember
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.library.RecordingLog
 import io.github.magalz.borealis.logging.LogLevel
@@ -146,7 +147,8 @@ internal class GameAudioOutputTest : GameTestBase() {
         output(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 2)
         rig.create()
 
-        ReflectionHelpers.getField<PerfSnapshotSink>(rig.renderer, "perfSink")
+        rig.renderer
+            .readMember<PerfSnapshotSink>("perfSink")
             .onPerf(PerfSnapshot(59.9f, 60f, 59.8f, 0.5f, 3, 1, null, 4.5f, 20f))
 
         assertThat(rig.session.perf.value?.audioBluetooth).isTrue()

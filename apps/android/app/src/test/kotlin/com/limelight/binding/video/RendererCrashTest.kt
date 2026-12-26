@@ -598,6 +598,18 @@ class RendererCrashTest : RendererTestBase() {
     }
 
     @Test
+    fun `the CSD statistics count each kind of parameter set by itself`() {
+        val renderer = small(MoonBridge.VIDEO_FORMAT_H265)
+        val types =
+            listOf(MoonBridge.BUFFER_TYPE_VPS) +
+                List(2) { MoonBridge.BUFFER_TYPE_SPS } +
+                List(3) { MoonBridge.BUFFER_TYPE_PPS }
+        for (type in types) renderer.submit(parameterSet(type, "00000001 4001"))
+
+        assertThat(crash(renderer).lines()).contains("CSD stats: 1, 2, 3")
+    }
+
+    @Test
     fun `an H264 stream with a decoder that fuses IDR frames says so`() {
         install(
             codec("vendor.test.avc.decoder") {

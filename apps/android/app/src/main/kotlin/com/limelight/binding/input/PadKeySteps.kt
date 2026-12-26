@@ -7,10 +7,9 @@ import com.limelight.preferences.PreferenceConfiguration
 
 private const val START_DOWN_TIME_MOUSE_MODE_MS = 750
 
-// What a key event did to the pad, for handleButtonDown and handleButtonUp: it changed the
-// buttons, it is a duplicate of an axis that the pad reports (the hat, an analog trigger), or
-// it
-// is none of the buttons the handler knows
+// What a key event did to the pad, for down and up of PadButtons: it changed the buttons, it is a
+// duplicate of an axis that the pad reports (the hat, an analog trigger), or it is none of the
+// buttons the handler knows
 internal enum class KeyStep {
     APPLIED,
     SUPPRESSED,

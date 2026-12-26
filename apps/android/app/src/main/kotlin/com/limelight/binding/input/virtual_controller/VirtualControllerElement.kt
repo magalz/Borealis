@@ -10,8 +10,8 @@ import android.widget.FrameLayout
 import org.json.JSONException
 import org.json.JSONObject
 
-// TooManyFunctions: the base of every element holds the touch, move, resize and configuration code
-// they share (Sprint 18d backlog).
+// Kept (BORE-210): the base of every element holds the touch, move, resize and configuration code
+// they share.
 @Suppress("TooManyFunctions")
 abstract class VirtualControllerElement
 protected constructor(

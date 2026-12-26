@@ -1618,7 +1618,7 @@ class ControllerHandler(
         @JvmField var ledArgbValue = 0
 
         // These are BatteryState values (from 1), not Moonlight values, or
-        // BATTERY_STATUS_NOT_PRESENT; the status is 0 until the first report
+        // BATTERY_STATUS_NOT_PRESENT of PadBattery.kt; the status is 0 until the first report
         @JvmField var lastReportedBatteryStatus = 0
         @JvmField var lastReportedBatteryCapacity = 0f
 

@@ -49,10 +49,10 @@ class TwoFingerTap {
     }
 }
 
-// Converted as is from the inherited Java; TooManyFunctions and LongParameterList stay: the class
-// waits for its split, and the constructor is frozen until then (Sprint 18d backlog).
-// The parameters are the connection, the pointer, the reference screen, the view, the settings and
-// the two-finger tap that the contexts of a stream share.
+// Kept (BORE-210): the tap, the drag and the scroll share the state of one touch: the tap is judged
+// from 11 fields of it, which the rest of the class writes.
+// Kept (BORE-210): the seven parameters are the connection, the pointer, the reference width and
+// height, the view, the settings and the two-finger tap that the contexts of a stream share.
 @Suppress("TooManyFunctions", "LongParameterList")
 class RelativeTouchContext(
     private val conn: NvConnection,

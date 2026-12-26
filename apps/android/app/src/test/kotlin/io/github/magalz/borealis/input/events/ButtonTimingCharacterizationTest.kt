@@ -9,7 +9,7 @@ import android.view.KeyEvent.KEYCODE_BUTTON_START
 import android.view.KeyEvent.KEYCODE_MENU
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
-import com.limelight.binding.input.ControllerHandler
+import com.limelight.binding.input.waitBeforeReleaseMs
 import com.limelight.nvstream.input.ControllerPacket.A_FLAG
 import com.limelight.nvstream.input.ControllerPacket.BACK_FLAG
 import com.limelight.nvstream.input.ControllerPacket.LB_FLAG
@@ -148,9 +148,7 @@ class ButtonTimingCharacterizationTest {
             )
 
         for ((heldMs, wait) in expected) {
-            assertWithMessage("held $heldMs")
-                .that(ControllerHandler.waitBeforeReleaseMs(heldMs))
-                .isEqualTo(wait)
+            assertWithMessage("held $heldMs").that(waitBeforeReleaseMs(heldMs)).isEqualTo(wait)
         }
     }
 

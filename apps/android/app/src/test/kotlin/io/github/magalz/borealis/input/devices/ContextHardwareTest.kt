@@ -8,6 +8,7 @@ import com.limelight.preferences.PreferenceConfiguration
 import io.github.magalz.borealis.testing.ANDROID_11
 import io.github.magalz.borealis.testing.ANDROID_12
 import io.github.magalz.borealis.testing.ANDROID_13
+import io.github.magalz.borealis.testing.ANDROID_14
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -320,6 +321,15 @@ class ContextHardwareTest : DevicesTestBase() {
         val (_, context) = contextOf(pad(1) { vendorId = sony })
 
         assertThat(context.bool("hasRgbLed")).isFalse()
+    }
+
+    @Test
+    @Config(sdk = [ANDROID_14])
+    fun `from Android 14 a pad of any vendor has the RGB LED its lights report`() {
+        val device = pad(1) { vendorId = microsoft }
+        DeviceHardware.set(device.id, Hardware(rgbLights = 1))
+
+        assertThat(contextOf(device).second.bool("hasRgbLed")).isTrue()
     }
 
     @Test

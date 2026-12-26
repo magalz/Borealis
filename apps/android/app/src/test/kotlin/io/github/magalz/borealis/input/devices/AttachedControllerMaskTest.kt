@@ -176,6 +176,38 @@ class AttachedControllerMaskTest : DevicesTestBase() {
     }
 
     @Test
+    fun `on an old kernel an Xbox One pad that Android shows as an input device is counted once`() {
+        // The driver claims the pad whatever Android shows, so the count alone leaves it out
+        val kernel = System.getProperty("os.version")
+        System.setProperty("os.version", "3.18.0")
+        try {
+            connectAll(
+                pad(1) {
+                    vendorId = 0x045e
+                    productId = 0x02ea
+                }
+            )
+            plugUsb(
+                usbDevice(
+                    "/dev/usb-1",
+                    vendorId = 0x045e,
+                    productId = 0x02ea,
+                    type =
+                        UsbInterfaceType(
+                            subclass = XBOX_ONE_INTERFACE_SUBCLASS,
+                            protocol = XBOX_ONE_INTERFACE_PROTOCOL,
+                        ),
+                )
+            )
+
+            assertThat(mask()).isEqualTo(0b1)
+        } finally {
+            if (kernel == null) System.clearProperty("os.version")
+            else System.setProperty("os.version", kernel)
+        }
+    }
+
+    @Test
     fun `USB pads are not counted when the USB driver is off`() {
         setPreference("checkbox_usb_driver", false)
         plugUsb(usbDevice("/dev/usb-1", vendorId = 0x045e, productId = 0x028e))

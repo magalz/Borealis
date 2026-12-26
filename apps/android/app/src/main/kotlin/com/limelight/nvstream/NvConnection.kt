@@ -2,38 +2,20 @@ package com.limelight.nvstream
 
 import android.app.ActivityManager
 import android.content.Context
-import com.limelight.LimeLog
 import com.limelight.nvstream.av.audio.AudioRenderer
 import com.limelight.nvstream.av.video.VideoDecoderRenderer
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.HostHttpResponseException
 import com.limelight.nvstream.http.LimelightCryptoProvider
-import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.input.MouseButtonPacket
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.HeldStageFailures
 import io.github.magalz.borealis.host.failure.CauseKind
 import io.github.magalz.borealis.host.failure.FailureCauses
-import io.github.magalz.borealis.host.failure.StartSteps
-import io.github.magalz.borealis.host.launch.AppNameLookup
-import io.github.magalz.borealis.host.launch.ConflictActions
-import io.github.magalz.borealis.host.launch.ConflictJoin
-import io.github.magalz.borealis.host.launch.ConflictPrompt
-import io.github.magalz.borealis.host.launch.HostError
-import io.github.magalz.borealis.host.launch.HostErrorExtractor
-import io.github.magalz.borealis.host.launch.LaunchAttempt
 import io.github.magalz.borealis.host.launch.LaunchConflicts
-import io.github.magalz.borealis.host.launch.LaunchHooks
-import io.github.magalz.borealis.host.launch.LaunchOutcome
-import io.github.magalz.borealis.host.launch.LaunchRequest
-import io.github.magalz.borealis.host.launch.LaunchRetries
-import io.github.magalz.borealis.host.launch.RequestedApp
 import io.github.magalz.borealis.host.launch.ResumeCollisions
 import io.github.magalz.borealis.host.launch.RetryProgress
-import io.github.magalz.borealis.host.launch.RunningAppReader
-import io.github.magalz.borealis.logging.BorealisLog
-import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.StartFailureLog
 import io.github.magalz.borealis.stream.Utf8Text
 import java.io.IOException
@@ -42,7 +24,6 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import java.util.function.BooleanSupplier
 import java.util.function.Supplier
 import javax.crypto.KeyGenerator
@@ -92,14 +73,14 @@ open class NvConnection(
 
     private val negotiation = HostNegotiation(context, collisions, connectionType)
 
+    private val cancelled = BooleanSupplier { launchCancelled }
+    private val launchState = LaunchState(context, conflicts, cancelled)
+    private val appLaunch = AppLaunch(context, launchState, conflicts, collisions, cancelled)
+    private val appResume = AppResume(context, launchState, appLaunch, conflicts, collisions)
+
     // BOREALIS: why the last start failed, for the connection error screen (host.failure)
     @Volatile private var lastFailureCause = CauseKind.NONE
     @Volatile private var lastHttpCode = 0
-    @Volatile private var launchRetried = false
-
-    // BOREALIS: the HTTP step of the start that is under way, the stage word of a failure's
-    // raw code (host.failure)
-    @Volatile private var startStep: String = StartSteps.SERVER_INFO
 
     // BOREALIS: true only between a started connection and stop(); written under the MoonBridge
     // lock (stream.keyframe)
@@ -123,23 +104,6 @@ open class NvConnection(
     // BOREALIS: true while this connection holds the place of connectionAllowed, from the acquire
     // of its start until stop(), or a start that ends without a stream, gives it back (host.launch)
     private val holdsPlace = AtomicBoolean(false)
-
-    // BOREALIS: the client of the /launch that the host accepted, until the native stream started:
-    // what a leave before the stream asks to /cancel. Only for a launch (a resume may join the app
-    // of another device, and a refused launch started nothing) and not for a GFE host (host.launch)
-    @Volatile private var acceptedLaunch: NvHTTP? = null
-
-    // BOREALIS: the launch generation that the accepted /launch took, meaningful while
-    // acceptedLaunch is set (host.launch)
-    @Volatile private var acceptedGeneration = 0L
-
-    // BOREALIS: the /cancel of an abandoned launch is sent once per connection (host.launch)
-    private val launchCancelSent = AtomicBoolean(false)
-
-    // BOREALIS: the app that this start asks for: the configured one, or the one that the lookup by
-    // name found when the configuration came without an id; set by startApp, on the start thread
-    // (host.launch)
-    private lateinit var appToStart: NvApp
 
     init {
         context.serverAddress = host
@@ -223,7 +187,7 @@ open class NvConnection(
     // up (host.failure)
     open fun launchRetriesExhausted(): Boolean =
         FailureCauses.retriesExhausted(
-            launchRetried,
+            launchState.launchRetried,
             if (lastFailureCause == CauseKind.HTTP) lastHttpCode else null,
         )
 
@@ -241,116 +205,6 @@ open class NvConnection(
             MoonBridge.requestIdrFrame()
         }
     }
-
-    // BOREALIS: /launch and /resume through the host.launch retry runner (host.launch)
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun launchWithRetry(h: NvHTTP, verb: String, appId: Int): LaunchOutcome {
-        startStep = verb // BOREALIS: host.failure
-        context.listener.launchStarting("resume" == verb) // BOREALIS: host.failure
-        // BOREALIS: a stop or a cancel during /serverinfo, /applist or the connection-type
-        // detection must keep the first request from being sent. Only a GFE host needs it here: its
-        // request is made at once, while the runner below checks the cancel before the first
-        // request to any other host, and records it in the audit trail, which this return would
-        // skip. The callers take CANCELLED as "the user left, nothing to report" (host.launch)
-        if (context.isNvidiaServerSoftware && launchCancelled) {
-            return LaunchOutcome.CANCELLED
-        }
-        return LaunchRetries.run(
-            LaunchRequest(
-                context.isNvidiaServerSoftware,
-                verb,
-                checkNotNull(context.serverAddress).address,
-            ),
-            LaunchAttempt {
-                // BOREALIS: right before the request goes out, so that a cancel that is late can
-                // tell that another connection asked the host for a session after this one
-                // (host.launch)
-                val generation = launchGeneration.incrementAndGet()
-                val accepted = h.launchApp(context, verb, appId, context.negotiatedHdr)
-                // BOREALIS: what a leave before the stream cancels (host.launch)
-                if (accepted && verb == "launch" && !context.isNvidiaServerSoftware) {
-                    acceptedGeneration = generation
-                    acceptedLaunch = h
-                }
-                accepted
-            },
-            LaunchHooks(
-                HostErrorExtractor { e ->
-                    if (e is HostHttpResponseException) HostError(e.errorCode, e.errorMessage)
-                    else null
-                },
-                BooleanSupplier { launchCancelled },
-                RetryProgress { c, a, m, d ->
-                    launchRetried = true
-                    context.listener.launchRetrying(c, a, m, d)
-                },
-                BooleanSupplier { conflicts.isOpen() },
-            ),
-        )
-    }
-
-    // BOREALIS: Join: /resume of the running app, with upstream's message when the host answers 200
-    // without resuming. When it is the app that this start asked for, it waits for a busy host and
-    // lets a failed RTSP handshake right after it restart the start, as the chosen resume does
-    // (host.launch)
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun joinRunning(h: NvHTTP, context: ConnectionContext, appId: Int): LaunchOutcome {
-        val askedFor = appId == appToStart.appId
-        if (askedFor && !collisions.settleBeforeResume()) {
-            return LaunchOutcome.CANCELLED
-        }
-        val joined = launchWithRetry(h, "resume", appId)
-        if (joined == LaunchOutcome.FAILED) {
-            context.listener.displayMessage("Failed to resume existing session")
-        }
-        if (joined == LaunchOutcome.SUCCEEDED && askedFor) {
-            collisions.resumeAccepted(context.isNvidiaServerSoftware)
-        }
-        return joined
-    }
-
-    // BOREALIS: what the user can answer about the app that is running: Join, Quit and relaunch or
-    // Cancel (host.launch)
-    private fun conflictActions(h: NvHTTP, context: ConnectionContext): ConflictActions {
-        val listener = context.listener
-        return ConflictActions(
-            ConflictPrompt { runningId, runningName, requestedId, requestedName, answer ->
-                listener.launchConflict(runningId, runningName, requestedId, requestedName, answer)
-            },
-            LaunchAttempt { launchNotRunningApp(h, context) },
-            ConflictJoin { id -> joinRunning(h, context, id) },
-            LaunchAttempt { quitAndLaunch(h, context) },
-        )
-    }
-
-    private fun requestedApp(context: ConnectionContext): RequestedApp {
-        val streamConfig = checkNotNull(context.streamConfig)
-        return RequestedApp(appToStart.appId, appToStart.appName, streamConfig.resumeChosen)
-    }
-
-    // BOREALIS: another app is running although /serverinfo said none, or a launch was refused
-    // because an app runs: wait for it to end, then ask, once (host.launch)
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun resolveConflict(h: NvHTTP, context: ConnectionContext): Boolean =
-        conflicts.resolve(
-            RunningAppReader { h.getCurrentGame(h.getServerInfo(true)) },
-            AppNameLookup { id -> h.getAppById(id)?.appName },
-            requestedApp(context),
-            conflictActions(h, context),
-            checkNotNull(context.serverAddress).address,
-        )
-
-    // BOREALIS: /serverinfo has just shown the app that this start asked for, and the user did not
-    // choose to resume it: ask at once, once (host.launch)
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun askAboutRunning(h: NvHTTP, context: ConnectionContext, runningAppId: Int): Boolean =
-        conflicts.askAbout(
-            runningAppId,
-            AppNameLookup { id -> h.getAppById(id)?.appName },
-            requestedApp(context),
-            conflictActions(h, context),
-            checkNotNull(context.serverAddress).address,
-        )
 
     @Throws(XmlPullParserException::class, IOException::class)
     private fun startApp(): Boolean {
@@ -376,205 +230,7 @@ open class NvConnection(
         // Video stream format will be decided during the RTSP handshake
         //
 
-        return launchOrResume(h, serverInfo, streamConfig)
-    }
-
-    /** Finds the app to start, then resumes it when it runs and launches it when it does not. */
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun launchOrResume(
-        h: NvHTTP,
-        serverInfo: String,
-        streamConfig: StreamConfiguration,
-    ): Boolean {
-        val app = lookUpApp(h, checkNotNull(streamConfig.app)) ?: return false
-        appToStart = app // BOREALIS: launch and ask with the id that was found
-
-        // If there's a game running, resume it
-        return if (h.getCurrentGame(serverInfo) != 0) {
-            resumeRunningApp(h, serverInfo, streamConfig)
-        } else {
-            launchNotRunningApp(h, context)
-        }
-    }
-
-    // If the client did not provide an exact app ID, do a lookup with the applist
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun lookUpApp(h: NvHTTP, configuredApp: NvApp): NvApp? {
-        if (configuredApp.isInitialized) {
-            return configuredApp
-        }
-        LimeLog.info(
-            "Using deprecated app lookup method - " +
-                "Please specify an app ID in your StreamConfiguration instead"
-        )
-        val found = h.getAppByName(configuredApp.appName)
-        if (found == null) {
-            context.listener.displayMessage(
-                "The app " + configuredApp.appName + " is not in GFE app list"
-            )
-        }
-        return found
-    }
-
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun resumeRunningApp(
-        h: NvHTTP,
-        serverInfo: String,
-        streamConfig: StreamConfiguration,
-    ): Boolean {
-        // BOREALIS: kept outside the try so the fallback launch is not handled as a resume error
-        val resumed: LaunchOutcome
-        try {
-            val answer = askBeforeResume(h, serverInfo, streamConfig)
-            if (answer != null) {
-                return answer
-            }
-            resumed = requestResume(h)
-        } catch (e: HostHttpResponseException) {
-            return refusedResume(e)
-        }
-        return when (resumed) {
-            // BOREALIS: the user left, or the host did not take the /resume
-            LaunchOutcome.CANCELLED,
-            LaunchOutcome.FAILED -> false
-            // BOREALIS: nothing to resume, launch instead
-            LaunchOutcome.FALLBACK_TO_LAUNCH -> launchNotRunningApp(h, context)
-            else -> {
-                collisions.resumeAccepted(context.isNvidiaServerSoftware) // BOREALIS
-                LimeLog.info("Resumed existing game session")
-                true
-            }
-        }
-    }
-
-    // BOREALIS: the answer of the question about the app that runs, which ends the start; null when
-    // the start goes on to the /resume (host.launch)
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun askBeforeResume(
-        h: NvHTTP,
-        serverInfo: String,
-        streamConfig: StreamConfiguration,
-    ): Boolean? {
-        if (h.getCurrentGame(serverInfo) != appToStart.appId) {
-            // BOREALIS: ask before quitting another device's app; a restart never quits it
-            return collisions.differentAppRunning(LaunchAttempt { resolveConflict(h, context) })
-        }
-        // BOREALIS: nothing tells this session from another device's: ask, unless the user chose
-        // Resume or Continue for this app (host contract 7.6). A restart went through that already
-        val restart = collisions.isRestart()
-        if (!restart && !streamConfig.resumeChosen) {
-            return askAboutRunning(h, context, appToStart.appId)
-        }
-        if (!restart) {
-            conflicts.joinedByChoice(checkNotNull(context.serverAddress).address, appToStart.appId)
-        }
-        return null
-    }
-
-    // BOREALIS: wait while the host is busy; retries, cancellation and the no-app fallback
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun requestResume(h: NvHTTP): LaunchOutcome {
-        val resumed =
-            if (collisions.settleBeforeResume()) {
-                launchWithRetry(h, "resume", appToStart.appId)
-            } else {
-                LaunchOutcome.CANCELLED
-            }
-        // BOREALIS: was !h.launchApp(context, "resume", ...)
-        if (resumed == LaunchOutcome.FAILED) {
-            context.listener.displayMessage("Failed to resume existing session")
-        }
-        return resumed
-    }
-
-    // The host refused the resume. Two of its statuses have a message of their own; any other one
-    // goes up to the start.
-    private fun refusedResume(e: HostHttpResponseException): Boolean {
-        val message =
-            when (e.errorCode) {
-                // This is the error you get when you try to resume a session that's not yours.
-                // Because this is fairly common, we'll display a more detailed message.
-                STATUS_NOT_YOUR_SESSION ->
-                    "This session wasn't started by this device," +
-                        " so it cannot be resumed. End streaming on the original " +
-                        "device or the PC itself and try again. (Error code: " +
-                        e.errorCode +
-                        ")"
-                STATUS_MINIMIZED ->
-                    "The application is minimized. Resume it on the PC manually or " +
-                        "quit the session and start streaming again."
-                else -> throw e
-            }
-        context.listener.displayMessage(message)
-        return false
-    }
-
-    @Throws(IOException::class, XmlPullParserException::class)
-    protected open fun quitAndLaunch(h: NvHTTP, context: ConnectionContext): Boolean {
-        // BOREALIS: the user left, possibly with the answer Quit: the host's app, which may belong
-        // to another device, is not ended for a stream that nobody watches (host.launch)
-        if (launchCancelled) {
-            return false
-        }
-        startStep = StartSteps.QUIT // BOREALIS: host.failure
-        // false when the host did not take the quit or refused it, both already told to the
-        // listener
-        val ended =
-            try {
-                h.quitApp() || quitNotTaken(context)
-            } catch (e: HostHttpResponseException) {
-                refusedQuit(e, context)
-            }
-
-        // BOREALIS: left while the host ended the app: no launch, and no word to the listener
-        // (host.launch)
-        if (!ended || launchCancelled) {
-            return false
-        }
-        return launchNotRunningApp(h, context)
-    }
-
-    private fun quitNotTaken(context: ConnectionContext): Boolean {
-        context.listener.displayMessage(
-            "Failed to quit previous session! You must quit it manually"
-        )
-        return false
-    }
-
-    // The host refused the quit. One of its statuses has a message of its own; any other one goes
-    // up to the start.
-    private fun refusedQuit(e: HostHttpResponseException, context: ConnectionContext): Boolean {
-        if (e.errorCode != STATUS_NOT_YOUR_SESSION_TO_QUIT) {
-            throw e
-        }
-        context.listener.displayMessage(
-            "This session wasn't started by this device," +
-                " so it cannot be quit. End streaming on the original " +
-                "device or the PC itself. (Error code: " +
-                e.errorCode +
-                ")"
-        )
-        return false
-    }
-
-    @Throws(IOException::class, XmlPullParserException::class)
-    private fun launchNotRunningApp(h: NvHTTP, context: ConnectionContext): Boolean {
-        // Launch the app since it's not running
-        // BOREALIS: retries and cancellation
-        return when (launchWithRetry(h, "launch", appToStart.appId)) {
-            LaunchOutcome.CANCELLED -> false
-            // BOREALIS: ask the user once
-            LaunchOutcome.CONFLICT -> resolveConflict(h, context)
-            // BOREALIS: was !h.launchApp(context, "launch", ...)
-            LaunchOutcome.SUCCEEDED -> {
-                LimeLog.info("Launched new game session")
-                true
-            }
-            else -> {
-                context.listener.displayMessage("Failed to launch application")
-                false
-            }
-        }
+        return appResume.launchOrResume(h, serverInfo, streamConfig)
     }
 
     fun start(
@@ -584,37 +240,9 @@ open class NvConnection(
     ) {
         Thread {
             runStart(audioRenderer, videoDecoderRenderer, connectionListener)
-            cancelAbandonedLaunch() // BOREALIS: host.launch
+            launchState.cancelAbandonedLaunch() // BOREALIS: host.launch
         }
             .start()
-    }
-
-    // BOREALIS: the start ended because the user left, after the host accepted its /launch and
-    // before a stream came: the host would start the app and roll it back later, so it is asked to
-    // cancel it, once, off the main thread (this runs on the thread of the start). A refused
-    // request is only logged: the rollback of the host is what is left. Not when another connection
-    // asked the host for a session since: every connection sends the same unique id and the host's
-    // cancel ends the session of whoever asks, so it would end the stream that the user started
-    // next. The generation is read right before the request. What is left is the time from that
-    // read until the host handles the cancel: a /launch or /resume of another connection that the
-    // host handles in it is ended too, and only a cancel that names its session could close that
-    // (host.launch)
-    private fun cancelAbandonedLaunch() {
-        val h = acceptedLaunch ?: return
-        if (
-            !launchCancelled ||
-                !launchCancelSent.compareAndSet(false, true) ||
-                launchGeneration.get() != acceptedGeneration
-        ) {
-            return
-        }
-        try {
-            h.cancelApp()
-        } catch (e: IOException) {
-            BorealisLog.w(LogTag.LAUNCH, "launch cancel failed", "error" to e.javaClass.simpleName)
-        } catch (e: XmlPullParserException) {
-            BorealisLog.w(LogTag.LAUNCH, "launch cancel failed", "error" to e.javaClass.simpleName)
-        }
     }
 
     // BOREALIS: sets the flag that says this connection has the bridge, and takes it back when the
@@ -632,14 +260,6 @@ open class NvConnection(
             !cancelled
         }
 
-    // BOREALIS: the native start answered: a stream that started has nothing left to cancel on the
-    // host (host.launch)
-    private fun nativeStartEnded(ret: Int) {
-        if (ret == 0) {
-            acceptedLaunch = null
-        }
-    }
-
     /** What the thread of [start] does. */
     private fun runStart(
         audioRenderer: AudioRenderer?,
@@ -654,9 +274,7 @@ open class NvConnection(
 
         lastFailureCause = CauseKind.NONE // BOREALIS: host.failure
         lastHttpCode = 0 // BOREALIS
-        launchRetried = false // BOREALIS
-        acceptedLaunch = null // BOREALIS: host.launch
-        startStep = StartSteps.SERVER_INFO // BOREALIS
+        launchState.beginStart() // BOREALIS: host.launch
 
         context.listener.stageStarting(appName)
 
@@ -697,7 +315,7 @@ open class NvConnection(
                 // BOREALIS: the user left, nothing to report
                 if (!launchCancelled) {
                     // BOREALIS: the step, not the app name
-                    context.listener.stageFailed(startStep, 0, 0)
+                    context.listener.stageFailed(launchState.startStep, 0, 0)
                 }
                 false
             }
@@ -721,9 +339,9 @@ open class NvConnection(
             connectionAllowed.acquire()
         } catch (e: InterruptedException) {
             // BOREALIS: the exception text goes to the log only
-            StartFailureLog.failed(startStep, e)
+            StartFailureLog.failed(launchState.startStep, e)
             // BOREALIS: the step, not the app name
-            context.listener.stageFailed(startStep, 0, 0)
+            context.listener.stageFailed(launchState.startStep, 0, 0)
             return false
         }
         // BOREALIS: before the cancel check, so that a stop() from here on gives the place back
@@ -763,7 +381,7 @@ open class NvConnection(
         )
         val ret = startNativeConnection(iv)
         connected = ret == 0 // BOREALIS: stream.keyframe
-        nativeStartEnded(ret) // BOREALIS: host.launch
+        launchState.nativeStartEnded(ret) // BOREALIS: host.launch
         if (ret != 0) {
             failedNativeStart(audioRenderer, videoDecoderRenderer, connectionListener)
         }
@@ -829,10 +447,10 @@ open class NvConnection(
             return
         }
         // BOREALIS: the log masks addresses; the screen never shows the exception text
-        StartFailureLog.failed(startStep, e)
+        StartFailureLog.failed(launchState.startStep, e)
         recordStartFailure(e) // BOREALIS: host.failure
         // BOREALIS: the step, not the app name
-        context.listener.stageFailed(startStep, 0, e.errorCode)
+        context.listener.stageFailed(launchState.startStep, 0, e.errorCode)
     }
 
     /** The XML of the host, or the connection to it, failed during the start. */
@@ -842,11 +460,11 @@ open class NvConnection(
             return
         }
         // BOREALIS: the log masks addresses; the screen never shows the exception text
-        StartFailureLog.failed(startStep, e)
+        StartFailureLog.failed(launchState.startStep, e)
         recordStartFailure(e) // BOREALIS: host.failure
         // BOREALIS: the step, not the app name
         context.listener.stageFailed(
-            startStep,
+            launchState.startStep,
             MoonBridge.ML_PORT_FLAG_TCP_47984 or MoonBridge.ML_PORT_FLAG_TCP_47989,
             0,
         )
@@ -1064,16 +682,9 @@ open class NvConnection(
     companion object {
         private val connectionAllowed = Semaphore(1)
 
-        // BOREALIS: counts the /launch and /resume requests of every connection of the process, one
-        // more right before each goes out (host.launch)
-        private val launchGeneration = AtomicLong()
-
         private const val AES_KEY_BITS = 128
         private const val RI_IV_SIZE = 16
         private const val WHEEL_DELTA = 120
-        private const val STATUS_NOT_YOUR_SESSION = 470
-        private const val STATUS_MINIMIZED = 525
-        private const val STATUS_NOT_YOUR_SESSION_TO_QUIT = 599
 
         private fun generateRiAesKey(): SecretKey {
             val keyGen = KeyGenerator.getInstance("AES")

@@ -1282,7 +1282,7 @@ class MediaCodecDecoderRenderer(
 
     private class RendererException(renderer: MediaCodecDecoderRenderer, e: Exception) :
         RuntimeException() {
-        private val text: String = RendererCrashText.generateText(renderer, e)
+        private val text: String = RendererCrashText.of(renderer, e)
 
         // The message is the text, so whatever reads a message of this exception gets it
         override val message: String

@@ -14,7 +14,7 @@ internal object RendererCrashText {
     // BuildConfig.DEBUG is not a constant, so this is set when the class is first used.
     val DELIMITER: String = if (BuildConfig.DEBUG) "\n" else " | "
 
-    fun generateText(
+    fun of(
         renderer: MediaCodecDecoderRenderer,
         originalException: Exception,
     ): String {

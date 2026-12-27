@@ -152,6 +152,20 @@ internal class MouseButtonsTest : MotionTestBase() {
         assertSent(thePointer(), release(right))
     }
 
+    @Test
+    fun `a cancel that the host takes as a pen releases what the stylus buttons hold`() {
+        streaming()
+        mouse(
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY,
+        )
+        forgetSent()
+
+        mouse(MotionEvent.ACTION_CANCEL, 0)
+
+        assertThat(sentBesidesPens()).containsExactly(release(right), release(middle)).inOrder()
+    }
+
     // ----- The Samsung DeX desktop mouse -----
 
     // The touchpad of DeX reports its pointer as a finger, which only its source makes a mouse.

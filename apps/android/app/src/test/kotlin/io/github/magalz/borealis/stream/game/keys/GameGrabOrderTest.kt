@@ -34,7 +34,7 @@ internal class GameGrabOrderTest : GameTestBase() {
 
     private fun buttonsSent() = sent().filter { it.name == "sendMouseButton" }
 
-    /** What the activity had done when it asked the capture provider. */
+    /** What the activity had done when it asked the capture provider or the window manager. */
     private data class Seen(
         val grabbed: Boolean,
         val metaKeys: List<Boolean>,
@@ -49,7 +49,7 @@ internal class GameGrabOrderTest : GameTestBase() {
     }
 
     @Test
-    fun `a release lets the capture go before the side buttons, the meta keys and the state`() {
+    fun `a release lets the capture go, then the side buttons and the meta keys, then notes it`() {
         rig.preference("checkbox_mouse_nav_buttons", true)
         rig.streaming()
         rig.game.onGenericMotion(
@@ -69,13 +69,15 @@ internal class GameGrabOrderTest : GameTestBase() {
         val capture = rig.recordCapture(capturing = true)
         var atRelease: Seen? = null
         capture.onDisable = { atRelease = seen() }
+        var atMetaKeys: Seen? = null
+        SemWindowManager.onRequest = { atMetaKeys = seen() }
 
         letGo()
 
         assertThat(atRelease).isEqualTo(Seen(true, emptyList(), listOf(pressed)))
-        assertThat(buttonsSent())
-            .containsExactly(pressed, release(MouseButtonPacket.BUTTON_X2))
-            .inOrder()
+        val released = release(MouseButtonPacket.BUTTON_X2)
+        assertThat(atMetaKeys).isEqualTo(Seen(true, listOf(false), listOf(pressed, released)))
+        assertThat(buttonsSent()).containsExactly(pressed, released).inOrder()
         assertThat(metaKeys()).containsExactly(false)
         assertThat(grabbed).isFalse()
     }
@@ -88,11 +90,14 @@ internal class GameGrabOrderTest : GameTestBase() {
         val capture = rig.recordCapture()
         var atGrab: Seen? = null
         capture.onEnable = { atGrab = seen() }
+        var atMetaKeys: Seen? = null
+        SemWindowManager.onRequest = { atMetaKeys = seen() }
 
         letGo()
 
         assertThat(atGrab?.grabbed).isFalse()
         assertThat(atGrab?.metaKeys).isEmpty()
+        assertThat(atMetaKeys?.grabbed).isFalse()
         assertThat(metaKeys()).containsExactly(true)
         assertThat(grabbed).isTrue()
     }

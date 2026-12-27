@@ -17,6 +17,7 @@ class SemWindowManager private constructor() {
     @Suppress("unused") // Called by reflection.
     fun requestMetaKeyEvent(component: ComponentName, enabled: Boolean) {
         requests += component to enabled
+        onRequest()
         failure?.let { throw it }
     }
 
@@ -30,6 +31,9 @@ class SemWindowManager private constructor() {
         /** What a request throws, when the manager fails. */
         @Volatile var failure: RuntimeException? = null
 
+        /** What runs at the moment of a request, after it is noted. */
+        @Volatile var onRequest: () -> Unit = {}
+
         @Suppress("unused") // Called by reflection.
         @JvmStatic
         fun getInstance(): SemWindowManager? = if (available) SemWindowManager() else null
@@ -38,6 +42,7 @@ class SemWindowManager private constructor() {
             requests.clear()
             available = false
             failure = null
+            onRequest = {}
         }
     }
 }

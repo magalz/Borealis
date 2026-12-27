@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.SharedPreferences
-import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.hardware.input.InputManager
@@ -22,12 +20,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Rational
-import android.view.Display
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.Window
@@ -38,7 +34,6 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import com.limelight.binding.PlatformBinding
@@ -208,8 +203,8 @@ class Game :
     private var pcName: String? = null
     private var appName: String? = null
     private lateinit var app: NvApp
-    private var desiredRefreshRate = 0f
     private lateinit var streamAudio: StreamAudio
+    private lateinit var streamDisplay: StreamDisplay
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -311,11 +306,6 @@ class Game :
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
-        private const val REFRESH_RATE_TOLERANCE = 3
-        private const val BOGUS_REFRESH_RATE_LIMIT = 49
-        private const val MAX_SAFE_DISPLAY_WIDTH = 4096
-        private const val UHD_WIDTH = 3840
-        private const val HIGH_FPS = 60
         private const val QUARTER_TURN_DIVISOR = 4
         private const val HIDE_UI_AFTER_MULTI_WINDOW_MS = 50
         private const val HIDE_UI_AFTER_CONNECT_MS = 1000
@@ -419,25 +409,13 @@ class Game :
     private fun readSettingsAndFitWindow() {
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this)
+        streamDisplay = StreamDisplay(this, prefConfig)
         tombstonePrefs = getSharedPreferences("DecoderTombstone", 0)
 
         // Enter landscape unless we're on a square screen
-        setPreferredOrientationForCurrentDisplay()
+        streamDisplay.setPreferredOrientationForCurrentDisplay()
 
-        if (
-            prefConfig.stretchVideo ||
-                shouldIgnoreInsetsForResolution(prefConfig.width, prefConfig.height)
-        ) {
-            // Allow the activity to layout under notches if the fill-screen option
-            // was turned on by the user or it's a full-screen native resolution
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.attributes.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            } else {
-                window.attributes.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        streamDisplay.fitPictureUnderCutout()
     }
 
     private fun bindStreamViews() {
@@ -540,34 +518,6 @@ class Game :
             )
             null
         }
-    }
-
-    // Whether the user enabled HDR and the display lists HDR10; the user is told when it does not.
-    private fun displaySupportsHdr10(): Boolean {
-        if (!prefConfig.enableHdr) {
-            return false
-        }
-
-        // Start our HDR checklist
-        val display = ContextCompat.getDisplayOrDefault(this)
-        val hdrCaps = display.hdrCapabilities
-
-        // We must now ensure our display is compatible with HDR10
-        if (hdrCaps != null) {
-            // getHdrCapabilities() returns null on Lenovo Lenovo Mirage Solo (vega), Android 8.0
-            // Kept (BORE-183): the types of the display mode, which Android 14 offers instead,
-            // still list the HDR types that the user turned off.
-            @Suppress("DEPRECATION")
-            for (hdrType in hdrCaps.supportedHdrTypes) {
-                if (hdrType == Display.HdrCapabilities.HDR_TYPE_HDR10) {
-                    return true
-                }
-            }
-        }
-
-        // Nope, no HDR for us :(
-        Toast.makeText(this, "Display does not support HDR10", Toast.LENGTH_LONG).show()
-        return false
     }
 
     // The decoder is built with what the display says about HDR, before the checks that may turn
@@ -679,33 +629,6 @@ class Game :
         }
 
         return gamepadMask
-    }
-
-    // The frame rate to ask the host for. A capped frame rate changes the pacing to balanced when
-    // the display cannot take it.
-    private fun chooseFrameRate(displayRefreshRate: Float): Int {
-        // If the user requested frame pacing using a capped FPS, we will need to change our
-        // desired FPS setting here in accordance with the active display refresh rate.
-        val roundedRefreshRate = Math.round(displayRefreshRate)
-        var chosenFrameRate = prefConfig.fps
-        if (prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS) {
-            if (prefConfig.fps >= roundedRefreshRate) {
-                if (prefConfig.fps > roundedRefreshRate + REFRESH_RATE_TOLERANCE) {
-                    // Use frame drops when rendering above the screen frame rate
-                    prefConfig.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED
-                    LimeLog.info("Using drop mode for FPS > Hz")
-                } else if (roundedRefreshRate <= BOGUS_REFRESH_RATE_LIMIT) {
-                    // Let's avoid clearly bogus refresh rates and fall back to legacy rendering
-                    prefConfig.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED
-                    LimeLog.info("Bogus refresh rate: $roundedRefreshRate")
-                } else {
-                    chosenFrameRate = roundedRefreshRate - 1
-                    LimeLog.info("Adjusting FPS target for screen to $chosenFrameRate")
-                }
-            }
-        }
-
-        return chosenFrameRate
     }
 
     // What the intent says about the app. The other extras are read where they are used: the intent
@@ -905,7 +828,7 @@ class Game :
         val glPrefs = GlPreferences.readPreferences(this)
         MediaCodecHelper.initialize(this, glPrefs.glRenderer)
 
-        val displayHdr = displaySupportsHdr10()
+        val displayHdr = streamDisplay.displaySupportsHdr10()
         createDecoderRenderer(displayHdr, glPrefs.glRenderer)
         val streamHdr = checkDecoderFormats(displayHdr)
         val supportedVideoFormats = videoFormatMask(streamHdr)
@@ -913,11 +836,11 @@ class Game :
         val gamepadMask = attachedGamepadMask()
 
         // Set to the optimal mode for streaming
-        val displayRefreshRate = prepareDisplayForRendering()
+        val displayRefreshRate = streamDisplay.prepareDisplayForRendering(streamView)
         LimeLog.info("Display refresh rate: $displayRefreshRate")
 
         // BOREALIS: audited as negotiated, not as requested (host.launch)
-        streamFrameRate = chooseFrameRate(displayRefreshRate)
+        streamFrameRate = streamDisplay.chooseFrameRate(displayRefreshRate)
         val config =
             buildStreamConfiguration(supportedVideoFormats, gamepadMask, displayRefreshRate)
 
@@ -938,52 +861,11 @@ class Game :
         streamView.holder.addCallback(this)
     }
 
-    // Kept (BORE-182): locking the orientation is behaviour that the user sees.
-    @SuppressLint("SourceLockedOrientationActivity")
-    private fun setPreferredOrientationForCurrentDisplay() {
-        val display = ContextCompat.getDisplayOrDefault(this)
-
-        // For semi-square displays, we use more complex logic to determine which orientation to use
-        // (if any)
-        if (PreferenceConfiguration.isSquarishScreen(display)) {
-            var desiredOrientation = Configuration.ORIENTATION_UNDEFINED
-
-            // OSC doesn't properly support portrait displays, so don't use it in portrait mode by
-            // default
-            if (prefConfig.onscreenController) {
-                desiredOrientation = Configuration.ORIENTATION_LANDSCAPE
-            }
-
-            // For native resolution, we will lock the orientation to the one that matches the
-            // specified resolution
-            if (PreferenceConfiguration.isNativeResolution(prefConfig.width, prefConfig.height)) {
-                desiredOrientation =
-                    if (prefConfig.width > prefConfig.height) {
-                        Configuration.ORIENTATION_LANDSCAPE
-                    } else {
-                        Configuration.ORIENTATION_PORTRAIT
-                    }
-            }
-
-            if (desiredOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-            } else if (desiredOrientation == Configuration.ORIENTATION_PORTRAIT) {
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-            } else {
-                // If we don't have a reason to lock to portrait or landscape, allow any orientation
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-            }
-        } else {
-            // For regular displays, we always request landscape
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-        }
-    }
-
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
 
         // Set requested orientation for possible new screen size
-        setPreferredOrientationForCurrentDisplay()
+        streamDisplay.setPreferredOrientationForCurrentDisplay()
 
         // Refresh layout of OSC for possible new screen size
         virtualController?.refreshLayout()
@@ -1147,236 +1029,6 @@ class Game :
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
         inputCaptureProvider.onWindowFocusChanged(hasFocus)
-    }
-
-    private fun isRefreshRateEqualMatch(refreshRate: Float): Boolean {
-        return refreshRate >= prefConfig.fps &&
-            refreshRate <= prefConfig.fps + REFRESH_RATE_TOLERANCE
-    }
-
-    private fun isRefreshRateGoodMatch(refreshRate: Float): Boolean {
-        return refreshRate >= prefConfig.fps &&
-            Math.round(refreshRate) % prefConfig.fps <= REFRESH_RATE_TOLERANCE
-    }
-
-    private fun shouldIgnoreInsetsForResolution(width: Int, height: Int): Boolean {
-        // Never ignore insets for non-native resolutions
-        if (!PreferenceConfiguration.isNativeResolution(width, height)) {
-            return false
-        }
-
-        val display = ContextCompat.getDisplayOrDefault(this)
-        for (candidate in display.supportedModes) {
-            // Ignore insets if this is an exact match for the display resolution
-            if (isModeSize(width, height, candidate)) {
-                return true
-            }
-        }
-
-        return false
-    }
-
-    /** Whether [width] x [height], or the same size turned the other way round, is [mode]'s. */
-    private fun isModeSize(width: Int, height: Int, mode: Display.Mode): Boolean =
-        (width == mode.physicalWidth && height == mode.physicalHeight) ||
-            (height == mode.physicalWidth && width == mode.physicalHeight)
-
-    private fun mayReduceRefreshRate(): Boolean {
-        return prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_CAP_FPS ||
-            prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_MAX_SMOOTHNESS ||
-            (prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED &&
-                prefConfig.reduceRefreshRate)
-    }
-
-    private fun prepareDisplayForRendering(): Float {
-        val display = ContextCompat.getDisplayOrDefault(this)
-
-        val bestMode = pickBestDisplayMode(display)
-
-        applyDisplayMode(display, bestMode)
-
-        val displayRefreshRate = bestMode.refreshRate
-
-        sizeStreamView()
-
-        // Set the desired refresh rate that will get passed into setFrameRate() later
-        desiredRefreshRate = displayRefreshRate
-
-        return reportedRefreshRate(displayRefreshRate)
-    }
-
-    // Pick the optimal display mode explicitly
-    private fun pickBestDisplayMode(display: Display): Display.Mode {
-        var bestMode = display.mode
-
-        LimeLog.info(
-            "Current display mode: ${bestMode.physicalWidth}x${bestMode.physicalHeight}x${bestMode.refreshRate}"
-        )
-
-        for (candidate in display.supportedModes) {
-            LimeLog.info(
-                "Examining display mode: ${candidate.physicalWidth}x" +
-                    "${candidate.physicalHeight}x${candidate.refreshRate}"
-            )
-
-            if (
-                rejectsResolution(display, candidate, bestMode) ||
-                    rejectsRefreshRate(candidate, bestMode)
-            ) {
-                continue
-            }
-
-            bestMode = candidate
-        }
-
-        LimeLog.info(
-            "Best display mode: ${bestMode.physicalWidth}x${bestMode.physicalHeight}x${bestMode.refreshRate}"
-        )
-
-        return bestMode
-    }
-
-    // Whether the resolution of the candidate rules it out, whatever its refresh rate
-    private fun rejectsResolution(
-        display: Display,
-        candidate: Display.Mode,
-        bestMode: Display.Mode,
-    ): Boolean {
-        if (
-            candidate.physicalWidth > MAX_SAFE_DISPLAY_WIDTH &&
-                prefConfig.width <= MAX_SAFE_DISPLAY_WIDTH
-        ) {
-            // Avoid resolutions options above 4K to be safe
-            return true
-        }
-
-        // On non-4K streams, we force the resolution to never change unless it's above
-        // 60 FPS, which may require a resolution reduction due to HDMI bandwidth limitations,
-        // or it's a native resolution stream.
-        if (
-            prefConfig.width < UHD_WIDTH &&
-                prefConfig.fps <= HIGH_FPS &&
-                !PreferenceConfiguration.isNativeResolution(prefConfig.width, prefConfig.height)
-        ) {
-            if (
-                display.mode.physicalWidth != candidate.physicalWidth ||
-                    display.mode.physicalHeight != candidate.physicalHeight
-            ) {
-                return true
-            }
-        }
-
-        val resolutionReduced =
-            candidate.physicalWidth < bestMode.physicalWidth ||
-                candidate.physicalHeight < bestMode.physicalHeight
-        val resolutionFitsStream =
-            candidate.physicalWidth >= prefConfig.width &&
-                candidate.physicalHeight >= prefConfig.height
-
-        // Make sure the resolution doesn't regress unless if it's over 60 FPS
-        // where we may need to reduce resolution to achieve the desired refresh rate.
-        return resolutionReduced && !(prefConfig.fps > HIGH_FPS && resolutionFitsStream)
-    }
-
-    // Whether the refresh rate of the candidate rules it out, given the best mode so far
-    private fun rejectsRefreshRate(candidate: Display.Mode, bestMode: Display.Mode): Boolean {
-        if (
-            mayReduceRefreshRate() &&
-                isRefreshRateEqualMatch(bestMode.refreshRate) &&
-                !isRefreshRateEqualMatch(candidate.refreshRate)
-        ) {
-            // If we had an equal refresh rate and this one is not, skip it. In min latency
-            // mode, we want to always prefer the highest frame rate even though it may cause
-            // microstuttering.
-            return true
-        }
-
-        if (isRefreshRateGoodMatch(bestMode.refreshRate)) {
-            return rejectsAgainstGoodMatch(candidate, bestMode)
-        }
-
-        // We didn't have a good match. If this one isn't good either, just don't reduce the
-        // refresh rate. If it is good, prefer it even if it reduces the refresh rate: lowering
-        // the refresh rate can be beneficial when streaming a 60 FPS stream on a 90 Hz device.
-        // We want to select 60 Hz to match the frame rate even if the active display mode is
-        // 90 Hz.
-        return !isRefreshRateGoodMatch(candidate.refreshRate) &&
-            candidate.refreshRate < bestMode.refreshRate
-    }
-
-    // Whether the candidate is ruled out when the best mode so far is already a good match
-    private fun rejectsAgainstGoodMatch(candidate: Display.Mode, bestMode: Display.Mode): Boolean {
-        // We've already got a good match, so if this one isn't also good, it's not
-        // worth considering at all.
-        if (!isRefreshRateGoodMatch(candidate.refreshRate)) {
-            return true
-        }
-
-        return if (mayReduceRefreshRate()) {
-            // User asked for the lowest possible refresh rate, so don't raise it if we
-            // have a good match already
-            candidate.refreshRate > bestMode.refreshRate
-        } else {
-            // User asked for the highest possible refresh rate, so don't reduce it if we
-            // have a good match already
-            candidate.refreshRate < bestMode.refreshRate
-        }
-    }
-
-    // Only apply new window layout parameters if we've actually changed the display mode
-    private fun applyDisplayMode(display: Display, bestMode: Display.Mode) {
-        if (display.mode.modeId != bestMode.modeId) {
-            // If we only changed refresh rate and we're on an OS that supports
-            // Surface.setFrameRate() use that instead of using preferredDisplayModeId to avoid the
-            // possibility of triggering bugs that can cause the system to switch from 4K60 to 4K24
-            // on Chromecast 4K.
-            if (
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    display.mode.physicalWidth != bestMode.physicalWidth ||
-                    display.mode.physicalHeight != bestMode.physicalHeight
-            ) {
-                // Apply the display mode change
-                val windowLayoutParams = window.attributes
-                windowLayoutParams.preferredDisplayModeId = bestMode.modeId
-                window.attributes = windowLayoutParams
-            } else {
-                LimeLog.info(
-                    "Using setFrameRate() instead of preferredDisplayModeId due to matching resolution"
-                )
-            }
-        } else {
-            LimeLog.info("Current display mode is already the best display mode")
-        }
-    }
-
-    private fun sizeStreamView() {
-        if (prefConfig.stretchVideo) {
-            // Set the surface to the size of the video
-            streamView.holder.setFixedSize(prefConfig.width, prefConfig.height)
-        } else {
-            // Set the surface to scale based on the aspect ratio of the stream
-            streamView.setDesiredAspectRatio(
-                prefConfig.width.toDouble() / prefConfig.height.toDouble()
-            )
-        }
-    }
-
-    private fun reportedRefreshRate(displayRefreshRate: Float): Float {
-        // Kept (BORE-183): a device may declare the television feature and not the leanback one.
-        @Suppress("DEPRECATION") val television = PackageManager.FEATURE_TELEVISION
-        return if (
-            packageManager.hasSystemFeature(television) ||
-                packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        ) {
-            // TVs may take a few moments to switch refresh rates, and we can probably assume
-            // it will be eventually activated.
-            // Inherited note: improve this.
-            displayRefreshRate
-        } else {
-            // Use the lower of the current refresh rate and the selected refresh rate.
-            // The preferred refresh rate may not actually be applied (ex: Battery Saver mode).
-            min(ContextCompat.getDisplayOrDefault(this).refreshRate, displayRefreshRate)
-        }
     }
 
     private val hideSystemUi = Runnable {
@@ -3642,46 +3294,9 @@ class Game :
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        val desiredFrameRate: Float
-
         surfaceCreated = true
 
-        // Android will pick the lowest matching refresh rate for a given frame rate value, so we
-        // want to report the true FPS value if refresh rate reduction is enabled. We also report
-        // the true FPS value if there's no suitable matching refresh rate. In that case, Android
-        // could try to select a lower refresh rate that avoids uneven pull-down (ex: 30 Hz for a 60
-        // FPS stream on a display that maxes out at 50 Hz).
-        if (mayReduceRefreshRate() || desiredRefreshRate < prefConfig.fps) {
-            desiredFrameRate = prefConfig.fps.toFloat()
-        } else {
-            // Otherwise, we will pretend that our frame rate matches the refresh rate we picked in
-            // prepareDisplayForRendering(). This will usually be the highest refresh rate that our
-            // frame rate evenly divides into, which ensures the lowest possible display latency.
-            desiredFrameRate = desiredRefreshRate
-        }
-
-        // Tell the OS about our frame rate to allow it to adapt the display refresh rate
-        // appropriately
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // We want to change frame rate even if it's not seamless, since
-            // prepareDisplayForRendering() will not set the display mode on S+ if it only differs
-            // by the refresh rate. It depends on us to trigger the frame rate switch here.
-            holder.surface.setFrameRate(
-                desiredFrameRate,
-                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-                Surface.CHANGE_FRAME_RATE_ALWAYS,
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            holder.surface.setFrameRate(
-                desiredFrameRate,
-                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
-            )
-        }
-
-        // Disable producer throttling on the underlying surface for reduced latency
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) {
-            holder.surface.setProducerThrottlingEnabled(false)
-        }
+        streamDisplay.setUpSurface(holder)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {

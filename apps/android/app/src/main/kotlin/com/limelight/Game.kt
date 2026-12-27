@@ -68,7 +68,6 @@ import io.github.magalz.borealis.host.launch.ConflictChoice
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
-import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.AudioOutputs
 import io.github.magalz.borealis.stream.ChromeMode
@@ -161,13 +160,10 @@ class Game :
     private lateinit var mouse: MouseInput
     private lateinit var nativeTouch: NativeTouch
     private lateinit var fingerTouch: FingerTouch
+    private lateinit var grab: InputGrab
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
-    private var grabbedInput = true
-    // BOREALIS: whether the input was grabbed when the chrome took it
-    private var grabbedBeforeCapture = true
-    private var cursorVisible = false
     private var waitingForAllModifiersUp = false
     private var specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
     // BOREALIS: keys whose key down a waiting chord ate, so their key up is eaten too
@@ -247,7 +243,6 @@ class Game :
         private const val HIDE_UI_AFTER_MULTI_WINDOW_MS = 50
         private const val HIDE_UI_AFTER_CONNECT_MS = 1000
         private const val HIDE_UI_AFTER_UI_CHANGE_MS = 2000
-        private const val TOGGLE_GRAB_DELAY_MS = 250L
         private const val INPUT_GRAB_DELAY_MS = 500L
     }
 
@@ -399,6 +394,7 @@ class Game :
             ) {
                 streamSession
             }
+        grab = InputGrab(this, { inputCaptureProvider }, mouse, ::currentChromeMode)
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
             handleMotionEvent(view, motionEvent)
@@ -896,45 +892,6 @@ class Game :
         }
     }
 
-    private fun setMetaKeyCaptureState(enabled: Boolean) {
-        // Android has native keyboard capture support starting in API 36.1
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
-                Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
-        ) {
-            val windowLayoutParams = window.attributes
-            windowLayoutParams.setKeyboardCaptureEnabled(enabled)
-            window.attributes = windowLayoutParams
-        } else {
-            // This uses custom APIs present on some Samsung devices to allow capture of
-            // meta key events while streaming.
-            try {
-                val semWindowManager = Class.forName("com.samsung.android.view.SemWindowManager")
-                val getInstanceMethod = semWindowManager.getMethod("getInstance")
-                val manager = getInstanceMethod.invoke(null)
-
-                if (manager != null) {
-                    val requestMetaKeyEventMethod =
-                        semWindowManager.getDeclaredMethod(
-                            "requestMetaKeyEvent",
-                            ComponentName::class.java,
-                            java.lang.Boolean.TYPE,
-                        )
-                    requestMetaKeyEventMethod.invoke(manager, this.componentName, enabled)
-                } else {
-                    LimeLog.warning("SemWindowManager.getInstance() returned null")
-                }
-            } catch (ignored: ClassNotFoundException) {} catch (e: ReflectiveOperationException) {
-                BorealisLog.log(
-                    LogLevel.DEBUG,
-                    LogTag.APP,
-                    "Cannot change the capture of the meta keys.",
-                    throwable = e,
-                )
-            }
-        }
-    }
-
     // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
     // picture-in-picture, so every exception is eaten and recorded.
     @Suppress("TooGenericExceptionCaught")
@@ -1094,7 +1051,7 @@ class Game :
             }
 
             // Ungrab input to prevent further input device notifications
-            setInputGrabState(false)
+            grab.setInputGrabState(false)
         }
 
         super.onPause()
@@ -1150,7 +1107,7 @@ class Game :
     private fun chromeCaptured() {
         // The gamepad is zeroed and the game gets nothing from it
         controllerHandler.setCaptured(true)
-        noteBeforeCapture()
+        grab.noteBeforeCapture()
         // The chrome gets the up of a finger that the host took, so the PC would keep it pressed
         nativeTouch.cancelNativeTouch()
         // The PC is never left holding a button. The side buttons are not in this: the ones that
@@ -1161,7 +1118,7 @@ class Game :
         // A modifier that comes up while the chrome has the keys is never seen here
         // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
         reset()
-        setInputGrabState(false)
+        grab.setInputGrabState(false)
     }
 
     private fun reset() {
@@ -1171,46 +1128,14 @@ class Game :
         keysEatenByChord.clear()
     }
 
-    private fun noteBeforeCapture() {
-        grabbedBeforeCapture = grabbedInput
-    }
-
     // BOREALIS: the chrome gives the input back: capture the pointer again once the stream is up,
     // unless the user had released it (Ctrl+Alt+Shift+Z) before the chrome took the input
     private fun chromeReleased() {
         controllerHandler.setCaptured(false)
-        if (connected && grabbedBeforeCapture) {
-            setInputGrabState(true)
+        if (connected && grab.grabbedBeforeCapture) {
+            grab.setInputGrabState(true)
         }
     }
-
-    private fun setInputGrabState(grab: Boolean) {
-        // BOREALIS: no grab while the chrome is modal
-        if (grab && currentChromeMode() == ChromeMode.MODAL) {
-            return
-        }
-
-        // Grab/ungrab the mouse cursor
-        if (grab) {
-            inputCaptureProvider.enableCapture()
-
-            // Enabling capture may hide the cursor again, so
-            // we will need to show it again.
-            if (cursorVisible) {
-                inputCaptureProvider.showCursor()
-            }
-        } else {
-            inputCaptureProvider.disableCapture()
-            mouse.cancelSideButtons()
-        }
-
-        // Grab/ungrab system keyboard shortcuts
-        setMetaKeyCaptureState(grab)
-
-        grabbedInput = grab
-    }
-
-    private val toggleGrab = Runnable { setInputGrabState(!grabbedInput) }
 
     // Returns true if the key stroke was consumed
     private fun handleSpecialKeys(androidKeyCode: Int, down: Boolean, repeat: Boolean): Boolean {
@@ -1298,7 +1223,7 @@ class Game :
     private fun runChord() {
         when (specialKeyCode) {
             // Toggle input grab
-            KeyEvent.KEYCODE_Z -> toggleLater()
+            KeyEvent.KEYCODE_Z -> grab.toggleLater()
 
             // Disconnect (BOREALIS: the flow of the menu's Disconnect, with its screen and its
             // notice, not a finish)
@@ -1308,29 +1233,9 @@ class Game :
             KeyEvent.KEYCODE_M -> streamSession.openMenu()
 
             // Toggle cursor visibility
-            KeyEvent.KEYCODE_C -> toggleCursor()
+            KeyEvent.KEYCODE_C -> grab.toggleCursor()
 
             else -> {}
-        }
-    }
-
-    private fun toggleLater() {
-        val h = window.decorView.handler
-        if (h != null) {
-            h.postDelayed(toggleGrab, TOGGLE_GRAB_DELAY_MS)
-        }
-    }
-
-    private fun toggleCursor() {
-        if (!grabbedInput) {
-            inputCaptureProvider.enableCapture()
-            grabbedInput = true
-        }
-        cursorVisible = !cursorVisible
-        if (cursorVisible) {
-            inputCaptureProvider.showCursor()
-        } else {
-            inputCaptureProvider.hideCursor()
         }
     }
 
@@ -1449,7 +1354,7 @@ class Game :
         }
 
         // Pass through keyboard input if we're not grabbing
-        if (!grabbedInput) {
+        if (!grab.grabbedInput) {
             return false
         }
 
@@ -1516,7 +1421,7 @@ class Game :
         }
 
         // Pass through keyboard input if we're not grabbing
-        if (!grabbedInput) {
+        if (!grab.grabbedInput) {
             return false
         }
 
@@ -1625,7 +1530,7 @@ class Game :
         // BOREALIS: the chrome takes the input while it is modal
         if (chromeInput.toChrome(event)) return false
         // Pass through mouse/touch/joystick input if we're not grabbing
-        if (!grabbedInput) {
+        if (!grab.grabbedInput) {
             return false
         }
         return routeMotionEvent(view, event)
@@ -1919,7 +1824,7 @@ class Game :
         controllerHandler.stop()
 
         // Ungrab input
-        setInputGrabState(false)
+        grab.setInputGrabState(false)
     }
 
     // BOREALIS: the video surface was lost: the picture is gone and nothing else says so. On the
@@ -1999,7 +1904,7 @@ class Game :
             // is too early to capture. We will delay 500 ms to allow
             // the spinner to dismiss before capturing.
             val h = Handler(Looper.getMainLooper())
-            h.postDelayed({ setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
+            h.postDelayed({ grab.setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
 
             // Keep the display on
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

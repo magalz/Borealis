@@ -971,11 +971,8 @@ class Game :
 
         // We can't guarantee the state of modifiers keys which may have
         // lifted while focus was not on us. Clear the modifier state.
-        this.modifierFlags = 0
         // BOREALIS: and drop a chord that waits for them, or the next key would do it
-        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-        waitingForAllModifiersUp = false
-        keysEatenByChord.clear()
+        reset()
 
         // BOREALIS: the release of a side button of the mouse may come while another window has
         // the focus (stream)
@@ -1153,7 +1150,7 @@ class Game :
     private fun chromeCaptured() {
         // The gamepad is zeroed and the game gets nothing from it
         controllerHandler.setCaptured(true)
-        grabbedBeforeCapture = grabbedInput
+        noteBeforeCapture()
         // The chrome gets the up of a finger that the host took, so the PC would keep it pressed
         nativeTouch.cancelNativeTouch()
         // The PC is never left holding a button. The side buttons are not in this: the ones that
@@ -1162,12 +1159,20 @@ class Game :
         streamActions.releaseHeldInput(mouse.heldButtons)
         mouse.forgetButtons()
         // A modifier that comes up while the chrome has the keys is never seen here
+        // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
+        reset()
+        setInputGrabState(false)
+    }
+
+    private fun reset() {
         modifierFlags = 0
         specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
         waitingForAllModifiersUp = false
-        // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
         keysEatenByChord.clear()
-        setInputGrabState(false)
+    }
+
+    private fun noteBeforeCapture() {
+        grabbedBeforeCapture = grabbedInput
     }
 
     // BOREALIS: the chrome gives the input back: capture the pointer again once the stream is up,
@@ -1293,12 +1298,7 @@ class Game :
     private fun runChord() {
         when (specialKeyCode) {
             // Toggle input grab
-            KeyEvent.KEYCODE_Z -> {
-                val h = window.decorView.handler
-                if (h != null) {
-                    h.postDelayed(toggleGrab, TOGGLE_GRAB_DELAY_MS)
-                }
-            }
+            KeyEvent.KEYCODE_Z -> toggleLater()
 
             // Disconnect (BOREALIS: the flow of the menu's Disconnect, with its screen and its
             // notice, not a finish)
@@ -1308,20 +1308,29 @@ class Game :
             KeyEvent.KEYCODE_M -> streamSession.openMenu()
 
             // Toggle cursor visibility
-            KeyEvent.KEYCODE_C -> {
-                if (!grabbedInput) {
-                    inputCaptureProvider.enableCapture()
-                    grabbedInput = true
-                }
-                cursorVisible = !cursorVisible
-                if (cursorVisible) {
-                    inputCaptureProvider.showCursor()
-                } else {
-                    inputCaptureProvider.hideCursor()
-                }
-            }
+            KeyEvent.KEYCODE_C -> toggleCursor()
 
             else -> {}
+        }
+    }
+
+    private fun toggleLater() {
+        val h = window.decorView.handler
+        if (h != null) {
+            h.postDelayed(toggleGrab, TOGGLE_GRAB_DELAY_MS)
+        }
+    }
+
+    private fun toggleCursor() {
+        if (!grabbedInput) {
+            inputCaptureProvider.enableCapture()
+            grabbedInput = true
+        }
+        cursorVisible = !cursorVisible
+        if (cursorVisible) {
+            inputCaptureProvider.showCursor()
+        } else {
+            inputCaptureProvider.hideCursor()
         }
     }
 
@@ -1541,6 +1550,10 @@ class Game :
     private fun handleKeyMultiple(event: KeyEvent): Boolean {
         // BOREALIS: the chrome takes the keys while it is modal
         if (chromeInput.toChrome(event)) return false
+        return textForHost(event)
+    }
+
+    private fun textForHost(event: KeyEvent): Boolean {
         // We can receive keys from a software keyboard that don't correspond to any existing
         // KEYCODE value. Android will give those to us as an ACTION_MULTIPLE KeyEvent.
         //

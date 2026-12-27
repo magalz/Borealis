@@ -43,7 +43,6 @@ import com.limelight.binding.input.KeyboardTranslator
 import com.limelight.binding.input.capture.InputCaptureManager
 import com.limelight.binding.input.capture.InputCaptureProvider
 import com.limelight.binding.input.driver.UsbDriverService
-import com.limelight.binding.input.touch.TouchContext
 import com.limelight.binding.input.virtual_controller.VirtualController
 import com.limelight.binding.video.CrashListener
 import com.limelight.binding.video.MediaCodecDecoderRenderer
@@ -82,12 +81,10 @@ import io.github.magalz.borealis.stream.StartStage
 import io.github.magalz.borealis.stream.StreamControls
 import io.github.magalz.borealis.stream.StreamFailures
 import io.github.magalz.borealis.stream.StreamKeyboards
-import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.StreamSession
 import io.github.magalz.borealis.stream.StreamSessionFactory
 import io.github.magalz.borealis.stream.TouchContexts
-import io.github.magalz.borealis.stream.TouchMode
 import io.github.magalz.borealis.stream.host.HeldKeys
 import io.github.magalz.borealis.stream.host.InputRoute
 import io.github.magalz.borealis.stream.host.StreamChromeHost
@@ -140,19 +137,8 @@ class Game :
             navSentOnRelease = false,
         )
 
-    // Only 2 touches are supported
-    private val touchContextMap = arrayOfNulls<TouchContext>(2)
-    private var threeFingerDownTime: Long? = null
-
-    // BOREALIS: true once the host refused a touch event; its answer holds for the whole stream
-    // (stream)
-    private var nativeTouchRefused = false
-
-    // BOREALIS: true while a finger that the host took may still be down on the PC (stream)
-    private var nativeTouchDown = false
-
     // STYLUS_DOWN_DEAD_ZONE_DELAY, STYLUS_DOWN_DEAD_ZONE_RADIUS, STYLUS_UP_DEAD_ZONE_DELAY,
-    // STYLUS_UP_DEAD_ZONE_RADIUS and THREE_FINGER_TAP_THRESHOLD are in the companion object.
+    // STYLUS_UP_DEAD_ZONE_RADIUS are in the companion object.
 
     private lateinit var controllerHandler: ControllerHandler
     private lateinit var keyboardTranslator: KeyboardTranslator
@@ -204,6 +190,8 @@ class Game :
     private lateinit var streamDisplay: StreamDisplay
     private lateinit var geometry: PointerGeometry
     private lateinit var stylus: StylusInput
+    private lateinit var nativeTouch: NativeTouch
+    private lateinit var fingerTouch: FingerTouch
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -294,10 +282,7 @@ class Game :
         private const val STYLUS_UP_DEAD_ZONE_DELAY = 150
         private const val STYLUS_UP_DEAD_ZONE_RADIUS = 50
 
-        private const val THREE_FINGER_TAP_THRESHOLD = 300
-
         // The named values of numbers that the Java wrote inline.
-        private const val THREE_FINGER_COUNT = 3
         private const val SAMSUNG_DEX_MOUSE_SOURCE = 12290
         private const val HIGH_RES_SCROLL_UNIT = 120
         private const val VIRTUAL_KEY_MASK = 0xFF
@@ -703,6 +688,17 @@ class Game :
         val inputManager = getSystemService(Context.INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(keyboardTranslator, null)
 
+        nativeTouch = NativeTouch(conn, geometry) { streamSession }
+        fingerTouch =
+            FingerTouch(
+                streamView,
+                prefConfig,
+                { streamSession },
+                nativeTouch,
+                { virtualController?.controllerMode },
+                ::toggleKeyboard,
+            )
+
         // Initialize touch contexts
         // BOREALIS: the contexts of the touch mode the settings start with; the menu can change it
         // (stream)
@@ -714,9 +710,9 @@ class Game :
                 prefConfig,
             ) ?: throw NullPointerException("The initial touch mode has no touch contexts"),
             0,
-            touchContextMap,
+            fingerTouch.touchContextMap,
             0,
-            touchContextMap.size,
+            fingerTouch.touchContextMap.size,
         )
 
         if (prefConfig.onscreenController) {
@@ -752,7 +748,7 @@ class Game :
                 conn,
                 StreamControls(
                     controllerHandler,
-                    touchContextMap,
+                    fingerTouch.touchContextMap,
                     streamView,
                     { streamSession.closePanel() },
                     { mode -> TouchContexts.build(mode, conn, streamView, prefConfig) },
@@ -760,7 +756,7 @@ class Game :
                 ),
                 heldKeys,
             )
-        streamActions.touchModeChange = ::touchModeChanging
+        streamActions.touchModeChange = nativeTouch::touchModeChanging
         streamSession =
             StreamSessionFactory.create(
                 this,
@@ -1198,7 +1194,7 @@ class Game :
         controllerHandler.setCaptured(true)
         grabbedBeforeCapture = grabbedInput
         // The chrome gets the up of a finger that the host took, so the PC would keep it pressed
-        cancelNativeTouch()
+        nativeTouch.cancelNativeTouch()
         // The PC is never left holding a button. The side buttons are not in this: the ones that
         // went to the PC are released with the grab (cancelSideButtons), and the others, which it
         // never saw, must not get a release
@@ -1798,14 +1794,6 @@ class Game :
         return true
     }
 
-    private fun getTouchContext(actionIndex: Int): TouchContext? {
-        return if (actionIndex < touchContextMap.size) {
-            touchContextMap[actionIndex]
-        } else {
-            null
-        }
-    }
-
     fun toggleKeyboard() {
         LimeLog.info("Toggling keyboard overlay")
         // BOREALIS: hides the Android keyboard when it shows, else toggles the Borealis keyboard;
@@ -1816,124 +1804,6 @@ class Game :
             { ImeKeyGate.hideIme(window.decorView) },
         )
     }
-
-    private fun sendTouchEventForPointer(
-        view: View,
-        event: MotionEvent,
-        eventType: Byte,
-        pointerIndex: Int,
-    ): Boolean {
-        // BOREALIS: before the first layout the stream view has no size to place the touch on
-        if (!geometry.streamViewHasSize()) return true
-        val normalizedCoords = geometry.getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
-        val normalizedContactArea = geometry.getStreamViewNormalizedContactArea(event, pointerIndex)
-        return conn.sendTouchEvent(
-            eventType,
-            event.getPointerId(pointerIndex),
-            normalizedCoords[0],
-            normalizedCoords[1],
-            geometry.getPressureOrDistance(event, pointerIndex),
-            normalizedContactArea[0],
-            normalizedContactArea[1],
-            geometry.getRotationDegrees(event, pointerIndex),
-        ) != MoonBridge.LI_ERR_UNSUPPORTED
-    }
-
-    // BOREALIS: sends the fingers to the host as touch events (the Native touch mode). False when
-    // the touch contexts take the event: it is no touch of a finger, the host refused it before
-    // (nativeTouchRefused) or refuses it now, which puts the session in Direct (stream)
-    private fun trySendTouchEvent(view: View, event: MotionEvent): Boolean {
-        val eventType = geometry.getLiTouchTypeFromEvent(event)
-        if (nativeTouchRefused || eventType < 0) {
-            return false
-        }
-
-        val taken = sendTouchEvents(view, event, eventType)
-        if (taken) {
-            noteNativeTouch(event)
-        } else {
-            fallBackToDirectTouch()
-        }
-        return taken
-    }
-
-    // BOREALIS: a finger that the host took is down until its up or cancel (stream)
-    private fun noteNativeTouch(event: MotionEvent) {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN -> nativeTouchDown = true
-
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> nativeTouchDown = false
-        }
-    }
-
-    // BOREALIS: the host takes no touch events (LI_ERR_UNSUPPORTED). What a host supports does not
-    // change during a stream, so the session goes to Direct for the rest of it, where the pen
-    // events ask the host again each time (stream)
-    private fun fallBackToDirectTouch() {
-        nativeTouchRefused = true
-        // A host that refused took no finger: nothing to cancel when the mode changes
-        nativeTouchDown = false
-        BorealisLog.i(LogTag.INPUT, "the host takes no touch events, the touch mode is direct")
-        showDirectTouch()
-    }
-
-    // BOREALIS: Direct stands for the Native that the host refused, and the notice says so (stream)
-    private fun showDirectTouch() {
-        streamSession.setTouchMode(TouchMode.DIRECT)
-        streamSession.notify(StreamNotice.NativeTouchRefused)
-    }
-
-    // BOREALIS: cancels the finger the host took, once, when its up can no longer come (stream)
-    private fun cancelNativeTouch() {
-        if (!nativeTouchDown) return
-        nativeTouchDown = false
-        sendCancelAllTouches()
-    }
-
-    // BOREALIS: asked before the contexts change; false for a Native that was refused, which is
-    // Direct again (stream)
-    private fun touchModeChanging(mode: TouchMode): Boolean {
-        val refused = mode == TouchMode.NATIVE && nativeTouchRefused
-        if (mode != TouchMode.NATIVE) cancelNativeTouch()
-        if (refused) showDirectTouch()
-        return !refused
-    }
-
-    private fun sendCancelAllTouches(): Int =
-        conn.sendTouchEvent(
-            MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
-            0,
-            0f,
-            0f,
-            0f,
-            0f,
-            0f,
-            MoonBridge.LI_ROT_UNKNOWN,
-        )
-
-    // Sends each pointer of a move to the host, in index order, and stops at the first that the
-    // host refuses (false).
-    private fun sendTouchMove(view: View, event: MotionEvent, eventType: Byte): Boolean {
-        for (i in 0 until event.pointerCount) {
-            if (!sendTouchEventForPointer(view, event, eventType, i)) {
-                return false
-            }
-        }
-        return true
-    }
-
-    // True when the host took the event, false when it answered that touch is not supported.
-    private fun sendTouchEvents(view: View, event: MotionEvent, eventType: Byte): Boolean =
-        when (event.actionMasked) {
-            // Move events may impact all active pointers
-            MotionEvent.ACTION_MOVE -> sendTouchMove(view, event, eventType)
-            // Cancel impacts all active pointers
-            MotionEvent.ACTION_CANCEL -> sendCancelAllTouches() != MoonBridge.LI_ERR_UNSUPPORTED
-            // Up, Down, and Hover events are specific to the action index
-            else -> sendTouchEventForPointer(view, event, eventType, event.actionIndex)
-        }
 
     // Always update the position before sending any button events. If we're dealing with a stylus
     // without hover support, our position might be significantly different than before.
@@ -2219,7 +2089,7 @@ class Game :
                 if (isMouseOrStylusEvent(event)) {
                     handleMouseEvent(view, event)
                 } else {
-                    handleFingerEvent(view, event)
+                    fingerTouch.handleFingerEvent(view, event)
                 }
             else -> false
         }
@@ -2235,208 +2105,6 @@ class Game :
             return false
         }
         return routeMotionEvent(view, event)
-    }
-
-    // BOREALIS: whether the Native touch mode sends this finger to the host as a touch event and
-    // the host takes it; a host that refuses puts the session in Direct (stream)
-    private fun hostTookTouch(touchMode: TouchMode, view: View?, event: MotionEvent): Boolean =
-        touchMode == TouchMode.NATIVE && view != null && trySendTouchEvent(view, event)
-
-    // Three fingers are down: notes when, and cancels the first and second touches to avoid
-    // erroneous events
-    private fun startThreeFingerGesture(event: MotionEvent) {
-        threeFingerDownTime = event.eventTime
-        for (aTouchContext in touchContextMap) {
-            touchContextEntry(aTouchContext).cancelTouch()
-        }
-    }
-
-    // A finger went down: every touch context learns how many fingers are down, then the context of
-    // this finger starts its touch.
-    private fun fingerDown(context: TouchContext, event: MotionEvent, eventX: Int, eventY: Int) {
-        for (touchContext in touchContextMap) {
-            touchContextEntry(touchContext).setPointerCount(event.pointerCount)
-        }
-        context.touchDownEvent(eventX, eventY, event.eventTime, true)
-    }
-
-    // The last finger lifts soon after the third went down, and the gesture is still on: a tap of
-    // three fingers. Android 13 marks a lift that it cancelled; before that a lift is a lift.
-    private fun endsThreeFingerTap(event: MotionEvent): Boolean {
-        val downTime = threeFingerDownTime ?: return false
-        return event.pointerCount == 1 &&
-            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                (event.flags and MotionEvent.FLAG_CANCELED) == 0) &&
-            event.eventTime - downTime < THREE_FINGER_TAP_THRESHOLD
-    }
-
-    // A finger lifted: its touch ends (cancelled when Android cancelled it), then every touch
-    // context learns how many fingers are left.
-    private fun liftFinger(context: TouchContext, event: MotionEvent, eventX: Int, eventY: Int) {
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                (event.flags and MotionEvent.FLAG_CANCELED) != 0
-        ) {
-            context.cancelTouch()
-        } else {
-            context.touchUpEvent(eventX, eventY, event.eventTime)
-        }
-
-        for (touchContext in touchContextMap) {
-            touchContextEntry(touchContext).setPointerCount(event.pointerCount - 1)
-        }
-    }
-
-    // The first finger lifted and a second one is left: the original secondary touch now becomes
-    // primary.
-    private fun promoteSecondFinger(
-        context: TouchContext,
-        event: MotionEvent,
-        xOffset: Float,
-        yOffset: Float,
-    ) {
-        if (event.actionIndex == 0 && event.pointerCount > 1 && !context.isCancelled) {
-            context.touchDownEvent(
-                (event.getX(1) + xOffset).toInt(),
-                (event.getY(1) + yOffset).toInt(),
-                event.eventTime,
-                false,
-            )
-        }
-    }
-
-    // ACTION_MOVE is special because it always has actionIndex == 0, so the move handlers of all
-    // indexes are called here: the historical samples first, oldest first, then the current values.
-    private fun moveFingers(event: MotionEvent, xOffset: Float, yOffset: Float) {
-        for (i in 0 until event.historySize) {
-            for (aTouchContextMap in touchContextMap) {
-                val touch = touchContextEntry(aTouchContextMap)
-                if (touch.actionIndex < event.pointerCount) {
-                    touch.touchMoveEvent(
-                        (event.getHistoricalX(touch.actionIndex, i) + xOffset).toInt(),
-                        (event.getHistoricalY(touch.actionIndex, i) + yOffset).toInt(),
-                        event.getHistoricalEventTime(i),
-                    )
-                }
-            }
-        }
-
-        for (aTouchContextMap in touchContextMap) {
-            val touch = touchContextEntry(aTouchContextMap)
-            if (touch.actionIndex < event.pointerCount) {
-                touch.touchMoveEvent(
-                    (event.getX(touch.actionIndex) + xOffset).toInt(),
-                    (event.getY(touch.actionIndex) + yOffset).toInt(),
-                    event.eventTime,
-                )
-            }
-        }
-    }
-
-    // The gesture was cancelled or a tap of three fingers ended: every touch ends, no finger is
-    // down and no gesture of three fingers is on.
-    private fun cancelFingers() {
-        threeFingerDownTime = null
-        for (aTouchContext in touchContextMap) {
-            touchContextEntry(aTouchContext).cancelTouch()
-            touchContextEntry(aTouchContext).setPointerCount(0)
-        }
-    }
-
-    // BOREALIS: a finger of the touch screen (the other sources of the pointer class are the mouse
-    // and its kin). True when the event was consumed.
-    private fun handleFingerEvent(view: View?, event: MotionEvent): Boolean {
-        val controllerMode = virtualController?.controllerMode
-        if (
-            controllerMode == VirtualController.ControllerMode.MoveButtons ||
-                controllerMode == VirtualController.ControllerMode.ResizeButtons
-        ) {
-            // Ignore presses when the virtual controller is being configured
-            return true
-        }
-
-        // BOREALIS: the touch mode of the stream session; Off ignores the touch screen
-        val touchMode = TouchContexts.mode(streamSession, prefConfig)
-
-        // BOREALIS: the Native touch mode sends every finger to the host as a touch event, the
-        // third one too, and the code below takes what the host refuses. A tap of three fingers
-        // that opens the keyboard is theirs: a finger that went to the host does not reach it
-        // (stream)
-        return when {
-            touchMode == TouchMode.OFF || hostTookTouch(touchMode, view, event) -> true
-
-            // Special handling for 3 finger gesture
-            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&
-                event.pointerCount == THREE_FINGER_COUNT -> {
-                startThreeFingerGesture(event)
-                true
-            }
-
-            else -> sendToTouchContexts(view, event, touchMode)
-        }
-    }
-
-    // Sends the finger to the touch contexts, which are fetched now: the attempt to send it to
-    // the host can have rebuilt them. False when there is no context for the pointer, or the
-    // action is no touch.
-    private fun sendToTouchContexts(
-        view: View?,
-        event: MotionEvent,
-        touchMode: TouchMode,
-    ): Boolean {
-        // If this is the parent view, we'll offset our coordinates to appear as if they
-        // are relative to the StreamView like our StreamView touch events are.
-        val xOffset: Float
-        val yOffset: Float
-        if (view != streamView && touchMode != TouchMode.TRACKPAD) {
-            xOffset = -streamView.x
-            yOffset = -streamView.y
-        } else {
-            xOffset = 0f
-            yOffset = 0f
-        }
-
-        val actionIndex = event.actionIndex
-
-        val eventX = (event.getX(actionIndex) + xOffset).toInt()
-        val eventY = (event.getY(actionIndex) + yOffset).toInt()
-
-        val context = getTouchContext(actionIndex) ?: return false
-
-        when (event.actionMasked) {
-            MotionEvent.ACTION_POINTER_DOWN -> fingerDown(context, event, eventX, eventY)
-
-            MotionEvent.ACTION_DOWN -> {
-                // A new touch is no part of an earlier gesture of three fingers
-                threeFingerDownTime = null
-                fingerDown(context, event, eventX, eventY)
-            }
-
-            MotionEvent.ACTION_POINTER_UP,
-            MotionEvent.ACTION_UP -> {
-                if (endsThreeFingerTap(event)) {
-                    // This is a 3 finger tap to bring up the keyboard
-                    cancelFingers()
-                    toggleKeyboard()
-                } else {
-                    liftFinger(context, event, eventX, eventY)
-                    promoteSecondFinger(context, event, xOffset, yOffset)
-                }
-            }
-
-            MotionEvent.ACTION_MOVE -> moveFingers(event, xOffset, yOffset)
-
-            MotionEvent.ACTION_CANCEL -> cancelFingers()
-
-            else -> return false
-        }
-        return true
-    }
-
-    // The Java dereferenced the entries of the touch context array without a check: an entry that
-    // was never filled is a NullPointerException at the call.
-    private fun touchContextEntry(entry: TouchContext?): TouchContext {
-        return entry ?: throw NullPointerException("The touch contexts have not been built")
     }
 
     // BOREALIS: releases the host buttons that the mouse holds, and forgets them

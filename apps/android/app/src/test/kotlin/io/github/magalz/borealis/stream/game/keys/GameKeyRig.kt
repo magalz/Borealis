@@ -285,12 +285,13 @@ internal fun GameRig.androidKeyboardShown(shown: Boolean) {
 
 /**
  * An input capture provider that notes what the activity asks of it, in order, in place of the one
- * of the stream view: [onEnable] runs when the capture is asked for, before it is noted, so that a
- * test can look at the activity at that moment.
+ * of the stream view: [onEnable] runs when the capture is asked for and [onDisable] when it is let
+ * go, both before the call is noted, so that a test can look at the activity at that moment.
  */
 internal class RecordingCapture : InputCaptureProvider() {
     val calls = mutableListOf<String>()
     var onEnable: () -> Unit = {}
+    var onDisable: () -> Unit = {}
 
     override fun enableCapture() {
         onEnable()
@@ -299,6 +300,7 @@ internal class RecordingCapture : InputCaptureProvider() {
     }
 
     override fun disableCapture() {
+        onDisable()
         calls += "disableCapture"
         super.disableCapture()
     }

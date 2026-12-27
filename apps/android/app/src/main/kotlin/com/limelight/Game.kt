@@ -82,7 +82,6 @@ import io.github.magalz.borealis.stream.StartStage
 import io.github.magalz.borealis.stream.StreamControls
 import io.github.magalz.borealis.stream.StreamFailures
 import io.github.magalz.borealis.stream.StreamKeyboards
-import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.StreamSession
 import io.github.magalz.borealis.stream.StreamSessionFactory
@@ -144,13 +143,6 @@ class Game :
     private val touchContextMap = arrayOfNulls<TouchContext>(2)
     private var threeFingerDownTime: Long? = null
 
-    // BOREALIS: true once the host refused a touch event; its answer holds for the whole stream
-    // (stream)
-    private var nativeTouchRefused = false
-
-    // BOREALIS: true while a finger that the host took may still be down on the PC (stream)
-    private var nativeTouchDown = false
-
     // STYLUS_DOWN_DEAD_ZONE_DELAY, STYLUS_DOWN_DEAD_ZONE_RADIUS, STYLUS_UP_DEAD_ZONE_DELAY,
     // STYLUS_UP_DEAD_ZONE_RADIUS and THREE_FINGER_TAP_THRESHOLD are in the companion object.
 
@@ -204,6 +196,7 @@ class Game :
     private lateinit var streamDisplay: StreamDisplay
     private lateinit var geometry: PointerGeometry
     private lateinit var stylus: StylusInput
+    private lateinit var nativeTouch: NativeTouch
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -703,6 +696,8 @@ class Game :
         val inputManager = getSystemService(Context.INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(keyboardTranslator, null)
 
+        nativeTouch = NativeTouch(conn, geometry) { streamSession }
+
         // Initialize touch contexts
         // BOREALIS: the contexts of the touch mode the settings start with; the menu can change it
         // (stream)
@@ -760,7 +755,7 @@ class Game :
                 ),
                 heldKeys,
             )
-        streamActions.touchModeChange = ::touchModeChanging
+        streamActions.touchModeChange = nativeTouch::touchModeChanging
         streamSession =
             StreamSessionFactory.create(
                 this,
@@ -1198,7 +1193,7 @@ class Game :
         controllerHandler.setCaptured(true)
         grabbedBeforeCapture = grabbedInput
         // The chrome gets the up of a finger that the host took, so the PC would keep it pressed
-        cancelNativeTouch()
+        nativeTouch.cancelNativeTouch()
         // The PC is never left holding a button. The side buttons are not in this: the ones that
         // went to the PC are released with the grab (cancelSideButtons), and the others, which it
         // never saw, must not get a release
@@ -1817,124 +1812,6 @@ class Game :
         )
     }
 
-    private fun sendTouchEventForPointer(
-        view: View,
-        event: MotionEvent,
-        eventType: Byte,
-        pointerIndex: Int,
-    ): Boolean {
-        // BOREALIS: before the first layout the stream view has no size to place the touch on
-        if (!geometry.streamViewHasSize()) return true
-        val normalizedCoords = geometry.getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
-        val normalizedContactArea = geometry.getStreamViewNormalizedContactArea(event, pointerIndex)
-        return conn.sendTouchEvent(
-            eventType,
-            event.getPointerId(pointerIndex),
-            normalizedCoords[0],
-            normalizedCoords[1],
-            geometry.getPressureOrDistance(event, pointerIndex),
-            normalizedContactArea[0],
-            normalizedContactArea[1],
-            geometry.getRotationDegrees(event, pointerIndex),
-        ) != MoonBridge.LI_ERR_UNSUPPORTED
-    }
-
-    // BOREALIS: sends the fingers to the host as touch events (the Native touch mode). False when
-    // the touch contexts take the event: it is no touch of a finger, the host refused it before
-    // (nativeTouchRefused) or refuses it now, which puts the session in Direct (stream)
-    private fun trySendTouchEvent(view: View, event: MotionEvent): Boolean {
-        val eventType = geometry.getLiTouchTypeFromEvent(event)
-        if (nativeTouchRefused || eventType < 0) {
-            return false
-        }
-
-        val taken = sendTouchEvents(view, event, eventType)
-        if (taken) {
-            noteNativeTouch(event)
-        } else {
-            fallBackToDirectTouch()
-        }
-        return taken
-    }
-
-    // BOREALIS: a finger that the host took is down until its up or cancel (stream)
-    private fun noteNativeTouch(event: MotionEvent) {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN -> nativeTouchDown = true
-
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> nativeTouchDown = false
-        }
-    }
-
-    // BOREALIS: the host takes no touch events (LI_ERR_UNSUPPORTED). What a host supports does not
-    // change during a stream, so the session goes to Direct for the rest of it, where the pen
-    // events ask the host again each time (stream)
-    private fun fallBackToDirectTouch() {
-        nativeTouchRefused = true
-        // A host that refused took no finger: nothing to cancel when the mode changes
-        nativeTouchDown = false
-        BorealisLog.i(LogTag.INPUT, "the host takes no touch events, the touch mode is direct")
-        showDirectTouch()
-    }
-
-    // BOREALIS: Direct stands for the Native that the host refused, and the notice says so (stream)
-    private fun showDirectTouch() {
-        streamSession.setTouchMode(TouchMode.DIRECT)
-        streamSession.notify(StreamNotice.NativeTouchRefused)
-    }
-
-    // BOREALIS: cancels the finger the host took, once, when its up can no longer come (stream)
-    private fun cancelNativeTouch() {
-        if (!nativeTouchDown) return
-        nativeTouchDown = false
-        sendCancelAllTouches()
-    }
-
-    // BOREALIS: asked before the contexts change; false for a Native that was refused, which is
-    // Direct again (stream)
-    private fun touchModeChanging(mode: TouchMode): Boolean {
-        val refused = mode == TouchMode.NATIVE && nativeTouchRefused
-        if (mode != TouchMode.NATIVE) cancelNativeTouch()
-        if (refused) showDirectTouch()
-        return !refused
-    }
-
-    private fun sendCancelAllTouches(): Int =
-        conn.sendTouchEvent(
-            MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
-            0,
-            0f,
-            0f,
-            0f,
-            0f,
-            0f,
-            MoonBridge.LI_ROT_UNKNOWN,
-        )
-
-    // Sends each pointer of a move to the host, in index order, and stops at the first that the
-    // host refuses (false).
-    private fun sendTouchMove(view: View, event: MotionEvent, eventType: Byte): Boolean {
-        for (i in 0 until event.pointerCount) {
-            if (!sendTouchEventForPointer(view, event, eventType, i)) {
-                return false
-            }
-        }
-        return true
-    }
-
-    // True when the host took the event, false when it answered that touch is not supported.
-    private fun sendTouchEvents(view: View, event: MotionEvent, eventType: Byte): Boolean =
-        when (event.actionMasked) {
-            // Move events may impact all active pointers
-            MotionEvent.ACTION_MOVE -> sendTouchMove(view, event, eventType)
-            // Cancel impacts all active pointers
-            MotionEvent.ACTION_CANCEL -> sendCancelAllTouches() != MoonBridge.LI_ERR_UNSUPPORTED
-            // Up, Down, and Hover events are specific to the action index
-            else -> sendTouchEventForPointer(view, event, eventType, event.actionIndex)
-        }
-
     // Always update the position before sending any button events. If we're dealing with a stylus
     // without hover support, our position might be significantly different than before.
     // True when the host took the event as a pen event: nothing else is sent for it.
@@ -2237,11 +2114,6 @@ class Game :
         return routeMotionEvent(view, event)
     }
 
-    // BOREALIS: whether the Native touch mode sends this finger to the host as a touch event and
-    // the host takes it; a host that refuses puts the session in Direct (stream)
-    private fun hostTookTouch(touchMode: TouchMode, view: View?, event: MotionEvent): Boolean =
-        touchMode == TouchMode.NATIVE && view != null && trySendTouchEvent(view, event)
-
     // Three fingers are down: notes when, and cancels the first and second touches to avoid
     // erroneous events
     private fun startThreeFingerGesture(event: MotionEvent) {
@@ -2363,7 +2235,7 @@ class Game :
         // that opens the keyboard is theirs: a finger that went to the host does not reach it
         // (stream)
         return when {
-            touchMode == TouchMode.OFF || hostTookTouch(touchMode, view, event) -> true
+            touchMode == TouchMode.OFF || nativeTouch.hostTookTouch(touchMode, view, event) -> true
 
             // Special handling for 3 finger gesture
             event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&

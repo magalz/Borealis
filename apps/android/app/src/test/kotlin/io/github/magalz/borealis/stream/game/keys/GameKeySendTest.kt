@@ -276,11 +276,14 @@ internal class GameKeySendTest : GameTestBase() {
         val notACodePoint = Character.MAX_CODE_POINT + 1
         val spec = KeySpec(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_AT, unicode = notACodePoint)
 
-        val pressed = rig.game.handleKeyDown(keyboardKey(spec))
-        val released = rig.game.handleKeyUp(keyboardKey(spec.copy(action = KeyEvent.ACTION_UP)))
+        val answers = runCatching {
+            val pressed = rig.game.handleKeyDown(keyboardKey(spec))
+            val up = keyboardKey(spec.copy(action = KeyEvent.ACTION_UP))
+            pressed to rig.game.handleKeyUp(up)
+        }
 
-        assertThat(pressed).isFalse()
-        assertThat(released).isFalse()
+        assertThat(answers.exceptionOrNull()).isNull()
+        assertThat(answers.getOrNull()).isEqualTo(false to false)
         assertThat(sentCalls()).isEmpty()
     }
 

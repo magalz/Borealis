@@ -85,9 +85,12 @@ internal class GameCreateTest : GameTestBase() {
     fun `an activity without an app id takes the loss of the window focus and is destroyed`() {
         rig.create(GameIntent(appId = null))
 
-        rig.game.onWindowFocusChanged(false)
-        rig.destroyActivity()
+        val calls = runCatching {
+            rig.game.onWindowFocusChanged(false)
+            rig.destroyActivity()
+        }
 
+        assertThat(calls.exceptionOrNull()).isNull()
         assertThat(rig.game.isDestroyed).isTrue()
     }
 

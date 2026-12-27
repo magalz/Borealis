@@ -99,12 +99,9 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
-import kotlin.math.sin
 import kotlin.math.sqrt
 
 // LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
@@ -205,6 +202,7 @@ class Game :
     private lateinit var app: NvApp
     private lateinit var streamAudio: StreamAudio
     private lateinit var streamDisplay: StreamDisplay
+    private lateinit var geometry: PointerGeometry
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -301,12 +299,10 @@ class Game :
         private const val THREE_FINGER_COUNT = 3
         private const val SAMSUNG_DEX_MOUSE_SOURCE = 12290
         private const val HIGH_RES_SCROLL_UNIT = 120
-        private const val FULL_CIRCLE_DEGREES = 360
         private const val VIRTUAL_KEY_MASK = 0xFF
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
-        private const val QUARTER_TURN_DIVISOR = 4
         private const val HIDE_UI_AFTER_MULTI_WINDOW_MS = 50
         private const val HIDE_UI_AFTER_CONNECT_MS = 1000
         private const val HIDE_UI_AFTER_UI_CHANGE_MS = 2000
@@ -421,6 +417,7 @@ class Game :
     private fun bindStreamViews() {
         // Listen for non-touch events on the game surface
         streamView = findViewById(R.id.surfaceView)
+        geometry = PointerGeometry(streamView)
         streamView.setOnGenericMotionListener(this)
         streamView.setOnKeyListener(this)
         streamView.setInputCallbacks(this)
@@ -1818,184 +1815,6 @@ class Game :
         )
     }
 
-    private fun getLiTouchTypeFromEvent(event: MotionEvent): Byte {
-        return when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN -> MoonBridge.LI_TOUCH_EVENT_DOWN
-
-            MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_POINTER_UP -> {
-                if ((event.flags and MotionEvent.FLAG_CANCELED) != 0) {
-                    MoonBridge.LI_TOUCH_EVENT_CANCEL
-                } else {
-                    MoonBridge.LI_TOUCH_EVENT_UP
-                }
-            }
-
-            MotionEvent.ACTION_MOVE -> MoonBridge.LI_TOUCH_EVENT_MOVE
-
-            // ACTION_CANCEL applies to *all* pointers in the gesture, so it maps to CANCEL_ALL
-            // rather than CANCEL. For a single pointer cancellation, that's indicated via
-            // FLAG_CANCELED on a ACTION_POINTER_UP.
-            // https://developer.android.com/develop/ui/views/touch-and-input/gestures/multi
-            MotionEvent.ACTION_CANCEL -> MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL
-
-            MotionEvent.ACTION_HOVER_ENTER,
-            MotionEvent.ACTION_HOVER_MOVE -> MoonBridge.LI_TOUCH_EVENT_HOVER
-
-            MotionEvent.ACTION_HOVER_EXIT -> MoonBridge.LI_TOUCH_EVENT_HOVER_LEAVE
-
-            MotionEvent.ACTION_BUTTON_PRESS,
-            MotionEvent.ACTION_BUTTON_RELEASE -> MoonBridge.LI_TOUCH_EVENT_BUTTON_ONLY
-
-            else -> -1
-        }
-    }
-
-    private fun streamViewHasSize(): Boolean = streamView.width > 0 && streamView.height > 0
-
-    private fun getStreamViewRelativeNormalizedXY(
-        view: View,
-        event: MotionEvent,
-        pointerIndex: Int,
-    ): FloatArray {
-        var normalizedX = event.getX(pointerIndex)
-        var normalizedY = event.getY(pointerIndex)
-
-        // For the containing background view, we must subtract the origin
-        // of the StreamView to get video-relative coordinates.
-        if (view != streamView) {
-            normalizedX -= streamView.x
-            normalizedY -= streamView.y
-        }
-
-        normalizedX = max(normalizedX, 0.0f)
-        normalizedY = max(normalizedY, 0.0f)
-
-        normalizedX = min(normalizedX, streamView.width.toFloat())
-        normalizedY = min(normalizedY, streamView.height.toFloat())
-
-        normalizedX /= streamView.width
-        normalizedY /= streamView.height
-
-        return floatArrayOf(normalizedX, normalizedY)
-    }
-
-    private fun normalizeValueInRange(value: Float, range: InputDevice.MotionRange): Float {
-        return (value - range.min) / range.range
-    }
-
-    private fun getPressureOrDistance(event: MotionEvent, pointerIndex: Int): Float {
-        val dev = event.device
-        when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER,
-            MotionEvent.ACTION_HOVER_MOVE,
-            MotionEvent.ACTION_HOVER_EXIT -> {
-                // Hover events report distance
-                if (dev != null) {
-                    val distanceRange = dev.getMotionRange(MotionEvent.AXIS_DISTANCE, event.source)
-                    if (distanceRange != null) {
-                        return normalizeValueInRange(
-                            event.getAxisValue(MotionEvent.AXIS_DISTANCE, pointerIndex),
-                            distanceRange,
-                        )
-                    }
-                }
-                return 0.0f
-            }
-
-            // Other events report pressure
-            else -> return event.getPressure(pointerIndex)
-        }
-    }
-
-    private fun getRotationDegrees(event: MotionEvent, pointerIndex: Int): Short {
-        val dev = event.device
-        if (dev != null) {
-            if (dev.getMotionRange(MotionEvent.AXIS_ORIENTATION, event.source) != null) {
-                var rotationDegrees =
-                    Math.toDegrees(event.getOrientation(pointerIndex).toDouble()).toInt().toShort()
-                if (rotationDegrees < 0) {
-                    rotationDegrees = (rotationDegrees + FULL_CIRCLE_DEGREES).toShort()
-                }
-                return rotationDegrees
-            }
-        }
-        return MoonBridge.LI_ROT_UNKNOWN
-    }
-
-    private fun polarToCartesian(r: Float, theta: Float): FloatArray {
-        return floatArrayOf(
-            (r * cos(theta.toDouble())).toFloat(),
-            (r * sin(theta.toDouble())).toFloat(),
-        )
-    }
-
-    private fun cartesianToR(point: FloatArray): Float {
-        return sqrt(point[0].toDouble().pow(2) + point[1].toDouble().pow(2)).toFloat()
-    }
-
-    private fun getStreamViewNormalizedContactArea(
-        event: MotionEvent,
-        pointerIndex: Int,
-    ): FloatArray {
-        val orientation: Float
-
-        // If the orientation is unknown, we'll just assume it's at a 45 degree angle and scale it
-        // by X and Y scaling factors evenly.
-        if (
-            event.device == null ||
-                event.device.getMotionRange(MotionEvent.AXIS_ORIENTATION, event.source) == null
-        ) {
-            orientation = (Math.PI / QUARTER_TURN_DIVISOR).toFloat()
-        } else {
-            orientation = event.getOrientation(pointerIndex)
-        }
-
-        val contactAreaMajor: Float
-        val contactAreaMinor: Float
-        when (event.actionMasked) {
-            // Hover events report the tool size
-            MotionEvent.ACTION_HOVER_ENTER,
-            MotionEvent.ACTION_HOVER_MOVE,
-            MotionEvent.ACTION_HOVER_EXIT -> {
-                contactAreaMajor = event.getToolMajor(pointerIndex)
-                contactAreaMinor = event.getToolMinor(pointerIndex)
-            }
-
-            // Other events report contact area
-            else -> {
-                contactAreaMajor = event.getTouchMajor(pointerIndex)
-                contactAreaMinor = event.getTouchMinor(pointerIndex)
-            }
-        }
-
-        // The contact area major axis is parallel to the orientation, so we simply convert
-        // polar to cartesian coordinates using the orientation as theta.
-        val contactAreaMajorCartesian = polarToCartesian(contactAreaMajor, orientation)
-
-        // The contact area minor axis is perpendicular to the contact area major axis (and thus
-        // the orientation), so rotate the orientation angle by 90 degrees.
-        val contactAreaMinorCartesian =
-            polarToCartesian(contactAreaMinor, (orientation + (Math.PI / 2)).toFloat())
-
-        // Normalize the contact area to the stream view size
-        contactAreaMajorCartesian[0] =
-            min(abs(contactAreaMajorCartesian[0]), streamView.width.toFloat()) / streamView.width
-        contactAreaMinorCartesian[0] =
-            min(abs(contactAreaMinorCartesian[0]), streamView.width.toFloat()) / streamView.width
-        contactAreaMajorCartesian[1] =
-            min(abs(contactAreaMajorCartesian[1]), streamView.height.toFloat()) / streamView.height
-        contactAreaMinorCartesian[1] =
-            min(abs(contactAreaMinorCartesian[1]), streamView.height.toFloat()) / streamView.height
-
-        // Convert the normalized values back into polar coordinates
-        return floatArrayOf(
-            cartesianToR(contactAreaMajorCartesian),
-            cartesianToR(contactAreaMinorCartesian),
-        )
-    }
-
     private fun sendPenEventForPointer(
         view: View,
         event: MotionEvent,
@@ -2004,7 +1823,7 @@ class Game :
         pointerIndex: Int,
     ): Boolean {
         // BOREALIS: before the first layout the stream view has no size to place the pen on
-        if (!streamViewHasSize()) return true
+        if (!geometry.streamViewHasSize()) return true
         var penButtons: Byte = 0
         if ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
             penButtons = (penButtons.toInt() or MoonBridge.LI_PEN_BUTTON_PRIMARY.toInt()).toByte()
@@ -2026,18 +1845,18 @@ class Game :
             }
         }
 
-        val normalizedCoords = getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
-        val normalizedContactArea = getStreamViewNormalizedContactArea(event, pointerIndex)
+        val normalizedCoords = geometry.getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
+        val normalizedContactArea = geometry.getStreamViewNormalizedContactArea(event, pointerIndex)
         return conn.sendPenEvent(
             eventType,
             toolType,
             penButtons,
             normalizedCoords[0],
             normalizedCoords[1],
-            getPressureOrDistance(event, pointerIndex),
+            geometry.getPressureOrDistance(event, pointerIndex),
             normalizedContactArea[0],
             normalizedContactArea[1],
-            getRotationDegrees(event, pointerIndex),
+            geometry.getRotationDegrees(event, pointerIndex),
             tiltDegrees,
         ) != MoonBridge.LI_ERR_UNSUPPORTED
     }
@@ -2073,7 +1892,7 @@ class Game :
     }
 
     private fun trySendPenEvent(view: View, event: MotionEvent): Boolean {
-        val eventType = getLiTouchTypeFromEvent(event)
+        val eventType = geometry.getLiTouchTypeFromEvent(event)
         if (eventType < 0) {
             return false
         }
@@ -2112,18 +1931,18 @@ class Game :
         pointerIndex: Int,
     ): Boolean {
         // BOREALIS: before the first layout the stream view has no size to place the touch on
-        if (!streamViewHasSize()) return true
-        val normalizedCoords = getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
-        val normalizedContactArea = getStreamViewNormalizedContactArea(event, pointerIndex)
+        if (!geometry.streamViewHasSize()) return true
+        val normalizedCoords = geometry.getStreamViewRelativeNormalizedXY(view, event, pointerIndex)
+        val normalizedContactArea = geometry.getStreamViewNormalizedContactArea(event, pointerIndex)
         return conn.sendTouchEvent(
             eventType,
             event.getPointerId(pointerIndex),
             normalizedCoords[0],
             normalizedCoords[1],
-            getPressureOrDistance(event, pointerIndex),
+            geometry.getPressureOrDistance(event, pointerIndex),
             normalizedContactArea[0],
             normalizedContactArea[1],
-            getRotationDegrees(event, pointerIndex),
+            geometry.getRotationDegrees(event, pointerIndex),
         ) != MoonBridge.LI_ERR_UNSUPPORTED
     }
 
@@ -2131,7 +1950,7 @@ class Game :
     // the touch contexts take the event: it is no touch of a finger, the host refused it before
     // (nativeTouchRefused) or refuses it now, which puts the session in Direct (stream)
     private fun trySendTouchEvent(view: View, event: MotionEvent): Boolean {
-        val eventType = getLiTouchTypeFromEvent(event)
+        val eventType = geometry.getLiTouchTypeFromEvent(event)
         if (nativeTouchRefused || eventType < 0) {
             return false
         }

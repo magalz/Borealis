@@ -10,7 +10,6 @@ import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamSession
 import io.github.magalz.borealis.stream.SurroundLayout
 
-// Where the sound of this stream goes and what the viewer is told about it.
 internal class StreamAudio(
     // BOREALIS: where the audio goes; while the stream runs it tells when that moves to a Bluetooth
     // output (audio)

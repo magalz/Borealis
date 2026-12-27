@@ -6,8 +6,6 @@ import android.widget.TextView
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.PreferenceConfiguration
 
-// The text over the stream that warns of a poor connection, and whether picture in picture hides
-// it.
 internal class ConnectionWarning(
     private val activity: Activity,
     private val prefConfig: PreferenceConfiguration,

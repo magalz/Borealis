@@ -123,6 +123,17 @@ internal class ThreeFingerTest : MotionTestBase() {
     }
 
     @Test
+    fun `a gesture that Android cancelled is over, and a lift right after it opens nothing`() {
+        streaming()
+        touch(thirdFingerDown(TIME))
+        touch(fingerEvent(MotionEvent.ACTION_CANCEL, three) { eventTime = TIME + 50 })
+
+        touch(lastFingerUp(TIME + 100))
+
+        assertThat(panel()).isEqualTo(Panel.NONE)
+    }
+
+    @Test
     fun `a touch screen that is off does not take the gesture`() {
         streaming()
         rig.session.setTouchMode(TouchMode.OFF)

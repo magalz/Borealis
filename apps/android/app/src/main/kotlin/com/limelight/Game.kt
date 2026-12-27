@@ -424,6 +424,10 @@ class Game :
         // Enter landscape unless we're on a square screen
         setPreferredOrientationForCurrentDisplay()
 
+        fitPictureUnderCutout()
+    }
+
+    private fun fitPictureUnderCutout() {
         if (
             prefConfig.stretchVideo ||
                 shouldIgnoreInsetsForResolution(prefConfig.width, prefConfig.height)
@@ -3642,9 +3646,13 @@ class Game :
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        val desiredFrameRate: Float
-
         surfaceCreated = true
+
+        setUpSurface(holder)
+    }
+
+    private fun setUpSurface(holder: SurfaceHolder) {
+        val desiredFrameRate: Float
 
         // Android will pick the lowest matching refresh rate for a given frame rate value, so we
         // want to report the true FPS value if refresh rate reduction is enabled. We also report

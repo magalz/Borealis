@@ -21,7 +21,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Rational
 import android.view.InputDevice
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -53,7 +52,6 @@ import com.limelight.nvstream.StreamConfiguration
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
-import com.limelight.nvstream.input.KeyboardPacket
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.GlPreferences
 import com.limelight.preferences.PreferenceConfiguration
@@ -162,6 +160,7 @@ class Game :
     private lateinit var fingerTouch: FingerTouch
     private lateinit var grab: InputGrab
     private lateinit var chords: KeyChords
+    private lateinit var keyboard: KeyboardInput
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private lateinit var streamView: StreamView
@@ -226,7 +225,6 @@ class Game :
         internal const val STOP_THREAD_NAME = "Borealis stream stop"
 
         // The named values of numbers that the Java wrote inline.
-        private const val VIRTUAL_KEY_MASK = 0xFF
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
@@ -634,6 +632,7 @@ class Game :
 
         val inputManager = getSystemService(Context.INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(keyboardTranslator, null)
+        keyboard = KeyboardInput(conn, keyboardTranslator, heldKeys, chords, grab)
 
         nativeTouch = NativeTouch(conn, geometry) { streamSession }
         fingerTouch =
@@ -1137,13 +1136,6 @@ class Game :
             if (down) controllerHandler.handleButtonDown(event)
             else controllerHandler.handleButtonUp(event)
 
-    // Make sure it has a valid Unicode representation and it's not a dead character (which we
-    // don't support): then it can be sent as UTF-8 text.
-    private fun isTextChar(unicodeChar: Int): Boolean =
-        (unicodeChar and KeyCharacterMap.COMBINING_ACCENT) == 0 &&
-            (unicodeChar and KeyCharacterMap.COMBINING_ACCENT_MASK) != 0 &&
-            Character.isValidCodePoint(unicodeChar)
-
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         // BOREALIS: the hardware Escape key acts as Back while the chrome is modal
         if (chromeInput.actsAsBack(event)) return true
@@ -1158,56 +1150,7 @@ class Game :
         // the right mouse button is held down, so we ignore those.
         if (sideButtons.handleMouseSideKey(event, down = true) || padTookKey(event, down = true))
             return true
-        return keyDownForHost(event)
-    }
-
-    // A key down that no pad took: the special keys, then the host as a key or as text. Returns
-    // whether the key was handled.
-    private fun keyDownForHost(event: KeyEvent): Boolean {
-        // Let this method take duplicate key down events
-        if (chords.handleSpecialKeys(event.keyCode, true, event.repeatCount > 0)) {
-            return true
-        }
-
-        // Pass through keyboard input if we're not grabbing
-        if (!grab.grabbedInput) {
-            return false
-        }
-
-        // We'll send it as a raw key event if we have a key mapping, otherwise we'll send it
-        // as UTF-8 text (if it's a printable character).
-        val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
-        return if (translated.toInt() == 0) {
-            keyDownAsText(event)
-        } else {
-            sendKeyDown(event, translated)
-            true
-        }
-    }
-
-    // NB: We need to be sure this happens before the repeatCount check because UTF-8 events
-    // don't auto-repeat on the host side.
-    private fun keyDownAsText(event: KeyEvent): Boolean {
-        val unicodeChar = event.unicodeChar
-        if (!isTextChar(unicodeChar)) return false
-        // BOREALIS: the whole code point, as a surrogate pair outside the basic plane
-        conn.sendUtf8Text(String(Character.toChars(unicodeChar)))
-        return true
-    }
-
-    private fun sendKeyDown(event: KeyEvent, translated: Short) {
-        // Eat repeat down events
-        if (event.repeatCount > 0) return
-
-        conn.sendKeyboardInput(
-            translated,
-            KeyboardPacket.KEY_DOWN,
-            chords.getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
-        )
-        // BOREALIS: keys held down are released when the chrome takes the input
-        heldKeys.down(translated.toInt() and VIRTUAL_KEY_MASK)
+        return keyboard.keyDownForHost(event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -1226,42 +1169,7 @@ class Game :
         // create as a result of a right-click.
         if (sideButtons.handleMouseSideKey(event, down = false) || padTookKey(event, down = false))
             return true
-        return keyUpForHost(event)
-    }
-
-    // A key up that no pad took: the special keys, then the host as a key. Returns whether the key
-    // was handled.
-    private fun keyUpForHost(event: KeyEvent): Boolean {
-        if (chords.handleSpecialKeys(event.keyCode, false, false)) {
-            return true
-        }
-
-        // Pass through keyboard input if we're not grabbing
-        if (!grab.grabbedInput) {
-            return false
-        }
-
-        val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
-        return if (translated.toInt() == 0) {
-            // If we sent this event as UTF-8 on key down, also report that it was handled
-            // when we get the key up event for it.
-            isTextChar(event.unicodeChar)
-        } else {
-            sendKeyUp(event, translated)
-            true
-        }
-    }
-
-    private fun sendKeyUp(event: KeyEvent, translated: Short) {
-        conn.sendKeyboardInput(
-            translated,
-            KeyboardPacket.KEY_UP,
-            chords.getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
-        )
-        // BOREALIS: keys held down are released when the chrome takes the input
-        heldKeys.up(translated.toInt() and VIRTUAL_KEY_MASK)
+        return keyboard.keyUpForHost(event)
     }
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
@@ -1271,26 +1179,7 @@ class Game :
     private fun handleKeyMultiple(event: KeyEvent): Boolean {
         // BOREALIS: the chrome takes the keys while it is modal
         if (chromeInput.toChrome(event)) return false
-        return textForHost(event)
-    }
-
-    private fun textForHost(event: KeyEvent): Boolean {
-        // We can receive keys from a software keyboard that don't correspond to any existing
-        // KEYCODE value. Android will give those to us as an ACTION_MULTIPLE KeyEvent.
-        //
-        // Despite the fact that the Android docs say this is unused since API level 29, these
-        // events are still sent as of Android 13 for the above case.
-        //
-        // For other cases of ACTION_MULTIPLE, we will not report those as handled so hopefully
-        // they will be passed to us again as regular singular key events.
-        // Kept (BORE-183): no other call gives the text of an event that has no key code.
-        @Suppress("DEPRECATION") val characters = event.characters
-        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || characters == null) {
-            return false
-        }
-
-        conn.sendUtf8Text(characters)
-        return true
+        return keyboard.textForHost(event)
     }
 
     fun toggleKeyboard() {

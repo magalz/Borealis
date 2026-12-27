@@ -1198,10 +1198,8 @@ class Game :
         // The PC is never left holding a button. The side buttons are not in this: the ones that
         // went to the PC are released with the grab (cancelSideButtons), and the others, which it
         // never saw, must not get a release
-        streamActions.releaseHeldInput(
-            lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
-        )
-        lastButtonState = 0
+        streamActions.releaseHeldInput(heldButtons)
+        forgetButtons()
         // A modifier that comes up while the chrome has the keys is never seen here
         modifierFlags = 0
         specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
@@ -1209,6 +1207,13 @@ class Game :
         // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
         keysEatenByChord.clear()
         setInputGrabState(false)
+    }
+
+    private val heldButtons: Int
+        get() = lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
+
+    private fun forgetButtons() {
+        lastButtonState = 0
     }
 
     // BOREALIS: the chrome gives the input back: capture the pointer again once the stream is up,
@@ -1250,11 +1255,15 @@ class Game :
     // release of a button may never be seen. A pulse that waited for the other button is dropped,
     // and a button that the PC has down is released (stream)
     private fun cancelSideButtons() {
+        cancel()
+        lastButtonState =
+            lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
+    }
+
+    private fun cancel() {
         window.decorView.removeCallbacks(openMenuFromBackHold)
         sideBack.cancel()
         sideForward.cancel()
-        lastButtonState =
-            lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
     }
 
     // BOREALIS: Back or Forward of the mouse went down, at [eventTime]. The result is true when it

@@ -12,7 +12,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * The display mode choice of `Game.prepareDisplayForRendering` on an Android that has no
+ * The display mode choice of `StreamDisplay.prepareDisplayForRendering` on an Android that has no
  * `Surface.setFrameRate` to leave a refresh rate change to. Every other `Game` test runs at the
  * level of `robolectric.properties`.
  */

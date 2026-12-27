@@ -21,7 +21,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Rational
 import android.view.InputDevice
-import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -53,7 +52,6 @@ import com.limelight.nvstream.StreamConfiguration
 import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
-import com.limelight.nvstream.input.KeyboardPacket
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.GlPreferences
 import com.limelight.preferences.PreferenceConfiguration
@@ -68,7 +66,6 @@ import io.github.magalz.borealis.host.launch.ConflictChoice
 import io.github.magalz.borealis.host.launch.SessionAudit
 import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
-import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
 import io.github.magalz.borealis.stream.AudioOutputs
 import io.github.magalz.borealis.stream.ChromeMode
@@ -161,17 +158,11 @@ class Game :
     private lateinit var mouse: MouseInput
     private lateinit var nativeTouch: NativeTouch
     private lateinit var fingerTouch: FingerTouch
+    private lateinit var grab: InputGrab
+    private lateinit var chords: KeyChords
+    private lateinit var keyboard: KeyboardInput
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
-    private var modifierFlags = 0
-    private var grabbedInput = true
-    // BOREALIS: whether the input was grabbed when the chrome took it
-    private var grabbedBeforeCapture = true
-    private var cursorVisible = false
-    private var waitingForAllModifiersUp = false
-    private var specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-    // BOREALIS: keys whose key down a waiting chord ate, so their key up is eaten too
-    private val keysEatenByChord = mutableSetOf<Int>()
     private lateinit var streamView: StreamView
 
     private lateinit var connectionWarning: ConnectionWarning
@@ -233,21 +224,13 @@ class Game :
 
         internal const val STOP_THREAD_NAME = "Borealis stream stop"
 
-        // The modifiers that start the chords of the client: Ctrl, Alt and Shift
-        private const val CHORD_MODIFIERS =
-            KeyboardPacket.MODIFIER_CTRL.toInt() or
-                KeyboardPacket.MODIFIER_ALT.toInt() or
-                KeyboardPacket.MODIFIER_SHIFT.toInt()
-
         // The named values of numbers that the Java wrote inline.
-        private const val VIRTUAL_KEY_MASK = 0xFF
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
         private const val HIDE_UI_AFTER_MULTI_WINDOW_MS = 50
         private const val HIDE_UI_AFTER_CONNECT_MS = 1000
         private const val HIDE_UI_AFTER_UI_CHANGE_MS = 2000
-        private const val TOGGLE_GRAB_DELAY_MS = 250L
         private const val INPUT_GRAB_DELAY_MS = 500L
     }
 
@@ -399,6 +382,8 @@ class Game :
             ) {
                 streamSession
             }
+        grab = InputGrab(this, { inputCaptureProvider }, mouse, ::currentChromeMode)
+        chords = KeyChords({ streamSession }, grab)
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
             handleMotionEvent(view, motionEvent)
@@ -647,6 +632,7 @@ class Game :
 
         val inputManager = getSystemService(Context.INPUT_SERVICE) as InputManager
         inputManager.registerInputDeviceListener(keyboardTranslator, null)
+        keyboard = KeyboardInput(conn, keyboardTranslator, heldKeys, chords, grab)
 
         nativeTouch = NativeTouch(conn, geometry) { streamSession }
         fingerTouch =
@@ -896,45 +882,6 @@ class Game :
         }
     }
 
-    private fun setMetaKeyCaptureState(enabled: Boolean) {
-        // Android has native keyboard capture support starting in API 36.1
-        if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
-                Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
-        ) {
-            val windowLayoutParams = window.attributes
-            windowLayoutParams.setKeyboardCaptureEnabled(enabled)
-            window.attributes = windowLayoutParams
-        } else {
-            // This uses custom APIs present on some Samsung devices to allow capture of
-            // meta key events while streaming.
-            try {
-                val semWindowManager = Class.forName("com.samsung.android.view.SemWindowManager")
-                val getInstanceMethod = semWindowManager.getMethod("getInstance")
-                val manager = getInstanceMethod.invoke(null)
-
-                if (manager != null) {
-                    val requestMetaKeyEventMethod =
-                        semWindowManager.getDeclaredMethod(
-                            "requestMetaKeyEvent",
-                            ComponentName::class.java,
-                            java.lang.Boolean.TYPE,
-                        )
-                    requestMetaKeyEventMethod.invoke(manager, this.componentName, enabled)
-                } else {
-                    LimeLog.warning("SemWindowManager.getInstance() returned null")
-                }
-            } catch (ignored: ClassNotFoundException) {} catch (e: ReflectiveOperationException) {
-                BorealisLog.log(
-                    LogLevel.DEBUG,
-                    LogTag.APP,
-                    "Cannot change the capture of the meta keys.",
-                    throwable = e,
-                )
-            }
-        }
-    }
-
     // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
     // picture-in-picture, so every exception is eaten and recorded.
     @Suppress("TooGenericExceptionCaught")
@@ -971,11 +918,8 @@ class Game :
 
         // We can't guarantee the state of modifiers keys which may have
         // lifted while focus was not on us. Clear the modifier state.
-        this.modifierFlags = 0
         // BOREALIS: and drop a chord that waits for them, or the next key would do it
-        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-        waitingForAllModifiersUp = false
-        keysEatenByChord.clear()
+        chords.reset()
 
         // BOREALIS: the release of a side button of the mouse may come while another window has
         // the focus (stream)
@@ -1097,7 +1041,7 @@ class Game :
             }
 
             // Ungrab input to prevent further input device notifications
-            setInputGrabState(false)
+            grab.setInputGrabState(false)
         }
 
         super.onPause()
@@ -1153,7 +1097,7 @@ class Game :
     private fun chromeCaptured() {
         // The gamepad is zeroed and the game gets nothing from it
         controllerHandler.setCaptured(true)
-        grabbedBeforeCapture = grabbedInput
+        grab.noteBeforeCapture()
         // The chrome gets the up of a finger that the host took, so the PC would keep it pressed
         nativeTouch.cancelNativeTouch()
         // The PC is never left holding a button. The side buttons are not in this: the ones that
@@ -1162,233 +1106,18 @@ class Game :
         streamActions.releaseHeldInput(mouse.heldButtons)
         mouse.forgetButtons()
         // A modifier that comes up while the chrome has the keys is never seen here
-        modifierFlags = 0
-        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-        waitingForAllModifiersUp = false
         // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
-        keysEatenByChord.clear()
-        setInputGrabState(false)
+        chords.reset()
+        grab.setInputGrabState(false)
     }
 
     // BOREALIS: the chrome gives the input back: capture the pointer again once the stream is up,
     // unless the user had released it (Ctrl+Alt+Shift+Z) before the chrome took the input
     private fun chromeReleased() {
         controllerHandler.setCaptured(false)
-        if (connected && grabbedBeforeCapture) {
-            setInputGrabState(true)
+        if (connected && grab.grabbedBeforeCapture) {
+            grab.setInputGrabState(true)
         }
-    }
-
-    private fun setInputGrabState(grab: Boolean) {
-        // BOREALIS: no grab while the chrome is modal
-        if (grab && currentChromeMode() == ChromeMode.MODAL) {
-            return
-        }
-
-        // Grab/ungrab the mouse cursor
-        if (grab) {
-            inputCaptureProvider.enableCapture()
-
-            // Enabling capture may hide the cursor again, so
-            // we will need to show it again.
-            if (cursorVisible) {
-                inputCaptureProvider.showCursor()
-            }
-        } else {
-            inputCaptureProvider.disableCapture()
-            mouse.cancelSideButtons()
-        }
-
-        // Grab/ungrab system keyboard shortcuts
-        setMetaKeyCaptureState(grab)
-
-        grabbedInput = grab
-    }
-
-    private val toggleGrab = Runnable { setInputGrabState(!grabbedInput) }
-
-    // Returns true if the key stroke was consumed
-    private fun handleSpecialKeys(androidKeyCode: Int, down: Boolean, repeat: Boolean): Boolean {
-        val modifierMask = modifierMaskOf(androidKeyCode)
-
-        if (down) {
-            this.modifierFlags = this.modifierFlags or modifierMask
-        } else {
-            this.modifierFlags = this.modifierFlags and modifierMask.inv()
-        }
-
-        // BOREALIS: the host never saw the key down of a key that a waiting chord ate, so its key
-        // up is eaten too
-        val eatenKeyUp = !down && keysEatenByChord.remove(androidKeyCode)
-
-        // A key that goes down again while no chord waits came up without this code seeing it (the
-        // chrome or another window had the keys): its earlier key up is lost, and this key down is
-        // the host's, so its key up is too
-        val chordWaits = waitingForAllModifiersUp || specialKeyCode != KeyEvent.KEYCODE_UNKNOWN
-        if (down && !repeat && !chordWaits) {
-            keysEatenByChord.remove(androidKeyCode)
-        }
-
-        // Handle the special combos on the key up
-        if (chordWaits) {
-            return keyWhileChordWaits(androidKeyCode, down, repeat, eatenKeyUp)
-        }
-
-        // Not a special combo
-        if (!isChordStart(androidKeyCode, down, modifierMask)) {
-            return eatenKeyUp
-        }
-
-        // Ctrl+Alt+Shift is down when a non-modifier key is pressed
-        return when (androidKeyCode) {
-            KeyEvent.KEYCODE_Z,
-            KeyEvent.KEYCODE_Q,
-            KeyEvent.KEYCODE_C,
-            KeyEvent.KEYCODE_M -> {
-                armChord(androidKeyCode)
-                true
-            }
-
-            // This isn't a special combo that we consume on the client side
-            else -> false
-        }
-    }
-
-    // A key event while a chord waits for its modifiers to come up; returns what
-    // handleSpecialKeys returns
-    private fun keyWhileChordWaits(
-        androidKeyCode: Int,
-        down: Boolean,
-        repeat: Boolean,
-        eatenKeyUp: Boolean,
-    ): Boolean {
-        if (specialKeyCode == androidKeyCode) {
-            // If this is a key up for the special key itself, eat that because the host never saw
-            // the original key down (BOREALIS: a key down of it eats its key up too, which may
-            // come after the modifiers)
-            if (down) {
-                keysEatenByChord.add(androidKeyCode)
-            }
-            return true
-        }
-        if (modifierFlags != 0) {
-            // While we're waiting for modifiers to come up, eat all key downs and allow all key
-            // ups to pass (BOREALIS: except those of the keys whose key down was eaten here; a
-            // repeat is of a key whose first key down the host saw)
-            if (down && !repeat) {
-                keysEatenByChord.add(androidKeyCode)
-            }
-            return down || eatenKeyUp
-        }
-
-        // When all modifiers are up, perform the special action
-        runChord()
-
-        // Reset special key state
-        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-        waitingForAllModifiersUp = false
-        return eatenKeyUp
-    }
-
-    private fun runChord() {
-        when (specialKeyCode) {
-            // Toggle input grab
-            KeyEvent.KEYCODE_Z -> {
-                val h = window.decorView.handler
-                if (h != null) {
-                    h.postDelayed(toggleGrab, TOGGLE_GRAB_DELAY_MS)
-                }
-            }
-
-            // Disconnect (BOREALIS: the flow of the menu's Disconnect, with its screen and its
-            // notice, not a finish)
-            KeyEvent.KEYCODE_Q -> streamSession.disconnect()
-
-            // BOREALIS: open the in-game menu
-            KeyEvent.KEYCODE_M -> streamSession.openMenu()
-
-            // Toggle cursor visibility
-            KeyEvent.KEYCODE_C -> {
-                if (!grabbedInput) {
-                    inputCaptureProvider.enableCapture()
-                    grabbedInput = true
-                }
-                cursorVisible = !cursorVisible
-                if (cursorVisible) {
-                    inputCaptureProvider.showCursor()
-                } else {
-                    inputCaptureProvider.hideCursor()
-                }
-            }
-
-            else -> {}
-        }
-    }
-
-    // The bit of the modifier that a key code is a key of, or 0 for any other key
-    private fun modifierMaskOf(keyCode: Int): Int =
-        when (keyCode) {
-            KeyEvent.KEYCODE_CTRL_LEFT,
-            KeyEvent.KEYCODE_CTRL_RIGHT -> KeyboardPacket.MODIFIER_CTRL.toInt()
-            KeyEvent.KEYCODE_SHIFT_LEFT,
-            KeyEvent.KEYCODE_SHIFT_RIGHT -> KeyboardPacket.MODIFIER_SHIFT.toInt()
-            KeyEvent.KEYCODE_ALT_LEFT,
-            KeyEvent.KEYCODE_ALT_RIGHT -> KeyboardPacket.MODIFIER_ALT.toInt()
-            KeyEvent.KEYCODE_META_LEFT,
-            KeyEvent.KEYCODE_META_RIGHT -> KeyboardPacket.MODIFIER_META.toInt()
-            else -> 0
-        }
-
-    // A key down of a non-modifier key while Ctrl, Alt and Shift are held starts a chord
-    private fun isChordStart(androidKeyCode: Int, down: Boolean, modifierMask: Int): Boolean =
-        (modifierFlags and CHORD_MODIFIERS) == CHORD_MODIFIERS &&
-            (down && modifierMask == 0 && androidKeyCode != KeyEvent.KEYCODE_UNKNOWN)
-
-    private fun armChord(code: Int) {
-        // Remember that a special key combo was activated, so we can consume all key events until
-        // the modifiers come up
-        specialKeyCode = code
-        waitingForAllModifiersUp = true
-        // BOREALIS: the host never sees this key down, so its key up is eaten even when it comes
-        // after the modifiers, which end the chord
-        keysEatenByChord.add(code)
-    }
-
-    // We cannot simply use modifierFlags for all key event processing, because
-    // some IMEs will not generate real key events for pressing Shift. Instead
-    // they will simply send key events with isShiftPressed() returning true,
-    // and we will need to send the modifier flag ourselves.
-    private fun getModifierState(event: KeyEvent): Byte {
-        // Start with the global modifier state to ensure we cover the case
-        // detailed in https://github.com/moonlight-stream/moonlight-android/issues/840
-        var modifier = getModifierState()
-        if (event.isShiftPressed) {
-            modifier = (modifier.toInt() or KeyboardPacket.MODIFIER_SHIFT.toInt()).toByte()
-        }
-        if (event.isCtrlPressed) {
-            modifier = (modifier.toInt() or KeyboardPacket.MODIFIER_CTRL.toInt()).toByte()
-        }
-        if (event.isAltPressed) {
-            modifier = (modifier.toInt() or KeyboardPacket.MODIFIER_ALT.toInt()).toByte()
-        }
-        if (event.isMetaPressed) {
-            modifier = (modifier.toInt() or KeyboardPacket.MODIFIER_META.toInt()).toByte()
-        }
-        return applyKeySpecificModifiers(event.keyCode, modifier)
-    }
-
-    private fun applyKeySpecificModifiers(keyCode: Int, modifier: Byte): Byte {
-        var result = modifier
-        if (keyCode == KeyEvent.KEYCODE_PLUS) {
-            // The host protocol has a single US =/+ virtual key, so Android's semantic plus key
-            // needs Shift.
-            result = (result.toInt() or KeyboardPacket.MODIFIER_SHIFT.toInt()).toByte()
-        }
-        return result
-    }
-
-    private fun getModifierState(): Byte {
-        return modifierFlags.toByte()
     }
 
     // Whether the key is left to the chrome, the Android keyboard or the system, not the stream.
@@ -1407,13 +1136,6 @@ class Game :
             if (down) controllerHandler.handleButtonDown(event)
             else controllerHandler.handleButtonUp(event)
 
-    // Make sure it has a valid Unicode representation and it's not a dead character (which we
-    // don't support): then it can be sent as UTF-8 text.
-    private fun isTextChar(unicodeChar: Int): Boolean =
-        (unicodeChar and KeyCharacterMap.COMBINING_ACCENT) == 0 &&
-            (unicodeChar and KeyCharacterMap.COMBINING_ACCENT_MASK) != 0 &&
-            Character.isValidCodePoint(unicodeChar)
-
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         // BOREALIS: the hardware Escape key acts as Back while the chrome is modal
         if (chromeInput.actsAsBack(event)) return true
@@ -1428,56 +1150,7 @@ class Game :
         // the right mouse button is held down, so we ignore those.
         if (sideButtons.handleMouseSideKey(event, down = true) || padTookKey(event, down = true))
             return true
-        return keyDownForHost(event)
-    }
-
-    // A key down that no pad took: the special keys, then the host as a key or as text. Returns
-    // whether the key was handled.
-    private fun keyDownForHost(event: KeyEvent): Boolean {
-        // Let this method take duplicate key down events
-        if (handleSpecialKeys(event.keyCode, true, event.repeatCount > 0)) {
-            return true
-        }
-
-        // Pass through keyboard input if we're not grabbing
-        if (!grabbedInput) {
-            return false
-        }
-
-        // We'll send it as a raw key event if we have a key mapping, otherwise we'll send it
-        // as UTF-8 text (if it's a printable character).
-        val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
-        return if (translated.toInt() == 0) {
-            keyDownAsText(event)
-        } else {
-            sendKeyDown(event, translated)
-            true
-        }
-    }
-
-    // NB: We need to be sure this happens before the repeatCount check because UTF-8 events
-    // don't auto-repeat on the host side.
-    private fun keyDownAsText(event: KeyEvent): Boolean {
-        val unicodeChar = event.unicodeChar
-        if (!isTextChar(unicodeChar)) return false
-        // BOREALIS: the whole code point, as a surrogate pair outside the basic plane
-        conn.sendUtf8Text(String(Character.toChars(unicodeChar)))
-        return true
-    }
-
-    private fun sendKeyDown(event: KeyEvent, translated: Short) {
-        // Eat repeat down events
-        if (event.repeatCount > 0) return
-
-        conn.sendKeyboardInput(
-            translated,
-            KeyboardPacket.KEY_DOWN,
-            getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
-        )
-        // BOREALIS: keys held down are released when the chrome takes the input
-        heldKeys.down(translated.toInt() and VIRTUAL_KEY_MASK)
+        return keyboard.keyDownForHost(event)
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -1496,42 +1169,7 @@ class Game :
         // create as a result of a right-click.
         if (sideButtons.handleMouseSideKey(event, down = false) || padTookKey(event, down = false))
             return true
-        return keyUpForHost(event)
-    }
-
-    // A key up that no pad took: the special keys, then the host as a key. Returns whether the key
-    // was handled.
-    private fun keyUpForHost(event: KeyEvent): Boolean {
-        if (handleSpecialKeys(event.keyCode, false, false)) {
-            return true
-        }
-
-        // Pass through keyboard input if we're not grabbing
-        if (!grabbedInput) {
-            return false
-        }
-
-        val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
-        return if (translated.toInt() == 0) {
-            // If we sent this event as UTF-8 on key down, also report that it was handled
-            // when we get the key up event for it.
-            isTextChar(event.unicodeChar)
-        } else {
-            sendKeyUp(event, translated)
-            true
-        }
-    }
-
-    private fun sendKeyUp(event: KeyEvent, translated: Short) {
-        conn.sendKeyboardInput(
-            translated,
-            KeyboardPacket.KEY_UP,
-            getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
-        )
-        // BOREALIS: keys held down are released when the chrome takes the input
-        heldKeys.up(translated.toInt() and VIRTUAL_KEY_MASK)
+        return keyboard.keyUpForHost(event)
     }
 
     override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
@@ -1541,22 +1179,7 @@ class Game :
     private fun handleKeyMultiple(event: KeyEvent): Boolean {
         // BOREALIS: the chrome takes the keys while it is modal
         if (chromeInput.toChrome(event)) return false
-        // We can receive keys from a software keyboard that don't correspond to any existing
-        // KEYCODE value. Android will give those to us as an ACTION_MULTIPLE KeyEvent.
-        //
-        // Despite the fact that the Android docs say this is unused since API level 29, these
-        // events are still sent as of Android 13 for the above case.
-        //
-        // For other cases of ACTION_MULTIPLE, we will not report those as handled so hopefully
-        // they will be passed to us again as regular singular key events.
-        // Kept (BORE-183): no other call gives the text of an event that has no key code.
-        @Suppress("DEPRECATION") val characters = event.characters
-        if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN || characters == null) {
-            return false
-        }
-
-        conn.sendUtf8Text(characters)
-        return true
+        return keyboard.textForHost(event)
     }
 
     fun toggleKeyboard() {
@@ -1612,7 +1235,7 @@ class Game :
         // BOREALIS: the chrome takes the input while it is modal
         if (chromeInput.toChrome(event)) return false
         // Pass through mouse/touch/joystick input if we're not grabbing
-        if (!grabbedInput) {
+        if (!grab.grabbedInput) {
             return false
         }
         return routeMotionEvent(view, event)
@@ -1906,7 +1529,7 @@ class Game :
         controllerHandler.stop()
 
         // Ungrab input
-        setInputGrabState(false)
+        grab.setInputGrabState(false)
     }
 
     // BOREALIS: the video surface was lost: the picture is gone and nothing else says so. On the
@@ -1986,7 +1609,7 @@ class Game :
             // is too early to capture. We will delay 500 ms to allow
             // the spinner to dismiss before capturing.
             val h = Handler(Looper.getMainLooper())
-            h.postDelayed({ setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
+            h.postDelayed({ grab.setInputGrabState(true) }, INPUT_GRAB_DELAY_MS)
 
             // Keep the display on
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

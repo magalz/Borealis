@@ -104,6 +104,18 @@ internal class MouseSideEdgesTest : MotionTestBase() {
     }
 
     @Test
+    fun `a right button that the Back key holds is let go when the window loses the focus`() {
+        streaming()
+        forgetSent()
+        keyDown(KeyEvent.KEYCODE_BACK)
+        idle(SETTLE_MS)
+
+        rig.game.onWindowFocusChanged(false)
+
+        assertThat(buttonsSent()).containsExactly(press(right), release(right)).inOrder()
+    }
+
+    @Test
     fun `a key of a mouse that is neither Back nor Forward is a key like any other`() {
         streaming()
         forgetSent()

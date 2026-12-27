@@ -35,7 +35,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.annotation.RequiresApi
@@ -78,7 +77,6 @@ import io.github.magalz.borealis.host.video.StreamStartupGuard
 import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
 import io.github.magalz.borealis.logging.LogTag
-import io.github.magalz.borealis.stream.AudioOutput
 import io.github.magalz.borealis.stream.AudioOutputs
 import io.github.magalz.borealis.stream.ChromeMode
 import io.github.magalz.borealis.stream.GameStreamActions
@@ -93,7 +91,6 @@ import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.StreamSession
 import io.github.magalz.borealis.stream.StreamSessionFactory
-import io.github.magalz.borealis.stream.SurroundLayout
 import io.github.magalz.borealis.stream.TouchContexts
 import io.github.magalz.borealis.stream.TouchMode
 import io.github.magalz.borealis.stream.host.HeldKeys
@@ -212,23 +209,7 @@ class Game :
     private var appName: String? = null
     private lateinit var app: NvApp
     private var desiredRefreshRate = 0f
-    // BOREALIS: the configuration that the settings asked for, when the stream asked the host for
-    // stereo because the output has two channels; null when it asked for what the settings say.
-    // Decided at the start; the notices of the stream read it (audio)
-    internal var stereoFallback: MoonBridge.AudioConfiguration? = null
-        private set
-
-    // BOREALIS: the audio went to a Bluetooth output when the stream started (audio)
-    internal var startedOnBluetooth = false
-        private set
-
-    // BOREALIS: the audio goes to a Bluetooth output now. The route listener sets it on the main
-    // thread; the perf sink reads it on the video thread (audio)
-    @Volatile private var audioOnBluetooth = false
-
-    // BOREALIS: where the audio goes; while the stream runs it tells when that moves to a Bluetooth
-    // output (audio)
-    private lateinit var audioOutputs: AudioOutputs
+    private lateinit var streamAudio: StreamAudio
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private var modifierFlags = 0
@@ -248,9 +229,7 @@ class Game :
     private var lastAbsTouchDownX = 0f
     private var lastAbsTouchDownY = 0f
 
-    private var isHidingOverlays = false
-    private lateinit var notificationOverlayView: TextView
-    private var requestedNotificationOverlayVisibility = View.GONE
+    private lateinit var connectionWarning: ConnectionWarning
 
     private lateinit var decoderRenderer: MediaCodecDecoderRenderer
 
@@ -332,7 +311,6 @@ class Game :
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
-        private const val SLOW_CONNECTION_BITRATE_KBPS = 5000
         private const val REFRESH_RATE_TOLERANCE = 3
         private const val BOGUS_REFRESH_RATE_LIMIT = 49
         private const val MAX_SAFE_DISPLAY_WIDTH = 4096
@@ -498,13 +476,14 @@ class Game :
             )
         }
 
-        notificationOverlayView = findViewById(R.id.notificationOverlay)
-
         inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this)
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
             handleMotionEvent(view, motionEvent)
         }
+
+        connectionWarning =
+            ConnectionWarning(this, prefConfig, findViewById(R.id.notificationOverlay))
     }
 
     private fun warnIfMetered() {
@@ -749,10 +728,10 @@ class Game :
     ): StreamConfiguration {
         // BOREALIS: the output that the audio goes to when the stream starts decides the audio that
         // the host is asked for (audio)
-        audioOutputs = AudioOutputs(applicationContext)
+        val audioOutputs = AudioOutputs(applicationContext)
         val audioOutput = audioOutputs.current()
-        startedOnBluetooth = audioOutput.bluetooth
-        audioOnBluetooth = startedOnBluetooth
+        streamAudio =
+            StreamAudio(audioOutputs, audioOutput, prefConfig, { streamSession }, { stopRan })
         // BOREALIS: absent, as in a shortcut of an older version, it is false (stream)
         val resumeChosen = intent.getBooleanExtra(EXTRA_RESUME_CHOSEN, false)
 
@@ -770,7 +749,7 @@ class Game :
             .setSupportedVideoFormats(videoFormats)
             .setAttachedGamepadMask(gamepadMask)
             .setClientRefreshRateX100((displayRefreshRate * X100).toInt())
-            .setAudioConfiguration(audioConfigurationFor(audioOutput))
+            .setAudioConfiguration(streamAudio.audioConfigurationFor(audioOutput))
             .setColorSpace(decoderRenderer.getPreferredColorSpace())
             .setColorRange(decoderRenderer.getPreferredColorRange())
             .setPersistGamepadsAfterDisconnect(!prefConfig.multiController)
@@ -894,7 +873,7 @@ class Game :
         controllerHandler.setChromeKeySink(chromeHost::dispatchUsbPadKey)
         // BOREALIS: each snapshot says whether the audio goes out over Bluetooth (audio)
         decoderRenderer.setPerfSink {
-            streamSession.onPerf(it.copy(audioBluetooth = audioOnBluetooth))
+            streamSession.onPerf(it.copy(audioBluetooth = streamAudio.audioOnBluetooth))
         }
         audioRenderer = AndroidAudioRenderer(this, prefConfig.enableAudioFx)
         decoderRenderer.setAudioDelaySource(audioRenderer::audioDelayMs)
@@ -1011,11 +990,11 @@ class Game :
 
         // Hide on-screen overlays in PiP mode
         if (isInPictureInPictureMode) {
-            isHidingOverlays = true
+            connectionWarning.noteHiding(true)
 
             virtualController?.hide()
 
-            notificationOverlayView.visibility = View.GONE
+            connectionWarning.hide()
 
             // Disable sensors while in PiP mode
             controllerHandler.disableSensors()
@@ -1023,13 +1002,13 @@ class Game :
             // Update GameManager state to indicate we're in PiP (still gaming, but interruptible)
             UiHelper.notifyStreamEnteringPiP(this)
         } else {
-            isHidingOverlays = false
+            connectionWarning.noteHiding(false)
 
             // Restore overlays to previous state when leaving PiP
 
             virtualController?.show()
 
-            notificationOverlayView.visibility = requestedNotificationOverlayVisibility
+            connectionWarning.show()
 
             // Enable sensors again after exiting PiP
             controllerHandler.enableSensors()
@@ -1208,62 +1187,6 @@ class Game :
             (prefConfig.framePacing == PreferenceConfiguration.FRAME_PACING_BALANCED &&
                 prefConfig.reduceRefreshRate)
     }
-
-    // BOREALIS: a 2-channel output gets stereo from the host when the settings ask for 5.1 or
-    // 7.1: a track for more channels on it leaves the fast path of the audio mixer and adds
-    // latency. The setting is kept when the output has more channels or does not say (audio)
-    private fun audioConfigurationFor(output: AudioOutput): MoonBridge.AudioConfiguration? {
-        val asked = prefConfig.audioConfiguration
-        val stereo = MoonBridge.AUDIO_CONFIGURATION_STEREO
-        val channels = output.channelCount
-        val stereoOutput = channels != null && channels <= stereo.channelCount
-        if (asked == null || !stereoOutput || asked.channelCount <= stereo.channelCount) {
-            return asked
-        }
-
-        stereoFallback = asked
-        val label =
-            when (asked) {
-                MoonBridge.AUDIO_CONFIGURATION_51_SURROUND -> "5.1"
-                MoonBridge.AUDIO_CONFIGURATION_71_SURROUND -> "7.1"
-                else -> "${asked.channelCount} channels"
-            }
-        BorealisLog.i(
-            LogTag.APP,
-            "audio output has two channels, stereo asked of the host",
-            "asked" to label,
-            "used" to "stereo",
-        )
-        return stereo
-    }
-
-    // BOREALIS: tells the viewer what the audio start decided and, while the stream runs, each
-    // time the sound moves to a Bluetooth output. Called once, on the main thread, when the
-    // connection is up and the stop has not run: the card of a notice waits for the stream on
-    // screen, so nothing is lost by giving the notices before the first frame. The listener reads
-    // the session when it runs, and a stop closes it. It also keeps audioOnBluetooth, which the
-    // snapshots of the overlay carry (audio)
-    private fun announceAudio() {
-        stereoFallback?.let {
-            streamSession.notify(StreamNotice.StereoFallback(surroundLayout(it)))
-        }
-        if (startedOnBluetooth) streamSession.notify(StreamNotice.BluetoothOutput)
-        audioOutputs.onChange { output ->
-            if (stopRan) return@onChange
-            if (output.bluetooth && !audioOnBluetooth) {
-                streamSession.notify(StreamNotice.BluetoothOutput)
-            }
-            audioOnBluetooth = output.bluetooth
-        }
-    }
-
-    // The configurations that the settings offer above stereo are 5.1 and 7.1
-    private fun surroundLayout(asked: MoonBridge.AudioConfiguration): SurroundLayout =
-        if (asked == MoonBridge.AUDIO_CONFIGURATION_71_SURROUND) {
-            SurroundLayout.SURROUND_7_1
-        } else {
-            SurroundLayout.SURROUND_5_1
-        }
 
     private fun prepareDisplayForRendering(): Float {
         val display = ContextCompat.getDisplayOrDefault(this)
@@ -1592,7 +1515,7 @@ class Game :
             stopConnection()
 
             if (prefConfig.enableLatencyToast) {
-                showLatencyToast(videoFormat)
+                showLatencyToast(this, decoderRenderer, videoFormat)
             }
 
             clearTombstoneAfterCleanStop()
@@ -1600,58 +1523,6 @@ class Game :
 
         // BOREALIS: every exit that finished the activity already asks once (leave)
         if (!isFinishing) finish()
-    }
-
-    // The post-stream toast: the latency of the stream and the video codec it used. A stream that
-    // decoded no frame has no latency, and shows nothing.
-    private fun showLatencyToast(videoFormat: Int) {
-        val latency = latencyText() ?: return
-        Toast.makeText(this, "$latency [${codecLabel(videoFormat)}]", Toast.LENGTH_LONG).show()
-    }
-
-    // The latency of the stream from the end-to-end and the decoder averages, or null when the
-    // stream has neither.
-    private fun latencyText(): String? {
-        val averageEndToEndLat = decoderRenderer.getAverageEndToEndLatency()
-        val averageDecoderLat = decoderRenderer.getAverageDecoderLatency()
-        var message: String? = null
-        if (averageEndToEndLat > 0) {
-            message =
-                resources.getString(R.string.conn_client_latency) + " " + averageEndToEndLat + " ms"
-            if (averageDecoderLat > 0) {
-                message +=
-                    " (" +
-                        resources.getString(R.string.conn_client_latency_hw) +
-                        " " +
-                        averageDecoderLat +
-                        " ms)"
-            }
-        } else if (averageDecoderLat > 0) {
-            message =
-                resources.getString(R.string.conn_hardware_latency) +
-                    " " +
-                    averageDecoderLat +
-                    " ms"
-        }
-        return message
-    }
-
-    // The video codec of the stream for the post-stream toast, with HDR for a 10-bit stream.
-    private fun codecLabel(videoFormat: Int): String {
-        val codec =
-            if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H264) != 0) {
-                "H.264"
-            } else if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_H265) != 0) {
-                "HEVC"
-            } else if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_AV1) != 0) {
-                "AV1"
-            } else {
-                "UNKNOWN"
-            }
-        if ((videoFormat and MoonBridge.VIDEO_FORMAT_MASK_10BIT) != 0) {
-            return "$codec HDR"
-        }
-        return codec
     }
 
     // Clear the tombstone count if we terminated normally
@@ -3390,7 +3261,7 @@ class Game :
     private fun stopConnection(done: Runnable? = null) {
         stopRan = true // BOREALIS: no stream starts after this (leave)
         // BOREALIS: the audio output tells nobody after the stop; closing twice is no harm (audio)
-        if (::audioOutputs.isInitialized) audioOutputs.close()
+        if (::streamAudio.isInitialized) streamAudio.close()
         if (!stopClaimed.compareAndSet(false, true)) {
             // BOREALIS: the stop of a Disconnect after another exit still gets its callback (leave)
             done?.let { connectionStopped.thenRun(it) }
@@ -3640,27 +3511,7 @@ class Game :
         stopRan || displayedFailureDialog || isFinishing || isDestroyed
 
     override fun connectionStatusUpdate(connectionStatus: Int) {
-        runOnUiThread {
-            if (prefConfig.disableWarnings) {
-                return@runOnUiThread
-            }
-
-            if (connectionStatus == MoonBridge.CONN_STATUS_POOR) {
-                if (prefConfig.bitrate > SLOW_CONNECTION_BITRATE_KBPS) {
-                    notificationOverlayView.text = resources.getString(R.string.slow_connection_msg)
-                } else {
-                    notificationOverlayView.text = resources.getString(R.string.poor_connection_msg)
-                }
-
-                requestedNotificationOverlayVisibility = View.VISIBLE
-            } else if (connectionStatus == MoonBridge.CONN_STATUS_OKAY) {
-                requestedNotificationOverlayVisibility = View.GONE
-            }
-
-            if (!isHidingOverlays) {
-                notificationOverlayView.visibility = requestedNotificationOverlayVisibility
-            }
-        }
+        runOnUiThread { connectionWarning.update(connectionStatus) }
     }
 
     override fun connectionStarted() {
@@ -3680,7 +3531,7 @@ class Game :
                 )
             )
             startupGuard.onConnectionStarted() // BOREALIS: first-frame watchdog
-            announceAudio() // BOREALIS: the notices of the sound (audio)
+            streamAudio.announceAudio() // BOREALIS: the notices of the sound (audio)
             // BOREALIS: audit trail
             SessionAudit.started(
                 pcName,

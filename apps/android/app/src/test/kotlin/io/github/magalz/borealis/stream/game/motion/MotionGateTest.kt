@@ -12,7 +12,6 @@ import io.github.magalz.borealis.stream.OverlayMode
 import io.github.magalz.borealis.stream.game.GRAB_DELAY_MS
 import io.github.magalz.borealis.stream.game.session
 import org.junit.Test
-import org.robolectric.util.ReflectionHelpers
 
 /**
  * Which motion events the stream activity takes at all: the chrome takes them first, a pointer that
@@ -47,7 +46,7 @@ internal class MotionGateTest : MotionTestBase() {
         rig.session.openMenu()
         // The chrome released the pointer when it took the input: grab it again, so that the chrome
         // is the only reason the events do not get through.
-        ReflectionHelpers.setField(rig.game, "grabbedInput", true)
+        rig.put("grabbedInput", true)
         assertThat(rig.session.chromeMode).isEqualTo(ChromeMode.MODAL)
         forgetSent()
 

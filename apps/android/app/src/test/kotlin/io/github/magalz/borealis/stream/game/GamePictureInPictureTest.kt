@@ -7,7 +7,6 @@ import com.google.common.truth.Truth.assertThat
 import com.limelight.R
 import com.limelight.ui.StreamView
 import org.junit.Test
-import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /**
@@ -17,8 +16,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter
  */
 internal class GamePictureInPictureTest : GameTestBase() {
     private fun paramsFor(autoEnter: Boolean): PictureInPictureParams =
-        ReflectionHelpers.callInstanceMethod(
-            rig.game,
+        rig.call(
             "getPictureInPictureParams",
             ClassParameter.from(Boolean::class.javaPrimitiveType, autoEnter),
         )

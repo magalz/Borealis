@@ -54,7 +54,6 @@ import com.limelight.nvstream.http.ComputerDetails
 import com.limelight.nvstream.http.NvApp
 import com.limelight.nvstream.http.NvHTTP
 import com.limelight.nvstream.input.KeyboardPacket
-import com.limelight.nvstream.input.MouseButtonPacket
 import com.limelight.nvstream.jni.MoonBridge
 import com.limelight.preferences.GlPreferences
 import com.limelight.preferences.PreferenceConfiguration
@@ -96,10 +95,6 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.sqrt
 
 // LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
 @Suppress("LargeClass", "TooManyFunctions")
@@ -112,34 +107,6 @@ class Game :
     StreamView.InputCallbacks,
     UsbDriverService.UsbDriverStateListener,
     View.OnKeyListener {
-    private var lastButtonState = 0
-
-    // BOREALIS: the Back button of the mouse, held for BACK_HOLD_MS, opens the in-game menu and
-    // sends nothing to the PC; a shorter press is X1, sent when the button comes up (stream)
-    private val openMenuFromBackHold = Runnable {
-        sideBack.eat()
-        streamSession.openMenu()
-    }
-
-    // BOREALIS: the side buttons of the mouse. Back is X1 with "Mouse back and forward buttons"
-    // on and the right button with it off; Forward is X2 with it on and nothing with it off
-    // (stream)
-    private val sideBack =
-        SideButton(
-            navHost = MouseButtonPacket.BUTTON_X1,
-            plainHost = MouseButtonPacket.BUTTON_RIGHT,
-            navSentOnRelease = true,
-        )
-    private val sideForward =
-        SideButton(
-            navHost = MouseButtonPacket.BUTTON_X2,
-            plainHost = null,
-            navSentOnRelease = false,
-        )
-
-    // STYLUS_DOWN_DEAD_ZONE_DELAY, STYLUS_DOWN_DEAD_ZONE_RADIUS, STYLUS_UP_DEAD_ZONE_DELAY,
-    // STYLUS_UP_DEAD_ZONE_RADIUS are in the companion object.
-
     private lateinit var controllerHandler: ControllerHandler
     private lateinit var keyboardTranslator: KeyboardTranslator
     private var virtualController: VirtualController? = null
@@ -190,6 +157,8 @@ class Game :
     private lateinit var streamDisplay: StreamDisplay
     private lateinit var geometry: PointerGeometry
     private lateinit var stylus: StylusInput
+    private lateinit var sideButtons: MouseSideButtons
+    private lateinit var mouse: MouseInput
     private lateinit var nativeTouch: NativeTouch
     private lateinit var fingerTouch: FingerTouch
 
@@ -204,12 +173,6 @@ class Game :
     // BOREALIS: keys whose key down a waiting chord ate, so their key up is eaten too
     private val keysEatenByChord = mutableSetOf<Int>()
     private lateinit var streamView: StreamView
-    private var lastAbsTouchUpTime = 0L
-    private var lastAbsTouchDownTime = 0L
-    private var lastAbsTouchUpX = 0f
-    private var lastAbsTouchUpY = 0f
-    private var lastAbsTouchDownX = 0f
-    private var lastAbsTouchDownY = 0f
 
     private lateinit var connectionWarning: ConnectionWarning
 
@@ -276,15 +239,7 @@ class Game :
                 KeyboardPacket.MODIFIER_ALT.toInt() or
                 KeyboardPacket.MODIFIER_SHIFT.toInt()
 
-        private const val STYLUS_DOWN_DEAD_ZONE_DELAY = 100
-        private const val STYLUS_DOWN_DEAD_ZONE_RADIUS = 20
-
-        private const val STYLUS_UP_DEAD_ZONE_DELAY = 150
-        private const val STYLUS_UP_DEAD_ZONE_RADIUS = 50
-
         // The named values of numbers that the Java wrote inline.
-        private const val SAMSUNG_DEX_MOUSE_SOURCE = 12290
-        private const val HIGH_RES_SCROLL_UNIT = 120
         private const val VIRTUAL_KEY_MASK = 0xFF
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
@@ -294,12 +249,6 @@ class Game :
         private const val HIDE_UI_AFTER_UI_CHANGE_MS = 2000
         private const val TOGGLE_GRAB_DELAY_MS = 250L
         private const val INPUT_GRAB_DELAY_MS = 500L
-        private const val BACK_HOLD_MS = 1000L
-
-        // A side button that comes up within SIDE_PULSE_MS is a pulse. Back and Forward within
-        // SIDE_CHORD_MS of each other open the menu, and a pulse waits that long.
-        private const val SIDE_PULSE_MS = 25L
-        private const val SIDE_CHORD_MS = 250L
     }
 
     private fun setUpWindow() {
@@ -439,6 +388,17 @@ class Game :
         }
 
         inputCaptureProvider = InputCaptureManager.getInputCaptureProvider(this)
+        sideButtons = MouseSideButtons({ conn }, window.decorView, prefConfig) { streamSession }
+        mouse =
+            MouseInput(
+                { conn },
+                { inputCaptureProvider },
+                MousePointer({ conn }, streamView, { inputCaptureProvider }, prefConfig),
+                stylus,
+                sideButtons,
+            ) {
+                streamSession
+            }
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
             handleMotionEvent(view, motionEvent)
@@ -1019,7 +979,7 @@ class Game :
 
         // BOREALIS: the release of a side button of the mouse may come while another window has
         // the focus (stream)
-        if (!hasFocus) cancelSideButtons()
+        if (!hasFocus) mouse.cancelSideButtons()
 
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.
@@ -1146,7 +1106,8 @@ class Game :
     override fun onStop() {
         super.onStop()
         startupGuard.cancel() // BOREALIS: first-frame watchdog
-        cancelSideButtons() // BOREALIS: the release of a mouse side button may never come (stream)
+        // BOREALIS: the release of a mouse side button may never come (stream)
+        mouse.cancelSideButtons()
         // BOREALIS: a pending "app already running" question is a cancel (host.launch)
         if (::streamSession.isInitialized) {
             streamSession.answerConflict(ConflictChoice.CANCEL)
@@ -1198,8 +1159,8 @@ class Game :
         // The PC is never left holding a button. The side buttons are not in this: the ones that
         // went to the PC are released with the grab (cancelSideButtons), and the others, which it
         // never saw, must not get a release
-        streamActions.releaseHeldInput(heldButtons)
-        forgetButtons()
+        streamActions.releaseHeldInput(mouse.heldButtons)
+        mouse.forgetButtons()
         // A modifier that comes up while the chrome has the keys is never seen here
         modifierFlags = 0
         specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
@@ -1207,13 +1168,6 @@ class Game :
         // The key up of a key that the chord ate comes to the chrome, so it never clears the entry
         keysEatenByChord.clear()
         setInputGrabState(false)
-    }
-
-    private val heldButtons: Int
-        get() = lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
-
-    private fun forgetButtons() {
-        lastButtonState = 0
     }
 
     // BOREALIS: the chrome gives the input back: capture the pointer again once the stream is up,
@@ -1242,213 +1196,13 @@ class Game :
             }
         } else {
             inputCaptureProvider.disableCapture()
-            cancelSideButtons()
+            mouse.cancelSideButtons()
         }
 
         // Grab/ungrab system keyboard shortcuts
         setMetaKeyCaptureState(grab)
 
         grabbedInput = grab
-    }
-
-    // BOREALIS: the side buttons of the mouse stop waiting: the pointer is no longer ours, so the
-    // release of a button may never be seen. A pulse that waited for the other button is dropped,
-    // and a button that the PC has down is released (stream)
-    private fun cancelSideButtons() {
-        cancel()
-        lastButtonState =
-            lastButtonState and (MotionEvent.BUTTON_BACK or MotionEvent.BUTTON_FORWARD).inv()
-    }
-
-    private fun cancel() {
-        window.decorView.removeCallbacks(openMenuFromBackHold)
-        sideBack.cancel()
-        sideForward.cancel()
-    }
-
-    // BOREALIS: Back or Forward of the mouse went down, at [eventTime]. The result is true when it
-    // is the second of the two within SIDE_CHORD_MS: the chord opens the menu, and the caller opens
-    // it when it has noted the state of the buttons (stream)
-    private fun sideButtonDown(button: SideButton, eventTime: Long): Boolean {
-        // The repeats of a key that stays down are the press that is down already
-        if (button.isDown) return false
-        val other = if (button === sideBack) sideForward else sideBack
-        if (other.armed) {
-            window.decorView.removeCallbacks(openMenuFromBackHold)
-            other.eat()
-            button.joinChord()
-            return true
-        }
-        button.down(eventTime, prefConfig.mouseNavButtons)
-        if (button === sideBack && prefConfig.mouseNavButtons) {
-            window.decorView.postDelayed(openMenuFromBackHold, BACK_HOLD_MS)
-        }
-        return false
-    }
-
-    // BOREALIS: Back or Forward of the mouse came up after [heldMs] (stream)
-    private fun sideButtonUp(button: SideButton, heldMs: Long) {
-        if (button === sideBack) window.decorView.removeCallbacks(openMenuFromBackHold)
-        button.up(heldMs)
-    }
-
-    // Returns true if the key is the Back that Android makes of a right click or of the side
-    // button of a mouse, or the Forward of a mouse with the setting off, and was taken here.
-    // BOREALIS: with the setting off those keys are the side buttons of the chord that opens the
-    // menu (Back is the right button of the mouse). The key up says how long the key was down.
-    // If the setting is on, handleMotionEvent() takes care of the buttons, and the Forward key
-    // goes on as any key (stream)
-    private fun handleMouseSideKey(event: KeyEvent, down: Boolean): Boolean {
-        val fromMouse =
-            event.source == InputDevice.SOURCE_MOUSE ||
-                event.source == InputDevice.SOURCE_MOUSE_RELATIVE
-        val button =
-            when {
-                !fromMouse -> null
-                event.keyCode == KeyEvent.KEYCODE_BACK -> sideBack
-                event.keyCode == KeyEvent.KEYCODE_FORWARD -> sideForward
-                else -> null
-            }
-        val navButtons = prefConfig.mouseNavButtons
-        if (button != null && !navButtons) {
-            if (!down) {
-                sideButtonUp(button, event.eventTime - event.downTime)
-            } else if (sideButtonDown(button, event.eventTime)) {
-                streamSession.openMenu()
-            }
-        }
-        // Always take the Back key, otherwise the back press will be propagated up to the parent
-        // and finish the activity.
-        return button === sideBack || (button != null && !navButtons)
-    }
-
-    // BOREALIS: Back or Forward of the mouse changed in a motion event; true when it opens the
-    // menu, as sideButtonDown says (stream)
-    private fun sideButtonMoved(button: SideButton, down: Boolean, eventTime: Long): Boolean {
-        if (down) return sideButtonDown(button, eventTime)
-        sideButtonUp(button, eventTime - button.pressedAt)
-        return false
-    }
-
-    // BOREALIS: a side button of the mouse, Back or Forward (stream). The PC never sees a press
-    // that may be half of the chord that opens the menu. A press that comes up within
-    // SIDE_PULSE_MS is a pulse (the side buttons of the Logi M650 send nothing else): it goes to
-    // the PC when SIDE_CHORD_MS have passed since the press, unless the other button joined it by
-    // then. A longer press goes on as before: Back is X1, sent when the button comes up (it may be
-    // held to open the menu), and Forward is X2, pressed once the press is no pulse and released
-    // when it comes up. With the setting off, Back is the right button of the mouse, and Forward
-    // goes nowhere.
-    private inner class SideButton(
-        private val navHost: Byte,
-        private val plainHost: Byte?,
-        private val navSentOnRelease: Boolean,
-    ) {
-        private var phase = SidePhase.IDLE
-        private var host: Byte? = null
-        private var sentOnRelease = false
-        private var windowOpen = false
-
-        // When the press went down, for the length of the next release
-        var pressedAt = 0L
-            private set
-
-        // Whether a press of this button can still be joined by the other button
-        val armed: Boolean
-            get() = windowOpen
-
-        val isDown: Boolean
-            get() =
-                phase == SidePhase.PRESSED || phase == SidePhase.HELD || phase == SidePhase.EATEN
-
-        // The press has lasted SIDE_PULSE_MS: no pulse
-        private val settle = Runnable {
-            phase = SidePhase.HELD
-            if (!sentOnRelease) host?.let { conn.sendMouseButtonDown(it) }
-        }
-
-        // The window of the chord is over: a pulse that waited goes to the PC
-        private val windowEnds = Runnable {
-            windowOpen = false
-            if (phase == SidePhase.PULSED) {
-                phase = SidePhase.IDLE
-                click()
-            }
-        }
-
-        fun down(eventTime: Long, navButtons: Boolean) {
-            if (phase == SidePhase.PULSED) {
-                // An earlier pulse still waits: it goes now, and this is another press
-                clearTimers()
-                click()
-            }
-            host = if (navButtons) navHost else plainHost
-            sentOnRelease = navButtons && navSentOnRelease
-            pressedAt = eventTime
-            phase = SidePhase.PRESSED
-            windowOpen = true
-            window.decorView.postDelayed(settle, SIDE_PULSE_MS)
-            window.decorView.postDelayed(windowEnds, SIDE_CHORD_MS)
-        }
-
-        // [heldMs] is how long the button was down, from the times of the events
-        fun up(heldMs: Long) {
-            if (phase == SidePhase.PRESSED) {
-                window.decorView.removeCallbacks(settle)
-                if (heldMs < SIDE_PULSE_MS) {
-                    // A pulse: it waits for the window to end
-                    phase = SidePhase.PULSED
-                    return
-                }
-                // The task that settles the press has not run yet, but the press is no pulse
-                settle.run()
-            }
-            if (phase == SidePhase.HELD) {
-                if (sentOnRelease) click() else host?.let { conn.sendMouseButtonUp(it) }
-            }
-            if (phase != SidePhase.PULSED) {
-                clearTimers()
-                phase = SidePhase.IDLE
-            }
-        }
-
-        // The other button joined this one: the chord takes this press, and the PC gets no more
-        // of it than it has got
-        fun eat() {
-            release()
-            clearTimers()
-            phase = if (phase == SidePhase.PULSED) SidePhase.IDLE else SidePhase.EATEN
-        }
-
-        // This press is the second of the chord, which takes it
-        fun joinChord() {
-            phase = SidePhase.EATEN
-        }
-
-        fun cancel() {
-            release()
-            clearTimers()
-            phase = SidePhase.IDLE
-        }
-
-        // The PC has the press of this button down: let it go
-        private fun release() {
-            if (phase == SidePhase.HELD && !sentOnRelease) {
-                host?.let { conn.sendMouseButtonUp(it) }
-            }
-        }
-
-        private fun click() {
-            host?.let {
-                conn.sendMouseButtonDown(it)
-                conn.sendMouseButtonUp(it)
-            }
-        }
-
-        private fun clearTimers() {
-            window.decorView.removeCallbacks(settle)
-            window.decorView.removeCallbacks(windowEnds)
-            windowOpen = false
-        }
     }
 
     private val toggleGrab = Runnable { setInputGrabState(!grabbedInput) }
@@ -1672,7 +1426,8 @@ class Game :
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click. This event WILL repeat if
         // the right mouse button is held down, so we ignore those.
-        if (handleMouseSideKey(event, down = true) || padTookKey(event, down = true)) return true
+        if (sideButtons.handleMouseSideKey(event, down = true) || padTookKey(event, down = true))
+            return true
         return keyDownForHost(event)
     }
 
@@ -1739,7 +1494,8 @@ class Game :
 
         // Handle a synthetic back button event that some Android OS versions
         // create as a result of a right-click.
-        if (handleMouseSideKey(event, down = false) || padTookKey(event, down = false)) return true
+        if (sideButtons.handleMouseSideKey(event, down = false) || padTookKey(event, down = false))
+            return true
         return keyUpForHost(event)
     }
 
@@ -1814,230 +1570,6 @@ class Game :
         )
     }
 
-    // Always update the position before sending any button events. If we're dealing with a stylus
-    // without hover support, our position might be significantly different than before.
-    // True when the host took the event as a pen event: nothing else is sent for it.
-    private fun placePointer(view: View?, event: MotionEvent): Boolean {
-        when {
-            inputCaptureProvider.eventHasRelativeMouseAxes(event) -> sendRelativeMove(event)
-            (event.source and InputDevice.SOURCE_CLASS_POSITION) != 0 -> sendTouchpadPosition(event)
-            view != null && stylus.trySendPenEvent(view, event) -> {
-                // If our host supports pen events, send it directly
-                // BOREALIS: a cancel ends the mouse buttons too, or the host keeps them down
-                if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    releaseMouseButtons()
-                }
-                return true
-            }
-            // Otherwise send absolute position based on the view for SOURCE_CLASS_POINTER
-            view != null -> updateMousePosition(view, event)
-            else -> updateMousePositionInWindow(event)
-        }
-        return false
-    }
-
-    // Send the deltas straight from the motion event
-    private fun sendRelativeMove(event: MotionEvent) {
-        val deltaX = inputCaptureProvider.getRelativeAxisX(event).toInt().toShort()
-        val deltaY = inputCaptureProvider.getRelativeAxisY(event).toInt().toShort()
-
-        if (deltaX.toInt() != 0 || deltaY.toInt() != 0) {
-            if (prefConfig.absoluteMouseMode) {
-                // NB: view may be null, but we can unconditionally use streamView
-                // because we don't need to adjust relative axis deltas for the position
-                // of the streamView within the parent's coordinate system.
-                conn.sendMouseMoveAsMousePosition(
-                    deltaX,
-                    deltaY,
-                    streamView.width.toShort(),
-                    streamView.height.toShort(),
-                )
-            } else {
-                conn.sendMouseMove(deltaX, deltaY)
-            }
-        }
-    }
-
-    // If this input device is not associated with the view itself (like a trackpad), we'll convert
-    // the device-specific coordinates to use to send the cursor position. This really isn't ideal
-    // but it's probably better than nothing.
-    //
-    // Trackpad on newer versions of Android (Oreo and later) should be caught by the relative axes
-    // case of the caller. If we get here, we're on an older version that doesn't support pointer
-    // capture.
-    private fun sendTouchpadPosition(event: MotionEvent) {
-        val device = event.device
-        if (device == null) {
-            return
-        }
-        val xRange = device.getMotionRange(MotionEvent.AXIS_X, event.source)
-        val yRange = device.getMotionRange(MotionEvent.AXIS_Y, event.source)
-        if (xRange == null || yRange == null) {
-            return
-        }
-
-        // All touchpads coordinate planes should start at (0, 0)
-        if (xRange.min != 0f || yRange.min != 0f) {
-            return
-        }
-
-        val xMax = xRange.max.toInt()
-        val yMax = yRange.max.toInt()
-
-        // Touchpads must be smaller than (65535, 65535)
-        if (xMax <= Short.MAX_VALUE && yMax <= Short.MAX_VALUE) {
-            conn.sendMousePosition(
-                event.x.toInt().toShort(),
-                event.y.toInt().toShort(),
-                xMax.toShort(),
-                yMax.toShort(),
-            )
-        }
-    }
-
-    // BOREALIS: an event that reaches the activity itself has window coordinates; place it on the
-    // stream view
-    private fun updateMousePositionInWindow(event: MotionEvent) {
-        val origin = IntArray(2)
-        streamView.getLocationInWindow(origin)
-        val onStreamView = MotionEvent.obtain(event)
-        onStreamView.offsetLocation(-origin[0].toFloat(), -origin[1].toFloat())
-        updateMousePosition(streamView, onStreamView)
-        onStreamView.recycle()
-    }
-
-    // BOREALIS: the buttons of a mouse event as the host knows them. The DeX touchpad on the Fold 4
-    // sends proper right click events using BUTTON_SECONDARY, but doesn't send BUTTON_PRIMARY for
-    // a regular click. Instead it sends ACTION_DOWN/UP, so we need to fix that up to look like a
-    // sane input event to process it correctly.
-    private fun mouseButtonState(event: MotionEvent): Int {
-        val buttonState = event.buttonState
-        if (event.source != SAMSUNG_DEX_MOUSE_SOURCE) return buttonState
-        return when {
-            // BOREALIS: only a plain touch down is the missing left click; a right click comes down
-            // with its own button
-            event.actionMasked == MotionEvent.ACTION_DOWN && buttonState == 0 ->
-                buttonState or MotionEvent.BUTTON_PRIMARY
-            event.action == MotionEvent.ACTION_UP ->
-                buttonState and MotionEvent.BUTTON_PRIMARY.inv()
-            // We may be faking the primary button down from a previous event, so be sure to add
-            // that bit back into the button state.
-            else -> buttonState or (lastButtonState and MotionEvent.BUTTON_PRIMARY)
-        }
-    }
-
-    // The vertical scroll packet, then the horizontal one
-    private fun sendMouseScroll(event: MotionEvent) {
-        conn.sendMouseHighResScroll(
-            (event.getAxisValue(MotionEvent.AXIS_VSCROLL) * HIGH_RES_SCROLL_UNIT).toInt().toShort()
-        )
-        conn.sendMouseHighResHScroll(
-            (event.getAxisValue(MotionEvent.AXIS_HSCROLL) * HIGH_RES_SCROLL_UNIT).toInt().toShort()
-        )
-    }
-
-    private fun sendMouseButton(button: Byte, down: Boolean) {
-        if (down) {
-            conn.sendMouseButtonDown(button)
-        } else {
-            conn.sendMouseButtonUp(button)
-        }
-    }
-
-    // The host buttons that changed, left, right, then middle. Mouse secondary or stylus primary is
-    // right click (stylus down is left click); mouse tertiary or stylus secondary is middle click.
-    // BOREALIS: the two of a group share one host button, which changes only when the group does
-    private fun sendMouseButtons(buttonState: Int, changedButtons: Int) {
-        if ((changedButtons and MotionEvent.BUTTON_PRIMARY) != 0) {
-            sendMouseButton(
-                MouseButtonPacket.BUTTON_LEFT,
-                (buttonState and MotionEvent.BUTTON_PRIMARY) != 0,
-            )
-        }
-
-        val rightGroup = MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY
-        if (groupChanged(buttonState, rightGroup)) {
-            sendMouseButton(MouseButtonPacket.BUTTON_RIGHT, (buttonState and rightGroup) != 0)
-        }
-
-        val middleGroup = MotionEvent.BUTTON_TERTIARY or MotionEvent.BUTTON_STYLUS_SECONDARY
-        if (groupChanged(buttonState, middleGroup)) {
-            sendMouseButton(MouseButtonPacket.BUTTON_MIDDLE, (buttonState and middleGroup) != 0)
-        }
-    }
-
-    // BOREALIS: Back waits to see whether it is held, and Back and Forward wait to see whether the
-    // other joins them. True when the chord of the two was completed: the caller opens the menu
-    // once it has noted the buttons (stream)
-    private fun sideButtonsChanged(
-        buttonState: Int,
-        changedButtons: Int,
-        eventTime: Long,
-    ): Boolean {
-        if (!prefConfig.mouseNavButtons) return false
-        var sideChord = false
-        if ((changedButtons and MotionEvent.BUTTON_BACK) != 0) {
-            sideChord =
-                sideButtonMoved(
-                    sideBack,
-                    (buttonState and MotionEvent.BUTTON_BACK) != 0,
-                    eventTime,
-                )
-        }
-
-        if ((changedButtons and MotionEvent.BUTTON_FORWARD) != 0) {
-            sideChord =
-                sideButtonMoved(
-                    sideForward,
-                    (buttonState and MotionEvent.BUTTON_FORWARD) != 0,
-                    eventTime,
-                ) || sideChord
-        }
-        return sideChord
-    }
-
-    // Handle stylus presses: a stylus is left click and an eraser is right click, and the place and
-    // time of the press and of the release keep the pointer out of the dead zones around them
-    private fun noteStylusPress(view: View?, event: MotionEvent) {
-        if (event.pointerCount != 1 || event.actionIndex != 0) return
-        val action = event.actionMasked
-        val down = action == MotionEvent.ACTION_DOWN
-        if (!down && action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) return
-        val button =
-            when (event.getToolType(0)) {
-                MotionEvent.TOOL_TYPE_STYLUS -> MouseButtonPacket.BUTTON_LEFT
-                MotionEvent.TOOL_TYPE_ERASER -> MouseButtonPacket.BUTTON_RIGHT
-                else -> return
-            }
-        // BOREALIS: in the frame of the stream view, where updateMousePosition compares them
-        val (originX, originY) = streamViewOrigin(view)
-        val x = event.getX(0) - originX
-        val y = event.getY(0) - originY
-        if (down) {
-            lastAbsTouchDownTime = event.eventTime
-            lastAbsTouchDownX = x
-            lastAbsTouchDownY = y
-        } else {
-            lastAbsTouchUpTime = event.eventTime
-            lastAbsTouchUpX = x
-            lastAbsTouchUpY = y
-        }
-        sendMouseButton(button, down)
-    }
-
-    // BOREALIS: where the origin of the stream view is in the frame of the event of [view]: the
-    // window with no view, the background view for any view but the stream view
-    private fun streamViewOrigin(view: View?): Pair<Float, Float> =
-        when (view) {
-            streamView -> 0f to 0f
-            null -> {
-                val origin = IntArray(2)
-                streamView.getLocationInWindow(origin)
-                origin[0].toFloat() to origin[1].toFloat()
-            }
-            else -> streamView.x to streamView.y
-        }
-
     // The mouse, the stylus and the DeX desktop mouse; the other pointers are fingers
     private fun isMouseOrStylusEvent(event: MotionEvent): Boolean {
         val eventSource = event.source
@@ -2048,37 +1580,7 @@ class Game :
                 (event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE ||
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)) ||
-            eventSource == SAMSUNG_DEX_MOUSE_SOURCE // Samsung DeX mode desktop mouse
-    }
-
-    // This case is for mice and non-finger touch devices. The result is true: the event is taken
-    // even when it is ignored, because otherwise Android may synthesize d-pad events from it.
-    private fun handleMouseEvent(view: View?, event: MotionEvent): Boolean {
-        val buttonState = mouseButtonState(event)
-        val changedButtons = buttonState xor lastButtonState
-
-        // Ignore mouse input if we're not capturing from our input source
-        if (!inputCaptureProvider.isCapturingActive()) {
-            return true
-        }
-
-        if (placePointer(view, event)) {
-            return true
-        }
-
-        if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
-            sendMouseScroll(event)
-        }
-
-        sendMouseButtons(buttonState, changedButtons)
-        val sideChord = sideButtonsChanged(buttonState, changedButtons, event.eventTime)
-        noteStylusPress(view, event)
-
-        lastButtonState = buttonState
-        // BOREALIS: the menu opens once the buttons are noted, so the chrome that takes the
-        // input clears them (stream)
-        if (sideChord) streamSession.openMenu()
-        return true
+            eventSource == MouseInput.SAMSUNG_DEX_MOUSE_SOURCE // Samsung DeX mode desktop mouse
     }
 
     // The event goes by its source: the controller handler for a joystick, then for the touchpad of
@@ -2096,7 +1598,7 @@ class Game :
                 (eventSource and InputDevice.SOURCE_CLASS_POSITION) != 0 ||
                 eventSource == InputDevice.SOURCE_MOUSE_RELATIVE ->
                 if (isMouseOrStylusEvent(event)) {
-                    handleMouseEvent(view, event)
+                    mouse.handleMouseEvent(view, event)
                 } else {
                     fingerTouch.handleFingerEvent(view, event)
                 }
@@ -2116,113 +1618,8 @@ class Game :
         return routeMotionEvent(view, event)
     }
 
-    // BOREALIS: releases the host buttons that the mouse holds, and forgets them
-    private fun releaseMouseButtons() {
-        if ((lastButtonState and MotionEvent.BUTTON_PRIMARY) != 0) {
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
-        }
-        if (
-            (lastButtonState and
-                (MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY)) != 0
-        ) {
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT)
-        }
-        if (
-            (lastButtonState and
-                (MotionEvent.BUTTON_TERTIARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
-        ) {
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE)
-        }
-        // The side buttons, which cancelSideButtons lets go of if the PC has them down. With "Mouse
-        // back and forward buttons" on, the PC has Forward (X2) down once it has been down for
-        // SIDE_PULSE_MS, and Back (X1) sent nothing yet, since it waits to see whether it is held.
-        // With it off, the PC has the right button down once Back has been down for SIDE_PULSE_MS,
-        // and Forward sends nothing
-        cancelSideButtons()
-        lastButtonState = 0
-    }
-
-    // BOREALIS: whether any button of a group that shares a host button is down now and was not
-    // before, or the other way round
-    private fun groupChanged(buttonState: Int, group: Int): Boolean =
-        ((buttonState and group) != 0) != ((lastButtonState and group) != 0)
-
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         return handleMotionEvent(null, event) || super.onGenericMotionEvent(event)
-    }
-
-    // Only one stylus or eraser on its own has the dead zones of updateMousePosition
-    private fun isLoneStylus(event: MotionEvent): Boolean =
-        event.pointerCount == 1 &&
-            event.actionIndex == 0 &&
-            (event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER ||
-                event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)
-
-    private fun updateMousePosition(touchedView: View, event: MotionEvent) {
-        // X and Y are already relative to the provided view object
-        var eventX: Float
-        var eventY: Float
-
-        // For our StreamView itself, we can use the coordinates unmodified.
-        if (touchedView == streamView) {
-            eventX = event.getX(0)
-            eventY = event.getY(0)
-        } else {
-            // For the containing background view, we must subtract the origin
-            // of the StreamView to get video-relative coordinates.
-            eventX = event.getX(0) - streamView.x
-            eventY = event.getY(0) - streamView.y
-        }
-
-        if (isLoneStylus(event)) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN,
-                MotionEvent.ACTION_HOVER_ENTER,
-                MotionEvent.ACTION_HOVER_EXIT,
-                MotionEvent.ACTION_HOVER_MOVE -> {
-                    if (
-                        event.eventTime - lastAbsTouchUpTime <= STYLUS_UP_DEAD_ZONE_DELAY &&
-                            sqrt(
-                                (eventX - lastAbsTouchUpX).toDouble().pow(2) +
-                                    (eventY - lastAbsTouchUpY).toDouble().pow(2)
-                            ) <= STYLUS_UP_DEAD_ZONE_RADIUS
-                    ) {
-                        // Enforce a small deadzone between touch up and hover or touch down to
-                        // allow more precise double-clicking
-                        return
-                    }
-                }
-
-                MotionEvent.ACTION_MOVE,
-                MotionEvent.ACTION_UP -> {
-                    if (
-                        event.eventTime - lastAbsTouchDownTime <= STYLUS_DOWN_DEAD_ZONE_DELAY &&
-                            sqrt(
-                                (eventX - lastAbsTouchDownX).toDouble().pow(2) +
-                                    (eventY - lastAbsTouchDownY).toDouble().pow(2)
-                            ) <= STYLUS_DOWN_DEAD_ZONE_RADIUS
-                    ) {
-                        // Enforce a small deadzone between touch down and move or touch up to allow
-                        // more precise double-clicking
-                        return
-                    }
-                }
-            }
-        }
-
-        // We may get values slightly outside our view region on ACTION_HOVER_ENTER and
-        // ACTION_HOVER_EXIT. Normalize these to the view size. We can't just drop them because we
-        // won't always get an event right at the boundary of the view, so dropping them would
-        // result in our cursor never really reaching the sides of the screen.
-        eventX = min(max(eventX, 0f), streamView.width.toFloat())
-        eventY = min(max(eventY, 0f), streamView.height.toFloat())
-
-        conn.sendMousePosition(
-            eventX.toInt().toShort(),
-            eventY.toInt().toShort(),
-            streamView.width.toShort(),
-            streamView.height.toShort(),
-        )
     }
 
     override fun onGenericMotion(view: View, event: MotionEvent): Boolean {
@@ -2724,14 +2121,4 @@ class Game :
             else -> false
         }
     }
-}
-
-// BOREALIS: where a side button of the mouse is: up, down for less than SIDE_PULSE_MS, down longer,
-// up again within that time and waiting for the other button, or taken by the chord (stream)
-private enum class SidePhase {
-    IDLE,
-    PRESSED,
-    HELD,
-    PULSED,
-    EATEN,
 }

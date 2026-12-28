@@ -74,11 +74,15 @@ internal class NativeTouch(
         return taken
     }
 
-    // BOREALIS: a finger that the host took is down until its up or cancel (stream)
+    // BOREALIS: a finger that the host took is down until its up or cancel. A move puts it down
+    // there too, when it was sent (stream)
     private fun noteNativeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
             MotionEvent.ACTION_POINTER_DOWN -> touchDownTime = event.downTime
+
+            MotionEvent.ACTION_MOVE ->
+                if (geometry.streamViewHasSize()) touchDownTime = event.downTime
 
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> touchDownTime = NO_GESTURE

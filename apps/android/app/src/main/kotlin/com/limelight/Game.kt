@@ -207,12 +207,7 @@ class Game :
         // We don't want a title bar
         requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        // Full-screen
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startFullScreenWithInsets()
-        } else {
-            startFullScreenWithFlags()
-        }
+        startFullScreen()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
 
@@ -221,6 +216,15 @@ class Game :
 
         // Inflate the content
         setContentView(R.layout.activity_game)
+    }
+
+    private fun startFullScreen() {
+        // Full-screen
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startFullScreenWithInsets()
+        } else {
+            startFullScreenWithFlags()
+        }
     }
 
     // The status bar is hidden from the start; the navigation bar waits for the connection.
@@ -842,12 +846,15 @@ class Game :
         }
     }
 
+    public override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        userLeaves()
+    }
+
     // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
     // picture-in-picture, so every exception is eaten and recorded.
     @Suppress("TooGenericExceptionCaught")
-    public override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-
+    private fun userLeaves() {
         // PiP is only supported on Oreo and later, and we don't need to manually enter PiP on
         // Android S and later. On Android R, we will use onPictureInPictureRequested() instead.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -866,6 +873,10 @@ class Game :
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onPictureInPictureRequested(): Boolean {
+        return requested()
+    }
+
+    private fun requested(): Boolean {
         // Enter PiP when requested unless we're on Android 12 which supports auto-enter.
         if (autoEnterPip && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             enterPictureInPictureMode(getPictureInPictureParams(false))
@@ -941,7 +952,10 @@ class Game :
         newConfig: Configuration,
     ) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        multiWindowModeChanged(isInMultiWindowMode)
+    }
 
+    private fun multiWindowModeChanged(isInMultiWindowMode: Boolean) {
         // This function will also be called for PiP so we can cover
         // that case here too.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -1685,6 +1699,10 @@ class Game :
     }
 
     override fun onUsbPermissionPromptStarting() {
+        promptStarting()
+    }
+
+    private fun promptStarting() {
         // Disable PiP auto-enter while the USB permission prompt is on-screen. This prevents
         // us from entering PiP while the user is interacting with the OS permission dialog.
         suppressPipRefCount++
@@ -1692,6 +1710,10 @@ class Game :
     }
 
     override fun onUsbPermissionPromptCompleted() {
+        promptCompleted()
+    }
+
+    private fun promptCompleted() {
         // BOREALIS: a completion can come without its starting call (the service tells its
         // listener with ?.), so the count stops at zero
         suppressPipRefCount = (suppressPipRefCount - 1).coerceAtLeast(0)

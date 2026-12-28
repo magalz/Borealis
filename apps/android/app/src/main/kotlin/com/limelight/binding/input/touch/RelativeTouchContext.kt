@@ -72,6 +72,10 @@ class RelativeTouchContext(
     private var confirmedMove = false
     private var confirmedDrag = false
     private var confirmedScroll = false
+
+    // Whether the button of a drag is down on the PC. confirmedDrag stays set after the release,
+    // for the finger that takes this context over.
+    private var dragButtonDown = false
     private var distanceMoved = 0.0
 
     // Where the first finger was when the second one landed and how far it walked since. Its move
@@ -229,7 +233,7 @@ class RelativeTouchContext(
 
         if (confirmedDrag) {
             // Raise the button after a drag
-            conn.sendMouseButtonUp(buttonIndex)
+            raiseDragButton()
         } else if (otherFingerLiftedFirst && pointerCount == 1 && isTwoFingerTapTouch(eventTime)) {
             // The second finger of a two-finger tap lifts, the first one lifted before it
             clickButton(MouseButtonPacket.BUTTON_RIGHT)
@@ -274,6 +278,7 @@ class RelativeTouchContext(
             leftButtonUpRunnable.run()
         }
         conn.sendMouseButtonDown(getMouseButtonIndex())
+        dragButtonDown = true
     }
 
     // The press is not a second press any more: it lifted, it was cancelled, another finger joined
@@ -427,9 +432,13 @@ class RelativeTouchContext(
         clearSecondPress()
 
         // If it was a confirmed drag, we'll need to raise the button now
-        if (confirmedDrag) {
-            conn.sendMouseButtonUp(getMouseButtonIndex())
-        }
+        raiseDragButton()
+    }
+
+    private fun raiseDragButton() {
+        if (!dragButtonDown) return
+        dragButtonDown = false
+        conn.sendMouseButtonUp(getMouseButtonIndex())
     }
 
     override val isCancelled: Boolean

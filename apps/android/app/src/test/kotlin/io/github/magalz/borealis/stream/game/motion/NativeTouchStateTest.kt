@@ -22,7 +22,8 @@ internal class NativeTouchStateTest : MotionTestBase() {
     private fun types() =
         ShadowRecordingBridge.named("sendTouchEvent").map { (it.args[0] as Byte).toInt() }
 
-    private fun down() = finger(MotionEvent.ACTION_DOWN, 160f, 90f)
+    private fun down(gesture: Long = 1) =
+        finger(MotionEvent.ACTION_DOWN, 160f, 90f) { downTime = gesture }
 
     private fun menuOpensAndCloses() {
         rig.session.openMenu()
@@ -31,7 +32,7 @@ internal class NativeTouchStateTest : MotionTestBase() {
     }
 
     @Test
-    fun `a second finger that goes down after the menu closed is cancelled when the menu opens again`() {
+    fun `after the menu closed a second finger is not sent until all lift, then a new one works`() {
         streaming()
         native()
         touch(streamView, down())
@@ -45,6 +46,41 @@ internal class NativeTouchStateTest : MotionTestBase() {
                 index = 1,
             ) {
                 eventTime = TIME + 100
+                downTime = 1
+            }
+        val both = listOf(160f to 90f, 240f to 135f)
+        touch(streamView, second)
+        touch(streamView, fingerEvent(MotionEvent.ACTION_MOVE, both) { downTime = 1 })
+        touch(streamView, fingerEvent(MotionEvent.ACTION_POINTER_UP, both) { downTime = 1 })
+        touch(
+            streamView,
+            finger(MotionEvent.ACTION_UP, 240f, 135f, TIME + 200) { downTime = 1 },
+        )
+        rig.session.openMenu()
+        assertThat(types()).isEmpty()
+        rig.session.closePanel()
+        idle(1)
+        touch(streamView, down(gesture = 2))
+
+        assertThat(types()).containsExactly(MoonBridge.LI_TOUCH_EVENT_DOWN.toInt())
+    }
+
+    @Test
+    fun `a second finger alone, after a first one that went down in Direct, is cancelled`() {
+        streaming()
+        rig.session.setTouchMode(TouchMode.DIRECT)
+        touch(streamView, down())
+        native()
+        forgetSent()
+
+        val second =
+            fingerEvent(
+                MotionEvent.ACTION_POINTER_DOWN,
+                listOf(160f to 90f, 240f to 135f),
+                index = 1,
+            ) {
+                eventTime = TIME + 100
+                downTime = 1
             }
         touch(streamView, second)
         rig.session.openMenu()

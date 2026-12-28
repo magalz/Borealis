@@ -14,6 +14,7 @@ internal class InputGrab(
     private val capture: () -> InputCaptureProvider,
     private val mouse: MouseInput,
     private val chromeMode: () -> ChromeMode,
+    private val releaseHeld: () -> Unit,
 ) {
     var grabbedInput = true
         private set
@@ -80,7 +81,9 @@ internal class InputGrab(
             }
         } else {
             capture().disableCapture()
-            mouse.cancelSideButtons()
+            mouse.releaseMouseButtons()
+            releaseHeld()
+            mouse.releaseStylus()
         }
 
         // Grab/ungrab system keyboard shortcuts

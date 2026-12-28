@@ -113,7 +113,7 @@ class VirtualControllerCharacterizationTest {
     fun `a layout build reads no stream settings, and neither does a rebuild`() {
         rig.settings()
         val counting = SettingsOpenCountingContext(rig.activity)
-        val counted = VirtualController(rig.handlerRig.handler, rig.frame, counting, rig.config)
+        val counted = VirtualController(rig.handlerRig.handler, rig.frame, counting, rig.config) {}
 
         counted.refreshLayout()
         assertThat(counting.opens).isEqualTo(0)
@@ -130,7 +130,7 @@ class VirtualControllerCharacterizationTest {
                 onlyL3R3 = true
                 showGuideButton = false
             }
-        val built = VirtualController(rig.handlerRig.handler, rig.frame, rig.activity, given)
+        val built = VirtualController(rig.handlerRig.handler, rig.frame, rig.activity, given) {}
 
         built.refreshLayout()
         built.refreshLayout()
@@ -579,7 +579,8 @@ class VirtualControllerCharacterizationTest {
     fun `the retransmits run on the main looper whichever thread built the controller`() {
         lateinit var built: VirtualController
         Thread {
-            built = VirtualController(rig.handlerRig.handler, rig.frame, rig.activity, rig.config)
+            built =
+                VirtualController(rig.handlerRig.handler, rig.frame, rig.activity, rig.config) {}
         }
             .apply {
                 start()

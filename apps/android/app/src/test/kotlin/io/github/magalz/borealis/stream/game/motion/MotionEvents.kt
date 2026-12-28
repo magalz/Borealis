@@ -48,6 +48,9 @@ internal class MotionSpec(val source: Int, val action: Int) {
     var flags = 0
     var eventTime = EVENT_TIME
 
+    /** The time of the down that began the gesture; null: the time of the first sample. */
+    var downTime: Long? = null
+
     /** What `getDevice()` answers; the event has the id of that device. Null: no device, id 0. */
     var device: InputDevice? = null
 
@@ -110,7 +113,7 @@ internal fun motionEventOf(
     val encodedAction = spec.action or (spec.actionIndex shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
     val event =
         MotionEvent.obtain(
-            firstTime,
+            spec.downTime ?: firstTime,
             firstTime,
             encodedAction,
             spec.pointers.size,

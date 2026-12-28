@@ -19,8 +19,13 @@ internal class NativeTouch(
     // (stream)
     private var nativeTouchRefused = false
 
-    // BOREALIS: true while a finger that the host took may still be down on the PC (stream)
-    private var nativeTouchDown = false
+    // BOREALIS: the down time of the gesture whose finger the host took and may still have down on
+    // the PC (stream)
+    private var touchDownTime = NO_GESTURE
+
+    // BOREALIS: the down time of the gesture whose finger the app cancelled: a move of it would put
+    // the finger down again on the PC, so the rest of that gesture is dropped (stream)
+    private var cancelledDownTime = NO_GESTURE
 
     private fun sendTouchEventForPointer(
         view: View,
@@ -52,6 +57,13 @@ internal class NativeTouch(
         if (nativeTouchRefused || eventType < 0) {
             return false
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) cancelledDownTime = NO_GESTURE
+        // A hover and the cancel of the whole gesture put nothing down
+        val putsNothingDown =
+            eventType == MoonBridge.LI_TOUCH_EVENT_HOVER ||
+                eventType == MoonBridge.LI_TOUCH_EVENT_HOVER_LEAVE ||
+                eventType == MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL
+        if (event.downTime == cancelledDownTime && !putsNothingDown) return true
 
         val taken = sendTouchEvents(view, event, eventType)
         if (taken) {
@@ -62,14 +74,18 @@ internal class NativeTouch(
         return taken
     }
 
-    // BOREALIS: a finger that the host took is down until its up or cancel (stream)
+    // BOREALIS: a finger that the host took is down until its up or cancel. A move puts it down
+    // there too, when it was sent (stream)
     private fun noteNativeTouch(event: MotionEvent) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_POINTER_DOWN -> nativeTouchDown = true
+            MotionEvent.ACTION_POINTER_DOWN -> touchDownTime = event.downTime
+
+            MotionEvent.ACTION_MOVE ->
+                if (geometry.streamViewHasSize()) touchDownTime = event.downTime
 
             MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_CANCEL -> nativeTouchDown = false
+            MotionEvent.ACTION_CANCEL -> touchDownTime = NO_GESTURE
         }
     }
 
@@ -79,7 +95,7 @@ internal class NativeTouch(
     private fun fallBackToDirectTouch() {
         nativeTouchRefused = true
         // A host that refused took no finger: nothing to cancel when the mode changes
-        nativeTouchDown = false
+        touchDownTime = NO_GESTURE
         BorealisLog.i(LogTag.INPUT, "the host takes no touch events, the touch mode is direct")
         showDirectTouch()
     }
@@ -92,8 +108,9 @@ internal class NativeTouch(
 
     // BOREALIS: cancels the finger the host took, once, when its up can no longer come (stream)
     fun cancelNativeTouch() {
-        if (!nativeTouchDown) return
-        nativeTouchDown = false
+        if (touchDownTime == NO_GESTURE) return
+        cancelledDownTime = touchDownTime
+        touchDownTime = NO_GESTURE
         sendCancelAllTouches()
     }
 
@@ -144,4 +161,8 @@ internal class NativeTouch(
     // the host takes it; a host that refuses puts the session in Direct (stream)
     fun hostTookTouch(touchMode: TouchMode, view: View?, event: MotionEvent): Boolean =
         touchMode == TouchMode.NATIVE && view != null && trySendTouchEvent(view, event)
+
+    private companion object {
+        const val NO_GESTURE = -1L
+    }
 }

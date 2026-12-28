@@ -139,7 +139,7 @@ internal class MouseInput(
     }
 
     // BOREALIS: releases the host buttons that the mouse holds, and forgets them
-    private fun releaseMouseButtons() {
+    fun releaseMouseButtons() {
         if ((lastButtonState and MotionEvent.BUTTON_PRIMARY) != 0) {
             conn().sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
         }
@@ -181,6 +181,8 @@ internal class MouseInput(
     fun forgetButtons() {
         lastButtonState = 0
     }
+
+    fun releaseStylus() = pointer.releaseStylus()
 
     companion object {
         const val SAMSUNG_DEX_MOUSE_SOURCE = 12290

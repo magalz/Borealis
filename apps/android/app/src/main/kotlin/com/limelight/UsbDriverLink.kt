@@ -11,8 +11,7 @@ import com.limelight.binding.input.driver.UsbDriverService
 
 internal class UsbDriverLink(
     private val activity: Activity,
-    // Kept (BORE-235): detekt does not see the call inside the connection object.
-    @Suppress("UnusedPrivateProperty") private val pads: () -> ControllerHandler,
+    pads: () -> ControllerHandler,
     private val promptListener: UsbDriverService.UsbDriverStateListener,
 ) {
     // BOREALIS: the first frame was on screen, so an ending stream "stopped" and did not fail to

@@ -18,6 +18,7 @@ import org.junit.Test
 internal class ReleaseGateTest : MotionTestBase() {
     private val downType = MoonBridge.LI_TOUCH_EVENT_DOWN.toInt()
     private val moveType = MoonBridge.LI_TOUCH_EVENT_MOVE.toInt()
+    private val cancelAll = MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL.toInt()
 
     private val gesture = Gesture()
 
@@ -123,5 +124,93 @@ internal class ReleaseGateTest : MotionTestBase() {
         one(MotionEvent.ACTION_DOWN)
 
         assertThat(touches()).containsExactly(downType)
+    }
+
+    // ----- A finger that the host has only from a move -----
+
+    private fun landInDirectThenMoveInNative() {
+        rig.session.setTouchMode(TouchMode.DIRECT)
+        one(MotionEvent.ACTION_DOWN)
+        rig.session.setTouchMode(TouchMode.NATIVE)
+        one(MotionEvent.ACTION_MOVE, x = 200f)
+        forgetSent()
+    }
+
+    private fun assertDroppedUntilANewFinger() {
+        forgetSent()
+        one(MotionEvent.ACTION_MOVE, x = 220f)
+        one(MotionEvent.ACTION_UP, x = 220f)
+        assertThat(touches()).isEmpty()
+        one(MotionEvent.ACTION_DOWN)
+        assertThat(touches()).containsExactly(downType)
+    }
+
+    @Test
+    fun `the menu cancels a finger that landed in Direct and moved in Native`() {
+        stream()
+        landInDirectThenMoveInNative()
+
+        rig.openChrome()
+
+        assertThat(touches()).containsExactly(cancelAll)
+        rig.closeChrome()
+        assertDroppedUntilANewFinger()
+    }
+
+    @Test
+    fun `the input let go cancels a finger that landed while the pad was in Move and moved`() {
+        stream(pad = true)
+        rig.configurePad()
+        one(MotionEvent.ACTION_DOWN)
+        rig.configurePad()
+        rig.configurePad()
+        one(MotionEvent.ACTION_MOVE, x = 200f)
+        forgetSent()
+
+        rig.toggleGrab()
+
+        assertThat(touches()).containsExactly(cancelAll)
+        rig.toggleGrab()
+        assertDroppedUntilANewFinger()
+    }
+
+    @Test
+    fun `a finger that landed in Direct and never moved in Native is not cancelled`() {
+        stream()
+        rig.session.setTouchMode(TouchMode.DIRECT)
+        one(MotionEvent.ACTION_DOWN)
+        rig.session.setTouchMode(TouchMode.NATIVE)
+        forgetSent()
+
+        rig.openChrome()
+
+        assertThat(touches()).isEmpty()
+    }
+
+    @Test
+    fun `a move that the gate drops leaves nothing for the menu to cancel`() {
+        stream()
+        one(MotionEvent.ACTION_DOWN)
+        menuOpensAndCloses()
+        one(MotionEvent.ACTION_MOVE, x = 200f)
+        forgetSent()
+
+        rig.openChrome()
+
+        assertThat(touches()).isEmpty()
+    }
+
+    @Test
+    fun `a move that was not sent, for want of a view size, is not cancelled`() {
+        streaming(width = 0)
+        rig.session.setTouchMode(TouchMode.DIRECT)
+        one(MotionEvent.ACTION_DOWN)
+        rig.session.setTouchMode(TouchMode.NATIVE)
+        one(MotionEvent.ACTION_MOVE, x = 200f)
+        forgetSent()
+
+        rig.openChrome()
+
+        assertThat(touches()).isEmpty()
     }
 }

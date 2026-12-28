@@ -182,6 +182,8 @@ internal class MouseInput(
         lastButtonState = 0
     }
 
+    fun releaseStylus() = pointer.releaseStylus()
+
     companion object {
         const val SAMSUNG_DEX_MOUSE_SOURCE = 12290
         private const val HIGH_RES_SCROLL_UNIT = 120

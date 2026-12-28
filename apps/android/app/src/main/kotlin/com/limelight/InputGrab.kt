@@ -83,6 +83,7 @@ internal class InputGrab(
             capture().disableCapture()
             mouse.releaseMouseButtons()
             releaseHeld()
+            mouse.releaseStylus()
         }
 
         // Grab/ungrab system keyboard shortcuts

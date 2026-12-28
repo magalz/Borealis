@@ -33,6 +33,11 @@ internal class MousePointer(
     private var lastAbsTouchDownX = 0f
     private var lastAbsTouchDownY = 0f
 
+    // BOREALIS: the mouse button that the pen has down on the PC, and whether the app released it
+    // before the pen lifted
+    private var stylusButton: Byte? = null
+    private var stylusReleased = false
+
     // Send the deltas straight from the motion event
     fun sendRelativeMove(event: MotionEvent) {
         val deltaX = capture().getRelativeAxisX(event).toInt().toShort()
@@ -126,12 +131,24 @@ internal class MousePointer(
             lastAbsTouchDownTime = event.eventTime
             lastAbsTouchDownX = x
             lastAbsTouchDownY = y
+            stylusButton = button
+            stylusReleased = false
         } else {
             lastAbsTouchUpTime = event.eventTime
             lastAbsTouchUpX = x
             lastAbsTouchUpY = y
+            stylusButton = null
         }
-        conn().sendMouseButton(button, down)
+        // BOREALIS: the lift of a pen that the app released sends no second release
+        if (down || !stylusReleased) conn().sendMouseButton(button, down)
+    }
+
+    // BOREALIS: releases the button that the pen has down, once: the input is let go
+    fun releaseStylus() {
+        val button = stylusButton ?: return
+        stylusButton = null
+        stylusReleased = true
+        conn().sendMouseButtonUp(button)
     }
 
     // BOREALIS: where the origin of the stream view is in the frame of the event of [view]: the

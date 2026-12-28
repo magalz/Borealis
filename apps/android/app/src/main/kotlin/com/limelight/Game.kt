@@ -83,7 +83,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
+// LargeClass stays because the class waits for its split (Sprint 18d backlog).
+// Kept (BORE-236): Android, the connection and the views call 37 of its functions by name.
 @Suppress("LargeClass", "TooManyFunctions")
 class Game :
     ComponentActivity(),

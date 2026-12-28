@@ -854,6 +854,7 @@ class Game :
 
     // BOREALIS: the grab goes: what is held goes up. A pause can come before the owners (stream)
     private fun releaseHeld() {
+        stylus.cancelPen()
         if (!::fingerTouch.isInitialized) return
         fingerTouch.releaseFingers()
         if (!::streamActions.isInitialized) return

@@ -58,6 +58,33 @@ internal class NativeTouchStateTest : MotionTestBase() {
     }
 
     @Test
+    fun `a second finger alone, after a first one that went down in Direct, is cancelled`() {
+        streaming()
+        rig.session.setTouchMode(TouchMode.DIRECT)
+        touch(streamView, down())
+        native()
+        forgetSent()
+
+        val second =
+            fingerEvent(
+                MotionEvent.ACTION_POINTER_DOWN,
+                listOf(160f to 90f, 240f to 135f),
+                index = 1,
+            ) {
+                eventTime = TIME + 100
+            }
+        touch(streamView, second)
+        rig.session.openMenu()
+
+        assertThat(types())
+            .containsExactly(
+                MoonBridge.LI_TOUCH_EVENT_DOWN.toInt(),
+                MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL.toInt(),
+            )
+            .inOrder()
+    }
+
+    @Test
     fun `a finger that went up is not cancelled when the chrome takes the input`() {
         streaming()
         native()

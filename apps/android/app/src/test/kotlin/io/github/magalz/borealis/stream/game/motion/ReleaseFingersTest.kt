@@ -158,6 +158,26 @@ internal class ReleaseFingersTest : MotionTestBase() {
         assertThat(touches()).containsExactly(downType, moveType, upType).inOrder()
     }
 
+    @Test
+    fun `two fingers that move after a cancelled Native gesture send nothing at all`() {
+        stream(TouchMode.NATIVE)
+        one(MotionEvent.ACTION_DOWN)
+        rig.openChrome()
+        rig.closeChrome()
+        forgetSent()
+
+        two(MotionEvent.ACTION_POINTER_DOWN, 1, 100f, 200f)
+        for (y in listOf(110f, 130f, 150f)) {
+            pass(10)
+            two(MotionEvent.ACTION_MOVE, 0, 100f, 200f, y)
+        }
+        two(MotionEvent.ACTION_POINTER_UP, 1, 100f, 200f, 150f)
+        one(MotionEvent.ACTION_UP, y = 150f)
+        pass(1000)
+
+        assertThat(sent()).isEmpty()
+    }
+
     // ----- Direct -----
 
     @Test
@@ -399,6 +419,14 @@ internal class ReleaseFingersTest : MotionTestBase() {
         stream(TouchMode.TRACKPAD)
         drag()
         one(MotionEvent.ACTION_UP)
+
+        assertNothingIsReleased()
+    }
+
+    @Test
+    fun `after a Direct finger that held the button lifted, the menu releases nothing`() {
+        stream(TouchMode.DIRECT)
+        tap(hold = 200)
 
         assertNothingIsReleased()
     }

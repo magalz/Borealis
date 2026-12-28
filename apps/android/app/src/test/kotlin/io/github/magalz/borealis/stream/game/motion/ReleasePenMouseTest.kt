@@ -46,6 +46,19 @@ internal class ReleasePenMouseTest : MotionTestBase() {
     }
 
     @Test
+    fun `a released pen that stays down is not released again`() {
+        hostWithoutPens()
+        pen(MotionEvent.ACTION_DOWN)
+        forgetSent()
+
+        rig.openChrome()
+        rig.closeChrome()
+        rig.openChrome()
+
+        assertThat(buttons()).containsExactly(release(left))
+    }
+
+    @Test
     fun `the input let go releases the button of an eraser that touches, once`() {
         hostWithoutPens()
         pen(MotionEvent.ACTION_DOWN, MotionEvent.TOOL_TYPE_ERASER)

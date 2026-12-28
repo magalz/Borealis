@@ -482,11 +482,7 @@ class Game :
             )
         // BOREALIS: first rendered frame ends the watchdog
         decoderRenderer.firstFrameSignal.listener = Runnable {
-            firstFrameShown = true // BOREALIS
-            val usbBinder = usbDriverBinder // BOREALIS
-            if (usbBinder != null) {
-                usbBinder.onStreamReady()
-            }
+            onFirstFrame()
             startupGuard.onFirstFrame()
             streamSession.onFirstFrame()
         }
@@ -676,12 +672,31 @@ class Game :
         }
 
         if (prefConfig.usbDriver) {
-            // Start the USB driver
-            bindService(
-                Intent(this, UsbDriverService::class.java),
-                usbDriverServiceConnection,
-                Service.BIND_AUTO_CREATE,
-            )
+            bind()
+        }
+    }
+
+    private fun bind() {
+        // Start the USB driver
+        bindService(
+            Intent(this, UsbDriverService::class.java),
+            usbDriverServiceConnection,
+            Service.BIND_AUTO_CREATE,
+        )
+    }
+
+    private fun unbind() {
+        if (connectedToUsbDriverService) {
+            // Unbind from the discovery service
+            unbindService(usbDriverServiceConnection)
+        }
+    }
+
+    private fun onFirstFrame() {
+        firstFrameShown = true // BOREALIS
+        val usbBinder = usbDriverBinder // BOREALIS
+        if (usbBinder != null) {
+            usbBinder.onStreamReady()
         }
     }
 
@@ -1023,10 +1038,7 @@ class Game :
         lowLatencyWifiLock?.release()
         highPerfWifiLock?.release()
 
-        if (connectedToUsbDriverService) {
-            // Unbind from the discovery service
-            unbindService(usbDriverServiceConnection)
-        }
+        unbind()
 
         // Destroy the capture provider
         inputCaptureProvider.destroy()

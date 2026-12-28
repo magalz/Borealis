@@ -11,7 +11,7 @@ internal class KeyChords(
     private var modifierFlags = 0
     private var waitingForAllModifiersUp = false
     private var specialKeyCode = KeyEvent.KEYCODE_UNKNOWN
-    // BOREALIS: keys whose key down a waiting chord ate, so their key up is eaten too
+    // BOREALIS: keys whose key down a chord ate; their key up is eaten, released if the PC has it
     private val keysEatenByChord = mutableSetOf<Int>()
 
     // Returns true if the key stroke was consumed
@@ -24,8 +24,8 @@ internal class KeyChords(
             this.modifierFlags = this.modifierFlags and modifierMask.inv()
         }
 
-        // BOREALIS: the host never saw the key down of a key that a waiting chord ate, so its key
-        // up is eaten too
+        // BOREALIS: the key up of a key whose key down a waiting chord ate is eaten too; if the
+        // PC has it down from an earlier key down, KeyboardInput releases it
         val eatenKeyUp = !down && keysEatenByChord.remove(androidKeyCode)
 
         // A key that goes down again while no chord waits came up without this code seeing it (the
@@ -70,9 +70,9 @@ internal class KeyChords(
         eatenKeyUp: Boolean,
     ): Boolean {
         if (specialKeyCode == androidKeyCode) {
-            // If this is a key up for the special key itself, eat that because the host never saw
-            // the original key down (BOREALIS: a key down of it eats its key up too, which may
-            // come after the modifiers)
+            // If this is a key up for the special key itself, eat that: the chord ate its down
+            // (BOREALIS: a key down of it eats its key up too, which may come after the
+            // modifiers; KeyboardInput releases the key if the PC has it down)
             if (down) {
                 keysEatenByChord.add(androidKeyCode)
             }
@@ -140,8 +140,8 @@ internal class KeyChords(
         // the modifiers come up
         specialKeyCode = code
         waitingForAllModifiersUp = true
-        // BOREALIS: the host never sees this key down, so its key up is eaten even when it comes
-        // after the modifiers, which end the chord
+        // BOREALIS: this key down is eaten, so its key up is too, even after the modifiers end the
+        // chord; KeyboardInput releases the key if the PC has it down from before
         keysEatenByChord.add(code)
     }
 

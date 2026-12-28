@@ -67,7 +67,7 @@ internal class KeyboardInput(
             if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
             else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
         )
-        // BOREALIS: keys held down are released when the chrome takes the input
+        // BOREALIS: released on chrome capture, on input let go and when a chord eats the key up
         heldKeys.down(translated.toInt() and VIRTUAL_KEY_MASK)
     }
 
@@ -109,7 +109,7 @@ internal class KeyboardInput(
             if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
             else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
         )
-        // BOREALIS: keys held down are released when the chrome takes the input
+        // BOREALIS: released on chrome capture, on input let go and when a chord eats the key up
         heldKeys.up(translated.toInt() and VIRTUAL_KEY_MASK)
     }
 

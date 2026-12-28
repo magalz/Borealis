@@ -1,8 +1,8 @@
 package io.github.magalz.borealis.stream.host
 
 /**
- * The keys (Windows virtual-key codes) that were sent down to the PC and have not gone up, so the
- * chrome can release them when it takes the input. Safe to call from any thread.
+ * The keys (Windows virtual-key codes) sent down to the PC and not yet up, released when the chrome
+ * takes the input, the input is let go or a chord eats a key up. Safe from any thread.
  */
 class HeldKeys {
     private val keys = LinkedHashSet<Int>()

@@ -1,6 +1,7 @@
 package io.github.magalz.borealis.stream.game.motion
 
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import com.limelight.binding.input.virtual_controller.VirtualController
 import io.github.magalz.borealis.stream.game.GameRig
@@ -10,6 +11,16 @@ import org.robolectric.util.ReflectionHelpers
 
 /** The chord Ctrl+Alt+Shift+Z takes effect this long after its keys. */
 private const val TOGGLE_GRAB_MS = 250L
+
+/** The down time of the gesture that goes on: each ACTION_DOWN starts a gesture with its own. */
+internal class Gesture {
+    private var downTime = 0L
+
+    fun downTime(action: Int): Long {
+        if (action == MotionEvent.ACTION_DOWN) downTime++
+        return downTime
+    }
+}
 
 /** The chord that lets the input go, and the next time takes it back. */
 internal fun GameRig.toggleGrab() {

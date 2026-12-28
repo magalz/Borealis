@@ -18,6 +18,8 @@ internal class ReleasePenMouseTest : MotionTestBase() {
     private val left = MouseButtonPacket.BUTTON_LEFT
     private val right = MouseButtonPacket.BUTTON_RIGHT
 
+    private val gesture = Gesture()
+
     private fun hostWithoutPens() {
         ShadowRecordingBridge.intResult = MoonBridge.LI_ERR_UNSUPPORTED
         streaming()
@@ -26,7 +28,10 @@ internal class ReleasePenMouseTest : MotionTestBase() {
     private fun pen(action: Int, tool: Int = MotionEvent.TOOL_TYPE_STYLUS) =
         touch(
             streamView,
-            motionEventOf(InputDevice.SOURCE_STYLUS, action) { pointer(100f, 100f, tool) },
+            motionEventOf(InputDevice.SOURCE_STYLUS, action) {
+                pointer(100f, 100f, tool)
+                downTime = gesture.downTime(action)
+            },
         )
 
     @Test

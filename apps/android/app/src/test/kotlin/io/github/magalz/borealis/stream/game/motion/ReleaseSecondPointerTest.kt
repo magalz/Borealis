@@ -14,6 +14,7 @@ import org.junit.Test
  */
 internal class ReleaseSecondPointerTest : MotionTestBase() {
     private val left = MouseButtonPacket.BUTTON_LEFT
+    private val gesture = Gesture()
 
     /** A pen that touches, alone, and then a finger that joins it. */
     private fun penAndFinger() {
@@ -23,6 +24,7 @@ internal class ReleaseSecondPointerTest : MotionTestBase() {
             streamView,
             motionEventOf(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN) {
                 pointer(100f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
+                downTime = gesture.downTime(MotionEvent.ACTION_DOWN)
             },
         )
         both(MotionEvent.ACTION_POINTER_DOWN, index = 1)
@@ -36,6 +38,7 @@ internal class ReleaseSecondPointerTest : MotionTestBase() {
                 pointer(100f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
                 pointer(200f, 100f, MotionEvent.TOOL_TYPE_FINGER)
                 actionIndex = index
+                downTime = gesture.downTime(action)
             },
         )
 
@@ -65,6 +68,7 @@ internal class ReleaseSecondPointerTest : MotionTestBase() {
             streamView,
             motionEventOf(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN) {
                 pointer(100f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
+                downTime = gesture.downTime(MotionEvent.ACTION_DOWN)
             },
         )
         forgetSent()
@@ -76,6 +80,7 @@ internal class ReleaseSecondPointerTest : MotionTestBase() {
                     pointer(100f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
                     pointer(200f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
                     actionIndex = 1
+                    downTime = gesture.downTime(action)
                 },
             )
         }
@@ -93,6 +98,7 @@ internal class ReleaseSecondPointerTest : MotionTestBase() {
             streamView,
             motionEventOf(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP) {
                 pointer(100f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
+                downTime = gesture.downTime(MotionEvent.ACTION_UP)
             },
         )
 

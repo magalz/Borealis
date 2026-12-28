@@ -22,7 +22,8 @@ internal class NativeTouchStateTest : MotionTestBase() {
     private fun types() =
         ShadowRecordingBridge.named("sendTouchEvent").map { (it.args[0] as Byte).toInt() }
 
-    private fun down() = finger(MotionEvent.ACTION_DOWN, 160f, 90f)
+    private fun down(gesture: Long = 1) =
+        finger(MotionEvent.ACTION_DOWN, 160f, 90f) { downTime = gesture }
 
     private fun menuOpensAndCloses() {
         rig.session.openMenu()
@@ -45,17 +46,21 @@ internal class NativeTouchStateTest : MotionTestBase() {
                 index = 1,
             ) {
                 eventTime = TIME + 100
+                downTime = 1
             }
         val both = listOf(160f to 90f, 240f to 135f)
         touch(streamView, second)
-        touch(streamView, fingerEvent(MotionEvent.ACTION_MOVE, both))
-        touch(streamView, fingerEvent(MotionEvent.ACTION_POINTER_UP, both))
-        touch(streamView, finger(MotionEvent.ACTION_UP, 240f, 135f, TIME + 200))
+        touch(streamView, fingerEvent(MotionEvent.ACTION_MOVE, both) { downTime = 1 })
+        touch(streamView, fingerEvent(MotionEvent.ACTION_POINTER_UP, both) { downTime = 1 })
+        touch(
+            streamView,
+            finger(MotionEvent.ACTION_UP, 240f, 135f, TIME + 200) { downTime = 1 },
+        )
         rig.session.openMenu()
         assertThat(types()).isEmpty()
         rig.session.closePanel()
         idle(1)
-        touch(streamView, down())
+        touch(streamView, down(gesture = 2))
 
         assertThat(types()).containsExactly(MoonBridge.LI_TOUCH_EVENT_DOWN.toInt())
     }
@@ -75,6 +80,7 @@ internal class NativeTouchStateTest : MotionTestBase() {
                 index = 1,
             ) {
                 eventTime = TIME + 100
+                downTime = 1
             }
         touch(streamView, second)
         rig.session.openMenu()

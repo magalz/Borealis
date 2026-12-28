@@ -26,6 +26,7 @@ internal class ReleaseFingersTest : MotionTestBase() {
     private val upType = MoonBridge.LI_TOUCH_EVENT_UP.toInt()
 
     private var now = TIME
+    private val gesture = Gesture()
 
     private fun pass(millis: Long) {
         idle(millis)
@@ -33,12 +34,15 @@ internal class ReleaseFingersTest : MotionTestBase() {
     }
 
     private fun one(action: Int, x: Float = 100f, y: Float = 90f) =
-        touch(streamView, finger(action, x, y, now))
+        touch(streamView, finger(action, x, y, now) { downTime = gesture.downTime(action) })
 
     private fun two(action: Int, index: Int, first: Float, second: Float, y: Float = 90f) =
         touch(
             streamView,
-            fingerEvent(action, listOf(first to y, second to y), index) { eventTime = now },
+            fingerEvent(action, listOf(first to y, second to y), index) {
+                eventTime = now
+                downTime = gesture.downTime(action)
+            },
         )
 
     private fun touches() =

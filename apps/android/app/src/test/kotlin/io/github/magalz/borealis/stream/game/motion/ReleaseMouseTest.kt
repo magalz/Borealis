@@ -1,5 +1,7 @@
 package io.github.magalz.borealis.stream.game.motion
 
+import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.input.MouseButtonPacket
@@ -10,10 +12,22 @@ import org.junit.Test
 /** A mouse button that the host has down goes up when the input is let go. */
 internal class ReleaseMouseTest : MotionTestBase() {
     private val left = MouseButtonPacket.BUTTON_LEFT
+    private val gesture = Gesture()
+
+    private fun mouseOfGesture(action: Int, buttons: Int) =
+        rig.game.onGenericMotion(
+            streamView,
+            motionEventOf(InputDevice.SOURCE_MOUSE, action) {
+                pointer(10f, 20f)
+                buttonState = buttons
+                eventTime = SystemClock.uptimeMillis()
+                downTime = gesture.downTime(action)
+            },
+        )
 
     private fun held(buttons: Int = MotionEvent.BUTTON_PRIMARY) {
         streaming()
-        mouse(MotionEvent.ACTION_DOWN, buttons)
+        mouseOfGesture(MotionEvent.ACTION_DOWN, buttons)
         forgetSent()
     }
 
@@ -24,7 +38,7 @@ internal class ReleaseMouseTest : MotionTestBase() {
         rig.toggleGrab()
         assertThat(buttons()).containsExactly(release(left))
         forgetSent()
-        mouse(MotionEvent.ACTION_UP, 0)
+        mouseOfGesture(MotionEvent.ACTION_UP, 0)
 
         assertThat(buttons()).isEmpty()
     }
@@ -50,8 +64,8 @@ internal class ReleaseMouseTest : MotionTestBase() {
     @Test
     fun `the input let go with no button down releases nothing`() {
         streaming()
-        mouse(MotionEvent.ACTION_DOWN, MotionEvent.BUTTON_PRIMARY)
-        mouse(MotionEvent.ACTION_UP, 0)
+        mouseOfGesture(MotionEvent.ACTION_DOWN, MotionEvent.BUTTON_PRIMARY)
+        mouseOfGesture(MotionEvent.ACTION_UP, 0)
         forgetSent()
 
         rig.toggleGrab()
@@ -66,8 +80,8 @@ internal class ReleaseMouseTest : MotionTestBase() {
         rig.toggleGrab()
         forgetSent()
 
-        mouse(MotionEvent.ACTION_MOVE, MotionEvent.BUTTON_PRIMARY)
-        mouse(MotionEvent.ACTION_UP, 0)
+        mouseOfGesture(MotionEvent.ACTION_MOVE, MotionEvent.BUTTON_PRIMARY)
+        mouseOfGesture(MotionEvent.ACTION_UP, 0)
 
         assertThat(buttons()).containsExactly(press(left), release(left)).inOrder()
     }

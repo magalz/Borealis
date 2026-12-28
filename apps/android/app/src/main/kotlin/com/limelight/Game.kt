@@ -271,7 +271,14 @@ class Game :
             ) {
                 streamSession
             }
-        grab = InputGrab(this, { inputCaptureProvider }, mouse, ::currentChromeMode)
+        grab =
+            InputGrab(
+                this,
+                { inputCaptureProvider },
+                mouse,
+                ::currentChromeMode,
+                ::releaseHeld,
+            )
         chords = KeyChords({ streamSession }, grab)
 
         streamView.setOnCapturedPointerListener { view, motionEvent ->
@@ -842,6 +849,12 @@ class Game :
     // exists
     private fun currentChromeMode(): ChromeMode {
         return if (::streamSession.isInitialized) streamSession.chromeMode else ChromeMode.IDLE
+    }
+
+    // BOREALIS: the grab goes: what is held goes up. A pause can come before the owners (stream)
+    private fun releaseHeld() {
+        if (!::fingerTouch.isInitialized) return
+        if (!::streamActions.isInitialized) return
     }
 
     // BOREALIS: the chrome takes the input: release what is held and drop the pointer capture

@@ -23,14 +23,6 @@ internal class FingerTouch(
     val touchContextMap = arrayOfNulls<TouchContext>(2)
     private var threeFingerDownTime: Long? = null
 
-    private fun getTouchContext(actionIndex: Int): TouchContext? {
-        return if (actionIndex < touchContextMap.size) {
-            touchContextMap[actionIndex]
-        } else {
-            null
-        }
-    }
-
     // Three fingers are down: notes when, and cancels the first and second touches to avoid
     // erroneous events
     private fun startThreeFingerGesture(event: MotionEvent) {
@@ -190,7 +182,7 @@ internal class FingerTouch(
         val eventX = (event.getX(actionIndex) + xOffset).toInt()
         val eventY = (event.getY(actionIndex) + yOffset).toInt()
 
-        val context = getTouchContext(actionIndex) ?: return false
+        val context = touchContextMap.getOrNull(actionIndex) ?: return false
 
         when (event.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> fingerDown(context, event, eventX, eventY)

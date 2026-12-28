@@ -1,5 +1,7 @@
 package io.github.magalz.borealis.stream.game
 
+import android.os.Looper
+import android.os.Message
 import com.google.common.truth.Truth.assertThat
 import com.limelight.nvstream.ConnectionContext
 import com.limelight.nvstream.NvConnection
@@ -42,6 +44,17 @@ internal val GameRig.connectionContext: ConnectionContext
 /** The stream that the activity asked the connection for. */
 internal val GameRig.streamConfiguration: StreamConfiguration
     get() = checkNotNull(connectionContext.streamConfig)
+
+/** How many messages of the USB driver service wait in the queue of the main looper. */
+internal fun serviceMessagesPending(): Int {
+    var pending = 0
+    var message = ReflectionHelpers.getField<Message?>(Looper.getMainLooper().queue, "mMessages")
+    while (message != null) {
+        if (message.callback?.javaClass?.name?.contains("UsbDriverService") == true) pending++
+        message = ReflectionHelpers.getField<Message?>(message, "next")
+    }
+    return pending
+}
 
 /** The toasts that were shown, as a whole: no other, and each one with this text. */
 internal fun assertToasts(vararg texts: String) {

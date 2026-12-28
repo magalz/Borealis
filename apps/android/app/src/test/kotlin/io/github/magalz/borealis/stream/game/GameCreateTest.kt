@@ -3,8 +3,6 @@ package io.github.magalz.borealis.stream.game
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.wifi.WifiManager
-import android.os.Looper
-import android.os.Message
 import android.view.InputDevice
 import android.view.View
 import android.view.WindowManager
@@ -376,18 +374,6 @@ internal class GameCreateTest : GameTestBase() {
         rig.create()
 
         assertThat(gamepadMask).isEqualTo(1)
-    }
-
-    /** How many messages of the USB driver service wait in the queue of the main looper. */
-    private fun serviceMessagesPending(): Int {
-        var pending = 0
-        var message =
-            ReflectionHelpers.getField<Message?>(Looper.getMainLooper().queue, "mMessages")
-        while (message != null) {
-            if (message.callback?.javaClass?.name?.contains("UsbDriverService") == true) pending++
-            message = ReflectionHelpers.getField<Message?>(message, "next")
-        }
-        return pending
     }
 
     /** What the activity looked like at the moment the session heard of the first frame. */

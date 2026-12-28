@@ -20,6 +20,9 @@ class HeldKeys {
         keys.remove(vk)
     }
 
+    /** Whether [vk] is down. */
+    @Synchronized fun isDown(vk: Int): Boolean = vk in keys
+
     /** Calls [release] for every held key, the last pressed first, and forgets them. */
     fun releaseAll(release: (Int) -> Unit) {
         val held = synchronized(this) { keys.toList().asReversed().also { keys.clear() } }

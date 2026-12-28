@@ -75,6 +75,7 @@ internal class KeyboardInput(
     // was handled.
     fun keyUpForHost(event: KeyEvent): Boolean {
         if (chords.handleSpecialKeys(event.keyCode, false, false)) {
+            releaseEatenKey(event)
             return true
         }
 
@@ -92,6 +93,12 @@ internal class KeyboardInput(
             sendKeyUp(event, translated)
             true
         }
+    }
+
+    // BOREALIS: a chord can eat the key up of a key that the PC has down, which still needs it
+    private fun releaseEatenKey(event: KeyEvent) {
+        val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
+        if (heldKeys.isDown(translated.toInt() and VIRTUAL_KEY_MASK)) sendKeyUp(event, translated)
     }
 
     private fun sendKeyUp(event: KeyEvent, translated: Short) {

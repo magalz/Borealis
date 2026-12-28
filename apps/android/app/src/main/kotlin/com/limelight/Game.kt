@@ -2,11 +2,7 @@ package com.limelight
 
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
-import android.app.Service
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Rect
@@ -17,7 +13,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.util.Rational
 import android.view.InputDevice
@@ -137,9 +132,6 @@ class Game :
     // onStop each ask for a stop, and a second one only waits for the first (leave)
     private val stopClaimed = AtomicBoolean(false)
     private val connectionStopped = CompletableFuture<Unit>()
-    // BOREALIS: the first frame was on screen, so an ending stream "stopped" and did not fail to
-    // start (stream)
-    @Volatile private var firstFrameShown = false
     // BOREALIS: the last fixed text of a failed start, shown on the error screen instead of as a
     // toast (stream)
     @Volatile private var startNote: String? = null
@@ -181,30 +173,7 @@ class Game :
     private var highPerfWifiLock: WifiManager.WifiLock? = null
     private var lowLatencyWifiLock: WifiManager.WifiLock? = null
 
-    private var connectedToUsbDriverService = false
-    // BOREALIS: the driver service waits for the first frame before it shows a permission dialog
-    @Volatile private var usbDriverBinder: UsbDriverService.UsbDriverBinder? = null
-    private val usbDriverServiceConnection: ServiceConnection =
-        object : ServiceConnection {
-            override fun onServiceConnected(componentName: ComponentName, iBinder: IBinder) {
-                val binder = iBinder as UsbDriverService.UsbDriverBinder
-                binder.setListener(controllerHandler)
-                binder.setStateListener(this@Game)
-                binder.start()
-                connectedToUsbDriverService = true
-                // BOREALIS: set the binder first, then read the flag: the first-frame listener does
-                // the reverse
-                usbDriverBinder = binder
-                if (firstFrameShown) {
-                    binder.onStreamReady()
-                }
-            }
-
-            override fun onServiceDisconnected(componentName: ComponentName) {
-                connectedToUsbDriverService = false
-                usbDriverBinder = null // BOREALIS
-            }
-        }
+    private val usbDriver = UsbDriverLink(this, { controllerHandler }, this)
 
     // The EXTRA_ constants are the persistent format of the intent that starts the stream.
     companion object {
@@ -482,7 +451,7 @@ class Game :
             )
         // BOREALIS: first rendered frame ends the watchdog
         decoderRenderer.firstFrameSignal.listener = Runnable {
-            onFirstFrame()
+            usbDriver.onFirstFrame()
             startupGuard.onFirstFrame()
             streamSession.onFirstFrame()
         }
@@ -672,31 +641,7 @@ class Game :
         }
 
         if (prefConfig.usbDriver) {
-            bind()
-        }
-    }
-
-    private fun bind() {
-        // Start the USB driver
-        bindService(
-            Intent(this, UsbDriverService::class.java),
-            usbDriverServiceConnection,
-            Service.BIND_AUTO_CREATE,
-        )
-    }
-
-    private fun unbind() {
-        if (connectedToUsbDriverService) {
-            // Unbind from the discovery service
-            unbindService(usbDriverServiceConnection)
-        }
-    }
-
-    private fun onFirstFrame() {
-        firstFrameShown = true // BOREALIS
-        val usbBinder = usbDriverBinder // BOREALIS
-        if (usbBinder != null) {
-            usbBinder.onStreamReady()
+            usbDriver.bind()
         }
     }
 
@@ -1038,7 +983,7 @@ class Game :
         lowLatencyWifiLock?.release()
         highPerfWifiLock?.release()
 
-        unbind()
+        usbDriver.unbind()
 
         // Destroy the capture provider
         inputCaptureProvider.destroy()
@@ -1399,7 +1344,7 @@ class Game :
 
         // BOREALIS: the last frame, copied before the connectivity test; a stage fails after the
         // first frame only rarely. The first frame was shown, so the chrome host exists (stream)
-        if (firstFrameShown) chromeHost.freezeFrame()
+        if (usbDriver.firstFrameShown) chromeHost.freezeFrame()
 
         // Perform a connection test if the failure could be due to a blocked port
         // This does network I/O, so don't do it on the main thread.
@@ -1436,7 +1381,7 @@ class Game :
                             stage,
                             errorCode,
                             portFlags,
-                            StreamFailures.SessionState(firstFrameShown, startNote, conn),
+                            StreamFailures.SessionState(usbDriver.firstFrameShown, startNote, conn),
                         ),
                         portBlocked,
                     )
@@ -1457,7 +1402,9 @@ class Game :
         // test and the stop come later. The first frame was shown, so the chrome host exists. The
         // popup of the error stands on the copy (stream)
         if (
-            firstFrameShown && !endedByQuit && errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION
+            usbDriver.firstFrameShown &&
+                !endedByQuit &&
+                errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION
         ) {
             chromeHost.freezeFrame()
         }
@@ -1508,7 +1455,11 @@ class Game :
                                 null,
                                 errorCode,
                                 portFlags,
-                                StreamFailures.SessionState(firstFrameShown, startNote, conn),
+                                StreamFailures.SessionState(
+                                    usbDriver.firstFrameShown,
+                                    startNote,
+                                    conn,
+                                ),
                             ),
                             portBlocked,
                         )
@@ -1559,7 +1510,7 @@ class Game :
         displayedFailureDialog = true
         LimeLog.severe("The video surface was lost")
         // The last frame is copied before the connection stops and the decoder goes
-        if (firstFrameShown) chromeHost.freezeFrame()
+        if (usbDriver.firstFrameShown) chromeHost.freezeFrame()
         // The audit says how the stream ended before the stop of the connection says that the user
         // left. While the user's Quit is under way the end is the quit's, as it is for a
         // termination of any code; the answer of the quit that comes later ends nothing more
@@ -1572,7 +1523,7 @@ class Game :
         stopConnection()
         streamSession.onFailed(
             StreamFailure(
-                if (firstFrameShown) FailureKind.STOPPED else FailureKind.GENERIC,
+                if (usbDriver.firstFrameShown) FailureKind.STOPPED else FailureKind.GENERIC,
                 "The video surface was lost",
                 null,
             )

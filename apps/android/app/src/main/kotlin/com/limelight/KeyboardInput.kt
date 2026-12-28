@@ -60,15 +60,15 @@ internal class KeyboardInput(
         // Eat repeat down events
         if (event.repeatCount > 0) return
 
+        val flags = keyFlags(event)
         conn.sendKeyboardInput(
             translated,
             KeyboardPacket.KEY_DOWN,
             chords.getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
+            flags,
         )
         // BOREALIS: released on chrome capture, on input let go and when a chord eats the key up
-        heldKeys.down(translated.toInt() and VIRTUAL_KEY_MASK)
+        heldKeys.down(translated.toInt() and VIRTUAL_KEY_MASK, flags)
     }
 
     // A key up that no pad took: the special keys, then the host as a key. Returns whether the key
@@ -98,20 +98,27 @@ internal class KeyboardInput(
     // BOREALIS: a chord can eat the key up of a key that the PC has down, which still needs it
     private fun releaseEatenKey(event: KeyEvent) {
         val translated = keyboardTranslator.translate(event.keyCode, event.deviceId)
-        if (heldKeys.isDown(translated.toInt() and VIRTUAL_KEY_MASK)) sendKeyUp(event, translated)
+        if (heldKeys.isDown(translated.toInt() and VIRTUAL_KEY_MASK, keyFlags(event))) {
+            sendKeyUp(event, translated)
+        }
     }
 
     private fun sendKeyUp(event: KeyEvent, translated: Short) {
+        val flags = keyFlags(event)
         conn.sendKeyboardInput(
             translated,
             KeyboardPacket.KEY_UP,
             chords.getModifierState(event),
-            if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
-            else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED,
+            flags,
         )
         // BOREALIS: released on chrome capture, on input let go and when a chord eats the key up
-        heldKeys.up(translated.toInt() and VIRTUAL_KEY_MASK)
+        heldKeys.up(translated.toInt() and VIRTUAL_KEY_MASK, flags)
     }
+
+    // BOREALIS: the flags of a key, the same down and up: the PC knows a key by its code and them
+    private fun keyFlags(event: KeyEvent): Byte =
+        if (keyboardTranslator.hasNormalizedMapping(event.keyCode, event.deviceId)) 0
+        else MoonBridge.SS_KBE_FLAG_NON_NORMALIZED
 
     fun textForHost(event: KeyEvent): Boolean {
         // We can receive keys from a software keyboard that don't correspond to any existing

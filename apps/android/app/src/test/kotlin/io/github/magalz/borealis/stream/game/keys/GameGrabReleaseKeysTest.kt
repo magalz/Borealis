@@ -8,8 +8,8 @@ import org.junit.Test
 
 /** The keys that the host has down go up when the input is let go. */
 internal class GameGrabReleaseKeysTest : GameTestBase() {
-    private val a = SentKey(0x8041, KeyboardPacket.KEY_UP, 0, 0)
-    private val leftShift = SentKey(0x80A0, KeyboardPacket.KEY_UP, 0, 0)
+    private val a = SentKey(0x8041, KeyboardPacket.KEY_UP, 0, NON_NORMALIZED)
+    private val leftShift = SentKey(0x80A0, KeyboardPacket.KEY_UP, 0, NON_NORMALIZED)
 
     private fun toggleGrab() {
         rig.chord(KeyEvent.KEYCODE_Z)

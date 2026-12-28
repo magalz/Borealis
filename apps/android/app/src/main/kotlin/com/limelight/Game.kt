@@ -749,9 +749,9 @@ class Game :
         // BOREALIS: and drop a chord that waits for them, or the next key would do it
         chords.reset()
 
-        // BOREALIS: the release of a side button of the mouse may come while another window has
-        // the focus (stream)
-        if (!hasFocus) mouse.cancelSideButtons()
+        // BOREALIS: the release of a button of the mouse may come while another window has the
+        // focus, so what the PC has down goes up now (stream)
+        if (!hasFocus) mouse.releaseMouseButtons()
 
         // With Android native pointer capture, capture is lost when focus is lost,
         // so it must be requested again when focus is regained.

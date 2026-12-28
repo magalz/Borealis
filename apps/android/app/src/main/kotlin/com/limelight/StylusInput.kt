@@ -9,10 +9,10 @@ internal class StylusInput(
     private val conn: () -> NvConnection,
     private val geometry: PointerGeometry,
 ) {
-    // BOREALIS: whether the host has a pen down, and whether the app cancelled it: a move of that
-    // contact would put it down again on the host (stream)
-    private var penDown = false
-    private var penCancelled = false
+    // BOREALIS: the down time of the gesture whose pen the host has down, and of the one whose pen
+    // the app cancelled: a move of that contact would put it down again on the host (stream)
+    private var penDownTime = NO_GESTURE
+    private var cancelledPenDownTime = NO_GESTURE
 
     private fun sendPenEventForPointer(
         view: View,
@@ -24,12 +24,12 @@ internal class StylusInput(
         // BOREALIS: before the first layout the stream view has no size to place the pen on
         if (!geometry.streamViewHasSize()) return true
         // BOREALIS: a new press ends the cancel; until then the contact is taken and not sent
-        if (eventType == MoonBridge.LI_TOUCH_EVENT_DOWN) penCancelled = false
+        if (eventType == MoonBridge.LI_TOUCH_EVENT_DOWN) cancelledPenDownTime = NO_GESTURE
         val ofTheContact =
             eventType == MoonBridge.LI_TOUCH_EVENT_MOVE ||
                 eventType == MoonBridge.LI_TOUCH_EVENT_UP ||
                 eventType == MoonBridge.LI_TOUCH_EVENT_CANCEL
-        if (penCancelled && ofTheContact) return true
+        if (event.downTime == cancelledPenDownTime && ofTheContact) return true
         var penButtons: Byte = 0
         if ((event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0) {
             penButtons = (penButtons.toInt() or MoonBridge.LI_PEN_BUTTON_PRIMARY.toInt()).toByte()
@@ -67,29 +67,29 @@ internal class StylusInput(
                     geometry.getRotationDegrees(event, pointerIndex),
                     tiltDegrees,
                 ) != MoonBridge.LI_ERR_UNSUPPORTED
-        if (taken) notePen(eventType)
+        if (taken) notePen(eventType, event.downTime)
         return taken
     }
 
     // BOREALIS: what the host was told about the contact of the pen
-    private fun notePen(eventType: Byte) {
+    private fun notePen(eventType: Byte, downTime: Long) {
         when (eventType) {
             MoonBridge.LI_TOUCH_EVENT_DOWN,
-            MoonBridge.LI_TOUCH_EVENT_MOVE -> penDown = true
+            MoonBridge.LI_TOUCH_EVENT_MOVE -> penDownTime = downTime
             MoonBridge.LI_TOUCH_EVENT_UP,
-            MoonBridge.LI_TOUCH_EVENT_CANCEL -> penDown = false
+            MoonBridge.LI_TOUCH_EVENT_CANCEL -> penDownTime = NO_GESTURE
         }
     }
 
     // BOREALIS: cancels the pen that the host has down, once: the input is let go (stream)
     fun cancelPen() {
-        if (!penDown) return
-        penCancelled = true
+        if (penDownTime == NO_GESTURE) return
+        cancelledPenDownTime = penDownTime
         sendCancelAllPens()
     }
 
     private fun sendCancelAllPens(): Int {
-        penDown = false
+        penDownTime = NO_GESTURE
         return conn()
             .sendPenEvent(
                 MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL,
@@ -154,5 +154,9 @@ internal class StylusInput(
                     sendPenEventForPointer(view, event, eventType, toolType, event.actionIndex)
             }
         }
+    }
+
+    private companion object {
+        const val NO_GESTURE = -1L
     }
 }

@@ -44,6 +44,22 @@ class HeldKeysTest {
     }
 
     @Test
+    fun `a key is down from its press until it goes up or is released`() {
+        assertThat(held.isDown(0x41)).isFalse()
+
+        held.down(0x41)
+        held.down(0x42)
+        assertThat(held.isDown(0x41)).isTrue()
+
+        held.up(0x41)
+        assertThat(held.isDown(0x41)).isFalse()
+        assertThat(held.isDown(0x42)).isTrue()
+
+        releaseAll()
+        assertThat(held.isDown(0x42)).isFalse()
+    }
+
+    @Test
     fun `nothing is released when no key is down`() {
         assertThat(releaseAll()).isEmpty()
     }

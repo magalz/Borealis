@@ -1,11 +1,9 @@
 package com.limelight
 
 import android.annotation.SuppressLint
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
-import android.graphics.Rect
 import android.hardware.input.InputManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -14,15 +12,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Rational
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.Window
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -88,7 +83,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-// LargeClass and TooManyFunctions stay because the class waits for its split (Sprint 18d backlog).
+// LargeClass stays because the class waits for its split (Sprint 18d backlog).
+// Kept (BORE-236): Android, the connection and the views call 37 of its functions by name.
 @Suppress("LargeClass", "TooManyFunctions")
 class Game :
     ComponentActivity(),
@@ -120,9 +116,6 @@ class Game :
     private val imeKeys = ImeKeyGate { ImeKeyGate.isImeVisible(window.decorView) }
     private var displayedFailureDialog = false
     private var connected = false
-    // BOREALIS: which of the status and navigation bars the last insets of the window showed
-    // (Android 11 and later)
-    private var shownSystemBars = 0
     // BOREALIS: the stop ran: a start callback that the connection thread posted before it must not
     // open a stream that nobody ends, and a stage that fails after it is the failure that the stop
     // caused. Written on the main thread only; volatile because stageFailed reads it on the native
@@ -135,10 +128,8 @@ class Game :
     // BOREALIS: the last fixed text of a failed start, shown on the error screen instead of as a
     // toast (stream)
     @Volatile private var startNote: String? = null
-    private var autoEnterPip = false
     private var surfaceCreated = false
     private var attemptedConnection = false
-    private var suppressPipRefCount = 0
     private var pcName: String? = null
     private var appName: String? = null
     private lateinit var app: NvApp
@@ -153,6 +144,7 @@ class Game :
     private lateinit var grab: InputGrab
     private lateinit var chords: KeyChords
     private lateinit var keyboard: KeyboardInput
+    private lateinit var pictureInPicture: PictureInPicture
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private lateinit var streamView: StreamView
@@ -174,6 +166,7 @@ class Game :
     private var lowLatencyWifiLock: WifiManager.WifiLock? = null
 
     private val usbDriver = UsbDriverLink(this, { controllerHandler }, this)
+    private val systemBars = SystemBars(this) { connected }
 
     // The EXTRA_ constants are the persistent format of the intent that starts the stream.
     companion object {
@@ -197,9 +190,7 @@ class Game :
         private const val CONNECTION_TEST_PORT = 443
         private const val MAX_PACKET_SIZE = 1392
         private const val X100 = 100
-        private const val HIDE_UI_AFTER_MULTI_WINDOW_MS = 50
         private const val HIDE_UI_AFTER_CONNECT_MS = 1000
-        private const val HIDE_UI_AFTER_UI_CHANGE_MS = 2000
         private const val INPUT_GRAB_DELAY_MS = 500L
     }
 
@@ -207,12 +198,7 @@ class Game :
         // We don't want a title bar
         requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        // Full-screen
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startFullScreenWithInsets()
-        } else {
-            startFullScreenWithFlags()
-        }
+        systemBars.startFullScreen()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
 
@@ -221,72 +207,6 @@ class Game :
 
         // Inflate the content
         setContentView(R.layout.activity_game)
-    }
-
-    // The status bar is hidden from the start; the navigation bar waits for the connection.
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun startFullScreenWithInsets() {
-        // The picture takes the whole window, under where the bars are
-        fitWindowToSystemBars(false)
-
-        val decorView = window.decorView
-        val controller = checkNotNull(decorView.windowInsetsController)
-        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsets.Type.statusBars())
-
-        decorView.setOnApplyWindowInsetsListener(::onSystemBarsInsets)
-    }
-
-    // Kept (BORE-183): Android 11 to 14 fit the window to the system bars only as this says; later
-    // versions ignore it.
-    @RequiresApi(Build.VERSION_CODES.R)
-    @Suppress("DEPRECATION")
-    private fun fitWindowToSystemBars(fit: Boolean) {
-        window.setDecorFitsSystemWindows(fit)
-    }
-
-    // Kept (BORE-183): before Android 11 only these flags hide the bars and tell when they are
-    // back.
-    @Suppress("DEPRECATION")
-    private fun startFullScreenWithFlags() {
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-
-        // If we're going to use immersive mode, we want to have
-        // the entire screen
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-
-        // Listen for UI visibility events
-        window.decorView.setOnSystemUiVisibilityChangeListener { visibility ->
-            // Don't do anything if we're not connected. The first flag is set for all devices.
-            if (
-                connected &&
-                    (visibility and View.SYSTEM_UI_FLAG_FULLSCREEN == 0 ||
-                        visibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION == 0)
-            ) {
-                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
-            }
-        }
-    }
-
-    // Bars that come back during the stream are hidden again. The system also sends insets that
-    // change no bar, which must not put off a hide that waits.
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun onSystemBarsInsets(view: View, insets: WindowInsets): WindowInsets {
-        val shown =
-            intArrayOf(WindowInsets.Type.statusBars(), WindowInsets.Type.navigationBars())
-                .filter(insets::isVisible)
-                .sum()
-        if (shown != shownSystemBars) {
-            shownSystemBars = shown
-            if (shown != 0 && connected && !isInMultiWindowMode) {
-                hideSystemUi(HIDE_UI_AFTER_UI_CHANGE_MS)
-            }
-        }
-        // Nothing is consumed: the stream chrome reads these insets
-        return view.onApplyWindowInsets(insets)
     }
 
     private fun readSettingsAndFitWindow() {
@@ -717,6 +637,8 @@ class Game :
         acquireWifiLocks()
 
         readStreamIntent()
+        pictureInPicture =
+            PictureInPicture(this, prefConfig, streamView, appName, pcName) { connected }
 
         val serverCert = readServerCertificate()
 
@@ -801,76 +723,14 @@ class Game :
         }
     }
 
-    private fun getPictureInPictureParams(autoEnter: Boolean): PictureInPictureParams {
-        val builder =
-            PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(prefConfig.width, prefConfig.height))
-                .setSourceRectHint(
-                    Rect(streamView.left, streamView.top, streamView.right, streamView.bottom)
-                )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(autoEnter)
-            builder.setSeamlessResizeEnabled(true)
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (appName != null) {
-                builder.setTitle(appName)
-                if (pcName != null) {
-                    builder.setSubtitle(pcName)
-                }
-            } else if (pcName != null) {
-                builder.setTitle(pcName)
-            }
-        }
-
-        return builder.build()
-    }
-
-    private fun updatePipAutoEnter() {
-        if (!prefConfig.enablePip) {
-            return
-        }
-
-        val autoEnter = connected && suppressPipRefCount == 0
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            setPictureInPictureParams(getPictureInPictureParams(autoEnter))
-        } else {
-            autoEnterPip = autoEnter
-        }
-    }
-
-    // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
-    // picture-in-picture, so every exception is eaten and recorded.
-    @Suppress("TooGenericExceptionCaught")
     public override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-
-        // PiP is only supported on Oreo and later, and we don't need to manually enter PiP on
-        // Android S and later. On Android R, we will use onPictureInPictureRequested() instead.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            if (autoEnterPip) {
-                try {
-                    // This has thrown all sorts of weird exceptions on Samsung devices
-                    // running Oreo. Just eat them and close gracefully on leave, rather
-                    // than crashing.
-                    enterPictureInPictureMode(getPictureInPictureParams(false))
-                } catch (e: Exception) {
-                    BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
-                }
-            }
-        }
+        pictureInPicture.userLeaves()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onPictureInPictureRequested(): Boolean {
-        // Enter PiP when requested unless we're on Android 12 which supports auto-enter.
-        if (autoEnterPip && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            enterPictureInPictureMode(getPictureInPictureParams(false))
-        }
-        return true
+        return pictureInPicture.requested()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -890,78 +750,12 @@ class Game :
         inputCaptureProvider.onWindowFocusChanged(hasFocus)
     }
 
-    private val hideSystemUi = Runnable {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            applySystemBarsWithInsets()
-        } else {
-            applySystemBarsWithFlags()
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.R)
-    private fun applySystemBarsWithInsets() {
-        // In multi-window mode the window is fitted again, or the picture is drawn under the system
-        // bars. Android 15 and later ignore this, and draw under them.
-        fitWindowToSystemBars(isInMultiWindowMode)
-
-        val controller = checkNotNull(window.decorView.windowInsetsController)
-        val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-        if (isInMultiWindowMode) controller.show(bars) else controller.hide(bars)
-    }
-
-    // Kept (BORE-183): before Android 11 only these flags hide the bars.
-    @Suppress("DEPRECATION")
-    private fun applySystemBarsWithFlags() {
-        // In multi-window mode on N+, we need to drop our layout flags or we'll
-        // be drawing underneath the system UI.
-        if (isInMultiWindowMode) {
-            this.window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        } else {
-            // Use immersive mode
-            this.window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        }
-    }
-
-    private fun hideSystemUi(delay: Int) {
-        val h = window.decorView.handler
-        if (h != null) {
-            h.removeCallbacks(hideSystemUi)
-            h.postDelayed(hideSystemUi, delay.toLong())
-        }
-    }
-
     override fun onMultiWindowModeChanged(
         isInMultiWindowMode: Boolean,
         newConfig: Configuration,
     ) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
-
-        // This function will also be called for PiP so we can cover
-        // that case here too.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            setFullScreenFlag(!isInMultiWindowMode)
-        }
-
-        // Show or hide the system bars for the new mode
-        hideSystemUi(HIDE_UI_AFTER_MULTI_WINDOW_MS)
-    }
-
-    // In multi-window, we don't want to use the full-screen layout flag. It will cause us to
-    // collide with the system UI.
-    // Kept (BORE-183): before Android 11 only this flag does that.
-    @Suppress("DEPRECATION")
-    private fun setFullScreenFlag(fullScreen: Boolean) {
-        if (fullScreen) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        }
+        systemBars.multiWindowModeChanged(isInMultiWindowMode)
     }
 
     override fun onDestroy() {
@@ -1289,7 +1083,7 @@ class Game :
         if (connected) {
             connected = false
             SessionAudit.stopped() // BOREALIS: audit trail
-            updatePipAutoEnter()
+            pictureInPicture.updatePipAutoEnter()
 
             controllerHandler.stop()
 
@@ -1544,7 +1338,7 @@ class Game :
             // the audit trail would keep a session that the stop never saw (leave)
             if (stopRan) return@runOnUiThread
             connected = true
-            updatePipAutoEnter()
+            pictureInPicture.updatePipAutoEnter()
             // BOREALIS: the chrome waits for the first frame
             streamSession.onConnectionStarted(
                 StreamSessionFactory.sessionInfo(
@@ -1580,7 +1374,7 @@ class Game :
             // Update GameManager state to indicate we're in game
             UiHelper.notifyStreamConnected(this)
 
-            hideSystemUi(HIDE_UI_AFTER_CONNECT_MS)
+            systemBars.hideSystemUi(HIDE_UI_AFTER_CONNECT_MS)
         }
 
         // Report this shortcut being used (off the main thread to prevent ANRs)
@@ -1685,17 +1479,11 @@ class Game :
     }
 
     override fun onUsbPermissionPromptStarting() {
-        // Disable PiP auto-enter while the USB permission prompt is on-screen. This prevents
-        // us from entering PiP while the user is interacting with the OS permission dialog.
-        suppressPipRefCount++
-        updatePipAutoEnter()
+        pictureInPicture.promptStarting()
     }
 
     override fun onUsbPermissionPromptCompleted() {
-        // BOREALIS: a completion can come without its starting call (the service tells its
-        // listener with ?.), so the count stops at zero
-        suppressPipRefCount = (suppressPipRefCount - 1).coerceAtLeast(0)
-        updatePipAutoEnter()
+        pictureInPicture.promptCompleted()
     }
 
     override fun onKey(view: View, keyCode: Int, keyEvent: KeyEvent): Boolean {

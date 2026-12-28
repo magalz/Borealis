@@ -37,6 +37,7 @@ internal class MousePointer(
     // before the pen lifted
     private var stylusButton: Byte? = null
     private var stylusReleased = false
+    private var stylusPointerId = 0
 
     // Send the deltas straight from the motion event
     fun sendRelativeMove(event: MotionEvent) {
@@ -113,6 +114,7 @@ internal class MousePointer(
     // Handle stylus presses: a stylus is left click and an eraser is right click, and the place and
     // time of the press and of the release keep the pointer out of the dead zones around them
     fun noteStylusPress(view: View?, event: MotionEvent) {
+        if (event.pointerCount > 1) releaseStylusBesideOthers(event)
         if (event.pointerCount != 1 || event.actionIndex != 0) return
         val action = event.actionMasked
         val down = action == MotionEvent.ACTION_DOWN
@@ -133,6 +135,7 @@ internal class MousePointer(
             lastAbsTouchDownY = y
             stylusButton = button
             stylusReleased = false
+            stylusPointerId = event.getPointerId(0)
         } else {
             lastAbsTouchUpTime = event.eventTime
             lastAbsTouchUpX = x
@@ -143,7 +146,20 @@ internal class MousePointer(
         if (down || !stylusReleased) conn().sendMouseButton(button, down)
     }
 
-    // BOREALIS: releases the button that the pen has down, once: the input is let go
+    // BOREALIS: with a second pointer on the screen, the lift of the pen and the cancel of the
+    // gesture still release what the pen pressed
+    private fun releaseStylusBesideOthers(event: MotionEvent) {
+        val penEnds =
+            when (event.actionMasked) {
+                MotionEvent.ACTION_CANCEL -> true
+                MotionEvent.ACTION_POINTER_UP ->
+                    event.getPointerId(event.actionIndex) == stylusPointerId
+                else -> false
+            }
+        if (penEnds) releaseStylus()
+    }
+
+    // BOREALIS: releases the button that the pen has down, once
     fun releaseStylus() {
         val button = stylusButton ?: return
         stylusButton = null

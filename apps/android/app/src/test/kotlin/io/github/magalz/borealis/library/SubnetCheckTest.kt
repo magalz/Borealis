@@ -39,6 +39,15 @@ class SubnetCheckTest {
         assertThat(wrong("192.168.15.1")).isTrue()
     }
 
+    /** Java answers -1 for the adapter of a WireGuard tunnel on Windows. */
+    @Test
+    fun `a prefix length of -1 counts as 0, which every private address matches`() {
+        val wrong = check(local("10.8.0.2", -1))
+
+        assertThat(wrong("10.8.0.7")).isFalse()
+        assertThat(wrong("192.168.1.5")).isFalse()
+    }
+
     @Test
     fun `any of the interfaces can match`() {
         val wrong = check(local("10.1.0.2", 16), local("192.168.1.20", 24))

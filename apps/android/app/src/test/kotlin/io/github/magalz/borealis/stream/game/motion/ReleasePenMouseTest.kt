@@ -51,6 +51,26 @@ internal class ReleasePenMouseTest : MotionTestBase() {
     }
 
     @Test
+    fun `a released pen on a host without pens still moves the pointer`() {
+        hostWithoutPens()
+        pen(MotionEvent.ACTION_DOWN)
+        rig.openChrome()
+        rig.closeChrome()
+        forgetSent()
+
+        // Away from the press: a move at the same place is in the dead zone of the pen
+        touch(
+            streamView,
+            motionEventOf(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE) {
+                pointer(250f, 100f, MotionEvent.TOOL_TYPE_STYLUS)
+                downTime = gesture.downTime(MotionEvent.ACTION_MOVE)
+            },
+        )
+
+        assertThat(sentBesidesPens()).containsExactly(position(250, 100))
+    }
+
+    @Test
     fun `a released pen that stays down is not released again`() {
         hostWithoutPens()
         pen(MotionEvent.ACTION_DOWN)

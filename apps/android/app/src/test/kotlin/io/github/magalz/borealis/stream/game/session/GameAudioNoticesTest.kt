@@ -1,8 +1,10 @@
 package io.github.magalz.borealis.stream.game.session
 
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import com.google.common.truth.Truth.assertThat
+import io.github.magalz.borealis.stream.AudioOutputs
 import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.SurroundLayout
 import io.github.magalz.borealis.stream.audioOutput
@@ -13,6 +15,7 @@ import io.github.magalz.borealis.stream.routeStreamAudioTo
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * What the stream tells the viewer about its sound: that it is stereo where more channels were
@@ -54,6 +57,10 @@ internal class GameAudioNoticesTest : GameTestBase() {
     }
 
     private fun connected() = rig.game.connectionStarted()
+
+    /** What the outputs of the stream have registered with the platform, or null. */
+    private fun listening(): AudioDeviceCallback? =
+        ReflectionHelpers.getField(rig.field<AudioOutputs>("audioOutputs"), "callback")
 
     @Test
     fun `a stream that fell back to stereo tells the viewer once the connection is up, not before`() {
@@ -186,6 +193,34 @@ internal class GameAudioNoticesTest : GameTestBase() {
         connect(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
 
         assertThat(notices()).isEmpty()
+    }
+
+    @Test
+    fun `the stop ends the listening to the audio outputs`() {
+        output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 2)
+        rig.streaming()
+        assertThat(listening()).isNotNull()
+
+        rig.stop()
+
+        assertThat(listening()).isNull()
+    }
+
+    @Test
+    fun `a change to Bluetooth that was on its way when the stream stopped is not taken`() {
+        output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 2)
+        rig.streaming()
+        ShadowLooper.idleMainLooper()
+        assertThat(notices()).isEmpty()
+        // The platform had the change posted to the main thread before the stop unregistered.
+        val onItsWay = checkNotNull(listening())
+        rig.stop()
+
+        output(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 2)
+        onItsWay.onAudioDevicesAdded(emptyArray())
+
+        assertThat(notices()).isEmpty()
+        assertThat(rig.field<Boolean>("audioOnBluetooth")).isFalse()
     }
 
     @Test

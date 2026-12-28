@@ -34,14 +34,25 @@ class GameWiringTest {
         return names
     }
 
-    // The names of the activity's own fields, methods, nested classes and interfaces, read without
-    // initializing the class.
+    // The names of one class's own fields, methods, nested classes and interfaces.
+    private fun membersOf(type: Class<*>): List<String> =
+        type.declaredFields.map { it.name } +
+            type.declaredMethods.map { it.name } +
+            type.declaredClasses.map { it.name } +
+            type.interfaces.map { it.name }
+
+    // The members of the activity and of the classes of its package that it holds in a field, read
+    // without initializing any of them.
     private fun gameMembers(): List<String> {
         val game = Class.forName("com.limelight.Game", false, javaClass.classLoader)
-        return game.declaredFields.map { it.name } +
-            game.declaredMethods.map { it.name } +
-            game.declaredClasses.map { it.name } +
-            game.interfaces.map { it.name }
+        val owners =
+            game.declaredFields
+                .map { it.type }
+                .filter { it.name.substringBeforeLast('.') == "com.limelight" }
+                .filter { it.enclosingClass == null }
+        // Without an owner the checks would read the activity alone and pass without checking.
+        assertThat(owners).isNotEmpty()
+        return (listOf(game) + owners).flatMap(::membersOf)
     }
 
     @Test

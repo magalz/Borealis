@@ -38,11 +38,9 @@ internal class GameChromeInputTest : GameTestBase() {
 
         rig.openChrome()
 
-        // The release carries no modifiers and no flag: it is the activity's, not a key of the
-        // layout.
-        assertThat(sentKeys())
-            .containsExactly(SentKey(0x80A0, up, 0, 0), SentKey(0x8041, up, 0, 0))
-            .inOrder()
+        // The release carries no modifiers, and the flags of the press: the host knows the key by
+        // them.
+        assertThat(sentKeys()).containsExactly(sent(0x80A0, up), sent(0x8041, up)).inOrder()
     }
 
     @Test
@@ -58,9 +56,7 @@ internal class GameChromeInputTest : GameTestBase() {
 
         rig.openChrome()
 
-        assertThat(sentKeys())
-            .containsExactly(SentKey(0x8041, up, 0, 0), SentKey(0x8042, up, 0, 0))
-            .inOrder()
+        assertThat(sentKeys()).containsExactly(sent(0x8041, up), sent(0x8042, up)).inOrder()
     }
 
     @Test
@@ -88,7 +84,7 @@ internal class GameChromeInputTest : GameTestBase() {
     }
 
     @Test
-    fun `a key held on the hardware keyboard and tapped on the docked keyboard is one held key`() {
+    fun `a key held on the hardware keyboard stays held when the docked keyboard taps it`() {
         rig.streaming()
         rig.session.openKeyboard()
         idle()
@@ -110,9 +106,9 @@ internal class GameChromeInputTest : GameTestBase() {
 
         rig.openChrome()
 
-        // The two keyboards name the A the same way, so the key up of the docked one let it go, and
-        // the host has no A left down to be released.
-        assertThat(sentKeys()).isEmpty()
+        // The host knows the A of the hardware keyboard by its flag, which the key up of the docked
+        // one did not carry, so the A is still down and is released.
+        assertThat(sentKeys()).containsExactly(sent(0x8041, up))
     }
 
     // The modifier state

@@ -337,6 +337,24 @@ internal class PenFallbackTest : MotionTestBase() {
     }
 
     @Test
+    fun `with the stream view offset a touch that reaches the activity is noted on the stream view`() {
+        hostWithoutPens()
+        streaming(left = offset)
+        val origin = IntArray(2).also { streamView.getLocationInWindow(it) }
+        fun inWindow(action: Int, x: Float, at: Long): List<Sent> {
+            forgetSent()
+            val event = stylus(action, origin[0] + x, origin[1] + 100f, at)
+            assertThat(rig.game.onGenericMotionEvent(event)).isTrue()
+            return sentBesidesPens()
+        }
+        inWindow(MotionEvent.ACTION_DOWN, 100f, TIME)
+
+        assertThat(inWindow(MotionEvent.ACTION_MOVE, 120f, TIME + 100)).isEmpty()
+        assertThat(inWindow(MotionEvent.ACTION_MOVE, 121f, TIME + 100))
+            .containsExactly(position(121, 100))
+    }
+
+    @Test
     fun `a mouse has no dead zone, whatever the stylus did before`() {
         hostWithoutPens()
         streaming()

@@ -10,11 +10,11 @@ import io.github.magalz.borealis.testing.LimeLogCapture
 import org.junit.Test
 
 /**
- * How `Game.prepareDisplayForRendering` picks the display mode for the stream, and what the pick
- * does to the stream that the activity asks the host for. The display is in the mode with the id 0;
- * the modes that a test adds come after it, in the order that the display lists them. A mode of
- * another resolution is asked for through the window (`preferredDisplayModeId`); a mode of the same
- * resolution is left to `Surface.setFrameRate`, so the refresh rate of the pick is what
+ * How `StreamDisplay.prepareDisplayForRendering` picks the display mode for the stream, and what
+ * the pick does to the stream that the activity asks the host for. The display is in the mode with
+ * the id 0; the modes that a test adds come after it, in the order that the display lists them. A
+ * mode of another resolution is asked for through the window (`preferredDisplayModeId`); a mode of
+ * the same resolution is left to `Surface.setFrameRate`, so the refresh rate of the pick is what
  * `desiredRefreshRate` holds.
  */
 internal class GameDisplayChoiceTest : GameTestBase() {

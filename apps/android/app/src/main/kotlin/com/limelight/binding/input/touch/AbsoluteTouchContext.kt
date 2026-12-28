@@ -42,6 +42,9 @@ class AbsoluteTouchContext(
     private var confirmedLongPress = false
     private var confirmedTap = false
 
+    // The mouse button that this context has down on the PC
+    private var heldButton: Byte? = null
+
     private val handler = Handler(Looper.getMainLooper())
 
     private val longPressRunnable = Runnable {
@@ -54,6 +57,7 @@ class AbsoluteTouchContext(
             conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
         }
         conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT)
+        heldButton = MouseButtonPacket.BUTTON_RIGHT
     }
 
     private val tapDownRunnable = Runnable {
@@ -62,6 +66,7 @@ class AbsoluteTouchContext(
     }
 
     private val leftButtonUpRunnable = Runnable {
+        heldButton = null
         conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
     }
 
@@ -121,8 +126,10 @@ class AbsoluteTouchContext(
 
             // Raise the mouse buttons that we currently have down
             if (confirmedLongPress) {
+                heldButton = null
                 conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT)
             } else if (confirmedTap) {
+                heldButton = null
                 conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
             } else {
                 // If we get here, this means that the tap completed within the touch down
@@ -185,6 +192,7 @@ class AbsoluteTouchContext(
             updatePosition(lastTouchDownX, lastTouchDownY)
         }
         conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT)
+        heldButton = MouseButtonPacket.BUTTON_LEFT
     }
 
     override fun touchMoveEvent(eventX: Int, eventY: Int, eventTime: Long): Boolean {
@@ -234,12 +242,11 @@ class AbsoluteTouchContext(
         cancelLongPressTimer()
         cancelTapDownTimer()
 
-        // Raise the mouse buttons
-        if (confirmedLongPress) {
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT)
-        } else if (confirmedTap) {
-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
-        }
+        // Raise the button that is down, once: the release of a quick tap may still be posted
+        val button = heldButton ?: return
+        heldButton = null
+        handler.removeCallbacks(leftButtonUpRunnable)
+        conn.sendMouseButtonUp(button)
     }
 
     override val isCancelled: Boolean

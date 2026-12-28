@@ -6,16 +6,20 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.SurfaceHolder
 
-/** One call of `Surface.setFrameRate`. */
+/** One call of `Surface.setFrameRate`; Android 11 takes no change strategy. */
 internal data class FrameRateRequest(
     val frameRate: Float,
     val compatibility: Int,
-    val changeFrameRateStrategy: Int,
+    val changeFrameRateStrategy: Int?,
 )
 
 /** A surface that remembers the frame rate that it was asked for. */
 internal class RecordingSurface : Surface(SurfaceTexture(0)) {
     val frameRates = mutableListOf<FrameRateRequest>()
+
+    override fun setFrameRate(frameRate: Float, compatibility: Int) {
+        frameRates += FrameRateRequest(frameRate, compatibility, null)
+    }
 
     override fun setFrameRate(frameRate: Float, compatibility: Int, changeFrameRateStrategy: Int) {
         frameRates += FrameRateRequest(frameRate, compatibility, changeFrameRateStrategy)

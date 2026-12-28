@@ -91,7 +91,7 @@ class OscRig(screen: Screen = PHONE, withHandler: Boolean = true) : Closeable {
     val config: PreferenceConfiguration = PreferenceConfiguration.readPreferences(activity)
 
     val controller =
-        VirtualController(if (withHandler) handlerRig.handler else null, frame, activity, config)
+        VirtualController(if (withHandler) handlerRig.handler else null, frame, activity, config) {}
 
     /** What reached the PC from the controller: the packets of the recording connection. */
     val packets

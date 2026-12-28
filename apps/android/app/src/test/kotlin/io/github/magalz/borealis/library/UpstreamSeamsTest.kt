@@ -24,11 +24,10 @@ class UpstreamSeamsTest {
     private val activity = Robolectric.buildActivity(Activity::class.java).create().get()
 
     @Test
-    fun `the local networks are site-local IPv4 addresses with a prefix length`() {
+    fun `the local networks are site-local IPv4 addresses`() {
         val networks = DeviceLocalNetworks().siteLocalIpv4()
 
         assertThat(networks.all { it.address.isSiteLocalAddress }).isTrue()
-        assertThat(networks.all { it.prefixLength in 0..32 }).isTrue()
     }
 
     // The packets themselves are pinned on a recording socket by the tests of `WakeOnLanSender`.

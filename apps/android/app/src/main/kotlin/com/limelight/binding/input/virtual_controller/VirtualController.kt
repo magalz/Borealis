@@ -17,6 +17,7 @@ class VirtualController(
     private val frameLayout: FrameLayout?,
     private val context: Context,
     private val config: PreferenceConfiguration,
+    private val onConfigure: () -> Unit,
 ) {
     class ControllerInputContext {
         @JvmField var inputMap: Short = 0x0000
@@ -64,6 +65,7 @@ class VirtualController(
             when (currentMode) {
                 ControllerMode.Active -> {
                     currentMode = ControllerMode.MoveButtons
+                    onConfigure()
                     message = "Entering configuration mode (Move buttons)"
                 }
                 ControllerMode.MoveButtons -> {

@@ -193,6 +193,15 @@ class GameStreamActionsTest {
     }
 
     @Test
+    fun `a held key is released with the flags that it went down with`() {
+        held.down(0x41, 1)
+
+        actions.releaseKeys()
+
+        assertThat(input.events).containsExactly("up 8041 mods 00 flags 1")
+    }
+
+    @Test
     fun `a chord leaves no key held`() {
         actions.send(KeyChord(VK_D, setOf(KeyModifier.WIN)))
         input.events.clear()
@@ -211,8 +220,8 @@ class GameStreamActionsTest {
 
     @Test
     fun `taking the input releases keys in reverse, the mouse buttons and the touches`() {
-        held.down(0x41)
-        held.down(0xA0)
+        held.down(0x41, 0)
+        held.down(0xA0, 0)
 
         actions.releaseHeldInput(MotionEvent.BUTTON_PRIMARY or MotionEvent.BUTTON_SECONDARY)
 

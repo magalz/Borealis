@@ -112,7 +112,7 @@ internal constructor(
     }
 
     private fun sendKey(vk: Int, direction: Byte, modifiers: Int) {
-        if (direction == KeyboardPacket.KEY_DOWN) heldKeys.down(vk) else heldKeys.up(vk)
+        if (direction == KeyboardPacket.KEY_DOWN) heldKeys.down(vk, 0) else heldKeys.up(vk, 0)
         input.sendKeyboardInput((KEY_PREFIX or vk).toShort(), direction, modifiers.toByte(), 0)
     }
 
@@ -126,13 +126,18 @@ internal constructor(
      * the activity).
      */
     fun releaseHeldInput(mouseButtons: Int) {
-        heldKeys.releaseAll { vk ->
-            input.sendKeyboardInput((KEY_PREFIX or vk).toShort(), KeyboardPacket.KEY_UP, 0, 0)
-        }
+        releaseKeys()
         for ((androidButtons, button) in MOUSE_BUTTONS) {
             if (mouseButtons and androidButtons != 0) input.sendMouseButtonUp(button)
         }
         controls.touchContexts.forEach { it?.cancelTouch() }
+    }
+
+    /** Releases every key held down, so the PC is not left with a stuck key. */
+    fun releaseKeys() {
+        heldKeys.releaseAll { vk, flags ->
+            input.sendKeyboardInput((KEY_PREFIX or vk).toShort(), KeyboardPacket.KEY_UP, 0, flags)
+        }
     }
 
     override fun sendText(text: String) = input.sendUtf8Text(text)

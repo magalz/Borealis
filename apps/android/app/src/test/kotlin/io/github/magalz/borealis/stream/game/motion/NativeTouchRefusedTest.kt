@@ -6,13 +6,19 @@ import com.limelight.nvstream.input.MouseButtonPacket
 import com.limelight.nvstream.jni.MoonBridge
 import io.github.magalz.borealis.connection.ShadowRecordingBridge
 import io.github.magalz.borealis.library.RecordingLog
+import io.github.magalz.borealis.logging.BorealisLog
 import io.github.magalz.borealis.logging.LogLevel
+import io.github.magalz.borealis.logging.LogRecord
+import io.github.magalz.borealis.logging.LogSink
 import io.github.magalz.borealis.stream.Panel
 import io.github.magalz.borealis.stream.StreamNotice
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.TouchMode
 import io.github.magalz.borealis.stream.game.phase
 import io.github.magalz.borealis.stream.game.session
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.Rule
 import org.junit.Test
 
@@ -197,6 +203,49 @@ internal class NativeTouchRefusedTest : MotionTestBase() {
 
         assertThat((rig.phase as StreamPhase.Streaming).panel).isEqualTo(Panel.KEYBOARD)
         assertThat(asked()).isEqualTo(1)
+    }
+
+    // ----- The order of the refusal -----
+
+    @Test
+    fun `the refusal is logged while the session is still in Native`() {
+        hostWithoutTouch()
+        streaming()
+        native()
+        val modes = mutableListOf<TouchMode?>()
+        BorealisLog.initialize(
+            listOf(
+                object : LogSink {
+                    override fun write(record: LogRecord) {
+                        if (record.message == REFUSED_LINE) modes += touchMode()
+                    }
+                }
+            ),
+            LogLevel.VERBOSE,
+        )
+
+        touch(streamView, down())
+
+        assertThat(modes).containsExactly(TouchMode.NATIVE)
+    }
+
+    @Test
+    fun `the notice of the refusal comes when the session is in Direct already`() {
+        hostWithoutTouch()
+        streaming()
+        native()
+        val modes = mutableListOf<TouchMode?>()
+        val watch =
+            CoroutineScope(Dispatchers.Main.immediate).launch {
+                rig.session.notice.collect {
+                    if (it == StreamNotice.NativeTouchRefused) modes += touchMode()
+                }
+            }
+
+        touch(streamView, down())
+        watch.cancel()
+
+        assertThat(modes).containsExactly(TouchMode.DIRECT)
     }
 
     // ----- Nothing to cancel on a host that refused -----

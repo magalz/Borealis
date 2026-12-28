@@ -39,7 +39,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_STEREO)
-        assertThat(rig.game.stereoFallback)
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback"))
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_71_SURROUND)
         val line = fallbackLines().single()
         assertThat(line.level).isEqualTo(LogLevel.INFO)
@@ -55,7 +55,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_STEREO)
-        assertThat(rig.game.stereoFallback)
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback"))
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_51_SURROUND)
         val line = fallbackLines().single()
         assertThat(line.fields).containsExactly("asked" to "5.1", "used" to "stereo")
@@ -70,7 +70,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_71_SURROUND)
-        assertThat(rig.game.stereoFallback).isNull()
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback")).isNull()
         assertThat(fallbackLines()).isEmpty()
     }
 
@@ -83,7 +83,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_51_SURROUND)
-        assertThat(rig.game.stereoFallback).isNull()
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback")).isNull()
     }
 
     @Test
@@ -95,7 +95,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_71_SURROUND)
-        assertThat(rig.game.stereoFallback).isNull()
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback")).isNull()
         assertThat(fallbackLines()).isEmpty()
     }
 
@@ -108,7 +108,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         assertThat(rig.streamConfiguration.audioConfiguration)
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_STEREO)
-        assertThat(rig.game.stereoFallback).isNull()
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback")).isNull()
         assertThat(fallbackLines()).isEmpty()
     }
 
@@ -118,7 +118,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         rig.create()
 
-        assertThat(rig.game.startedOnBluetooth).isTrue()
+        assertThat(rig.field<Boolean>("startedOnBluetooth")).isTrue()
     }
 
     @Test
@@ -127,7 +127,7 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         rig.create()
 
-        assertThat(rig.game.startedOnBluetooth).isFalse()
+        assertThat(rig.field<Boolean>("startedOnBluetooth")).isFalse()
     }
 
     @Test
@@ -137,8 +137,8 @@ internal class GameAudioOutputTest : GameTestBase() {
 
         rig.create()
 
-        assertThat(rig.game.startedOnBluetooth).isTrue()
-        assertThat(rig.game.stereoFallback)
+        assertThat(rig.field<Boolean>("startedOnBluetooth")).isTrue()
+        assertThat(rig.field<MoonBridge.AudioConfiguration?>("stereoFallback"))
             .isSameInstanceAs(MoonBridge.AUDIO_CONFIGURATION_51_SURROUND)
     }
 

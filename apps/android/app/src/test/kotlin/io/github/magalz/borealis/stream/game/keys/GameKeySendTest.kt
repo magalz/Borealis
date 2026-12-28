@@ -7,6 +7,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.nvstream.input.KeyboardPacket
 import io.github.magalz.borealis.stream.game.GameTestBase
 import org.junit.Test
+import org.robolectric.util.ReflectionHelpers
 
 /**
  * What the stream activity sends to the host for the keys of a hardware keyboard while the stream
@@ -275,11 +276,14 @@ internal class GameKeySendTest : GameTestBase() {
         val notACodePoint = Character.MAX_CODE_POINT + 1
         val spec = KeySpec(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_AT, unicode = notACodePoint)
 
-        val pressed = rig.game.handleKeyDown(keyboardKey(spec))
-        val released = rig.game.handleKeyUp(keyboardKey(spec.copy(action = KeyEvent.ACTION_UP)))
+        val answers = runCatching {
+            val pressed = rig.game.handleKeyDown(keyboardKey(spec))
+            val up = keyboardKey(spec.copy(action = KeyEvent.ACTION_UP))
+            pressed to rig.game.handleKeyUp(up)
+        }
 
-        assertThat(pressed).isFalse()
-        assertThat(released).isFalse()
+        assertThat(answers.exceptionOrNull()).isNull()
+        assertThat(answers.getOrNull()).isEqualTo(false to false)
         assertThat(sentCalls()).isEmpty()
     }
 
@@ -326,6 +330,22 @@ internal class GameKeySendTest : GameTestBase() {
             listOf(noCharacters, withKeyCode).map { rig.game.onKeyMultiple(it.keyCode, 1, it) }
 
         assertThat(handled).containsExactly(false, false)
+        assertThat(sentCalls()).isEmpty()
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // onKeyMultiple and ACTION_MULTIPLE are what the activity handles.
+    fun `a multiple key with a key code of its own is not text, even when it carries characters`() {
+        rig.streaming()
+        forgetCalls()
+        val event = keyEvent(KeySpec(KeyEvent.ACTION_MULTIPLE, KeyEvent.KEYCODE_A, repeat = 2))
+        // No constructor of the platform makes such an event, so its characters are written here.
+        ReflectionHelpers.setField(KeyEvent::class.java, event, "mCharacters", "text")
+        assertThat(event.characters).isEqualTo("text")
+
+        val handled = rig.game.onKeyMultiple(event.keyCode, 2, event)
+
+        assertThat(handled).isFalse()
         assertThat(sentCalls()).isEmpty()
     }
 }

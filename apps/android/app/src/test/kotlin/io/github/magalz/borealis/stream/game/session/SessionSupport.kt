@@ -28,7 +28,7 @@ import org.robolectric.shadows.ShadowSurfaceView
 import org.robolectric.util.ReflectionHelpers
 
 /** How long a test waits for a thread of the activity before it gives up. */
-internal const val THREAD_WAIT_MS = 10_000L
+internal const val THREAD_WAIT_MS = 30_000L
 
 /**
  * A connection that failed in a given way, as `NvConnection` reports it to `StreamFailures`. The

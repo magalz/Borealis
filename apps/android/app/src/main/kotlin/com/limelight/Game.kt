@@ -1,11 +1,9 @@
 package com.limelight
 
 import android.annotation.SuppressLint
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
-import android.graphics.Rect
 import android.hardware.input.InputManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -14,7 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Rational
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -130,10 +127,8 @@ class Game :
     // BOREALIS: the last fixed text of a failed start, shown on the error screen instead of as a
     // toast (stream)
     @Volatile private var startNote: String? = null
-    private var autoEnterPip = false
     private var surfaceCreated = false
     private var attemptedConnection = false
-    private var suppressPipRefCount = 0
     private var pcName: String? = null
     private var appName: String? = null
     private lateinit var app: NvApp
@@ -148,6 +143,7 @@ class Game :
     private lateinit var grab: InputGrab
     private lateinit var chords: KeyChords
     private lateinit var keyboard: KeyboardInput
+    private lateinit var pictureInPicture: PictureInPicture
 
     private lateinit var inputCaptureProvider: InputCaptureProvider
     private lateinit var streamView: StreamView
@@ -640,6 +636,8 @@ class Game :
         acquireWifiLocks()
 
         readStreamIntent()
+        pictureInPicture =
+            PictureInPicture(this, prefConfig, streamView, appName, pcName) { connected }
 
         val serverCert = readServerCertificate()
 
@@ -724,83 +722,14 @@ class Game :
         }
     }
 
-    private fun getPictureInPictureParams(autoEnter: Boolean): PictureInPictureParams {
-        val builder =
-            PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(prefConfig.width, prefConfig.height))
-                .setSourceRectHint(
-                    Rect(streamView.left, streamView.top, streamView.right, streamView.bottom)
-                )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(autoEnter)
-            builder.setSeamlessResizeEnabled(true)
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (appName != null) {
-                builder.setTitle(appName)
-                if (pcName != null) {
-                    builder.setSubtitle(pcName)
-                }
-            } else if (pcName != null) {
-                builder.setTitle(pcName)
-            }
-        }
-
-        return builder.build()
-    }
-
-    private fun updatePipAutoEnter() {
-        if (!prefConfig.enablePip) {
-            return
-        }
-
-        val autoEnter = connected && suppressPipRefCount == 0
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            setPictureInPictureParams(getPictureInPictureParams(autoEnter))
-        } else {
-            autoEnterPip = autoEnter
-        }
-    }
-
     public override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        userLeaves()
-    }
-
-    // Kept (BORE-182): Samsung devices have thrown undocumented exceptions from entering
-    // picture-in-picture, so every exception is eaten and recorded.
-    @Suppress("TooGenericExceptionCaught")
-    private fun userLeaves() {
-        // PiP is only supported on Oreo and later, and we don't need to manually enter PiP on
-        // Android S and later. On Android R, we will use onPictureInPictureRequested() instead.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            if (autoEnterPip) {
-                try {
-                    // This has thrown all sorts of weird exceptions on Samsung devices
-                    // running Oreo. Just eat them and close gracefully on leave, rather
-                    // than crashing.
-                    enterPictureInPictureMode(getPictureInPictureParams(false))
-                } catch (e: Exception) {
-                    BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
-                }
-            }
-        }
+        pictureInPicture.userLeaves()
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onPictureInPictureRequested(): Boolean {
-        return requested()
-    }
-
-    private fun requested(): Boolean {
-        // Enter PiP when requested unless we're on Android 12 which supports auto-enter.
-        if (autoEnterPip && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            enterPictureInPictureMode(getPictureInPictureParams(false))
-        }
-        return true
+        return pictureInPicture.requested()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1153,7 +1082,7 @@ class Game :
         if (connected) {
             connected = false
             SessionAudit.stopped() // BOREALIS: audit trail
-            updatePipAutoEnter()
+            pictureInPicture.updatePipAutoEnter()
 
             controllerHandler.stop()
 
@@ -1408,7 +1337,7 @@ class Game :
             // the audit trail would keep a session that the stop never saw (leave)
             if (stopRan) return@runOnUiThread
             connected = true
-            updatePipAutoEnter()
+            pictureInPicture.updatePipAutoEnter()
             // BOREALIS: the chrome waits for the first frame
             streamSession.onConnectionStarted(
                 StreamSessionFactory.sessionInfo(
@@ -1549,25 +1478,11 @@ class Game :
     }
 
     override fun onUsbPermissionPromptStarting() {
-        promptStarting()
-    }
-
-    private fun promptStarting() {
-        // Disable PiP auto-enter while the USB permission prompt is on-screen. This prevents
-        // us from entering PiP while the user is interacting with the OS permission dialog.
-        suppressPipRefCount++
-        updatePipAutoEnter()
+        pictureInPicture.promptStarting()
     }
 
     override fun onUsbPermissionPromptCompleted() {
-        promptCompleted()
-    }
-
-    private fun promptCompleted() {
-        // BOREALIS: a completion can come without its starting call (the service tells its
-        // listener with ?.), so the count stops at zero
-        suppressPipRefCount = (suppressPipRefCount - 1).coerceAtLeast(0)
-        updatePipAutoEnter()
+        pictureInPicture.promptCompleted()
     }
 
     override fun onKey(view: View, keyCode: Int, keyEvent: KeyEvent): Boolean {

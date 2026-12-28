@@ -139,7 +139,7 @@ internal class MouseInput(
     }
 
     // BOREALIS: releases the host buttons that the mouse holds, and forgets them
-    private fun releaseMouseButtons() {
+    fun releaseMouseButtons() {
         if ((lastButtonState and MotionEvent.BUTTON_PRIMARY) != 0) {
             conn().sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT)
         }

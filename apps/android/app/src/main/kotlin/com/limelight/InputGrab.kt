@@ -81,7 +81,7 @@ internal class InputGrab(
             }
         } else {
             capture().disableCapture()
-            mouse.cancelSideButtons()
+            mouse.releaseMouseButtons()
             releaseHeld()
         }
 

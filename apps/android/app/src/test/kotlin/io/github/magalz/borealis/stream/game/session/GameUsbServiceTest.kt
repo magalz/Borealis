@@ -5,9 +5,13 @@ import android.content.Intent
 import android.content.ServiceConnection
 import com.google.common.truth.Truth.assertThat
 import com.limelight.binding.input.driver.UsbDriverService
+import io.github.magalz.borealis.host.video.ScheduledTask
+import io.github.magalz.borealis.host.video.StreamStartupGuard
+import io.github.magalz.borealis.host.video.WatchdogScheduler
 import io.github.magalz.borealis.stream.StreamPhase
 import io.github.magalz.borealis.stream.game.GameTestBase
 import io.github.magalz.borealis.stream.game.phase
+import io.github.magalz.borealis.stream.game.serviceMessagesPending
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
@@ -102,6 +106,58 @@ internal class GameUsbServiceTest : GameTestBase() {
         assertThat(rig.phase).isInstanceOf(StreamPhase.Streaming::class.java)
     }
 
+    // Once, whichever comes first
+
+    @Test
+    fun `a service that connected before the first frame is told once, at the first frame`() {
+        boundService()
+        rig.create()
+        rig.game.connectionStarted()
+        ShadowLooper.idleMainLooper()
+
+        rig.firstFrame()
+        rig.firstFrame()
+
+        assertThat(serviceMessagesPending()).isEqualTo(1)
+    }
+
+    @Test
+    fun `a service that connects after the first frame is told once, at the connection`() {
+        rig.create()
+        rig.game.connectionStarted()
+        rig.firstFrame()
+        ShadowLooper.idleMainLooper()
+        val service = rig.usbDriverService()
+
+        connection.onServiceConnected(component, service.onBind(Intent()))
+
+        assertThat(serviceMessagesPending()).isEqualTo(1)
+    }
+
+    @Test
+    fun `at the first frame the service is told before the watchdog, and the watchdog before the session`() {
+        boundService()
+        rig.create()
+        // What had happened each time the watchdog cancelled its timeout: the service was told,
+        // the session streams.
+        val atCancel = mutableListOf<Pair<Boolean, Boolean>>()
+        val scheduler =
+            object : WatchdogScheduler {
+                override fun schedule(delayMillis: Long, action: Runnable) = ScheduledTask {
+                    atCancel +=
+                        (serviceMessagesPending() > 0) to (rig.phase is StreamPhase.Streaming)
+                }
+            }
+        rig.put("startupGuard", StreamStartupGuard({}, scheduler))
+        rig.game.connectionStarted()
+        ShadowLooper.idleMainLooper()
+
+        rig.firstFrame()
+
+        assertThat(atCancel).containsExactly(true to false)
+        assertThat(rig.phase).isInstanceOf(StreamPhase.Streaming::class.java)
+    }
+
     // A service that goes away
 
     @Test
@@ -130,6 +186,31 @@ internal class GameUsbServiceTest : GameTestBase() {
         rig.destroyActivity()
 
         assertThat(shadowOf(rig.application).unboundServiceConnections).doesNotContain(bound)
+    }
+
+    @Test
+    fun `a bound service is unbound once when the activity is destroyed`() {
+        boundService()
+        rig.create()
+        val bound = shadowOf(rig.application).boundServiceConnections.single()
+
+        rig.destroyActivity()
+
+        assertThat(shadowOf(rig.application).unboundServiceConnections.count { it === bound })
+            .isEqualTo(1)
+    }
+
+    @Test
+    fun `with the setting off a stream runs and ends with the service neither bound nor unbound`() {
+        // A service that could be bound: a bind would reach it.
+        rig.usbDriverService()
+        rig.streaming()
+        val usb = connection
+
+        rig.destroyActivity()
+
+        assertThat(shadowOf(rig.application).boundServiceConnections).doesNotContain(usb)
+        assertThat(shadowOf(rig.application).unboundServiceConnections).doesNotContain(usb)
     }
 
     // The permission dialog of the service

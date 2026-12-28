@@ -857,6 +857,7 @@ class Game :
         if (!::fingerTouch.isInitialized) return
         fingerTouch.releaseFingers()
         if (!::streamActions.isInitialized) return
+        streamActions.releaseKeys()
     }
 
     // BOREALIS: the chrome takes the input: release what is held and drop the pointer capture

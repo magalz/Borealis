@@ -561,6 +561,7 @@ class Game :
                     streamView.parent as FrameLayout?,
                     this,
                     prefConfig,
+                    fingerTouch::releaseFingers,
                 )
             virtualController = onscreenController
             onscreenController.refreshLayout()
@@ -854,6 +855,7 @@ class Game :
     // BOREALIS: the grab goes: what is held goes up. A pause can come before the owners (stream)
     private fun releaseHeld() {
         if (!::fingerTouch.isInitialized) return
+        fingerTouch.releaseFingers()
         if (!::streamActions.isInitialized) return
     }
 

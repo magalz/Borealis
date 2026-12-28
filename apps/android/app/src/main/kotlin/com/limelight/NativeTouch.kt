@@ -22,6 +22,10 @@ internal class NativeTouch(
     // BOREALIS: true while a finger that the host took may still be down on the PC (stream)
     private var nativeTouchDown = false
 
+    // BOREALIS: true after the app cancelled a finger that was down: a move of that gesture would
+    // put it down again on the PC, so the gesture is dropped until a new first finger (stream)
+    private var gestureCancelled = false
+
     private fun sendTouchEventForPointer(
         view: View,
         event: MotionEvent,
@@ -52,6 +56,13 @@ internal class NativeTouch(
         if (nativeTouchRefused || eventType < 0) {
             return false
         }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) gestureCancelled = false
+        // A hover and the cancel of the whole gesture put nothing down
+        val putsNothingDown =
+            eventType == MoonBridge.LI_TOUCH_EVENT_HOVER ||
+                eventType == MoonBridge.LI_TOUCH_EVENT_HOVER_LEAVE ||
+                eventType == MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL
+        if (gestureCancelled && !putsNothingDown) return true
 
         val taken = sendTouchEvents(view, event, eventType)
         if (taken) {
@@ -94,6 +105,7 @@ internal class NativeTouch(
     fun cancelNativeTouch() {
         if (!nativeTouchDown) return
         nativeTouchDown = false
+        gestureCancelled = true
         sendCancelAllTouches()
     }
 

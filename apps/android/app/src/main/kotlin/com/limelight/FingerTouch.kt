@@ -124,6 +124,13 @@ internal class FingerTouch(
         }
     }
 
+    // BOREALIS: the input is let go, or the pad is being configured: no finger keeps anything down
+    // on the PC (stream)
+    fun releaseFingers() {
+        nativeTouch.cancelNativeTouch()
+        touchContextMap.forEach { it?.cancelTouch() }
+    }
+
     // BOREALIS: a finger of the touch screen (the other sources of the pointer class are the mouse
     // and its kin). True when the event was consumed.
     fun handleFingerEvent(view: View?, event: MotionEvent): Boolean {

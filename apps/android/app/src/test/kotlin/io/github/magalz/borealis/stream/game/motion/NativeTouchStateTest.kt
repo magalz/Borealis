@@ -31,7 +31,7 @@ internal class NativeTouchStateTest : MotionTestBase() {
     }
 
     @Test
-    fun `a second finger that goes down after the menu closed is cancelled when the menu opens again`() {
+    fun `after the menu closed a second finger is not sent until all lift, then a new one works`() {
         streaming()
         native()
         touch(streamView, down())
@@ -46,15 +46,18 @@ internal class NativeTouchStateTest : MotionTestBase() {
             ) {
                 eventTime = TIME + 100
             }
+        val both = listOf(160f to 90f, 240f to 135f)
         touch(streamView, second)
+        touch(streamView, fingerEvent(MotionEvent.ACTION_MOVE, both))
+        touch(streamView, fingerEvent(MotionEvent.ACTION_POINTER_UP, both))
+        touch(streamView, finger(MotionEvent.ACTION_UP, 240f, 135f, TIME + 200))
         rig.session.openMenu()
+        assertThat(types()).isEmpty()
+        rig.session.closePanel()
+        idle(1)
+        touch(streamView, down())
 
-        assertThat(types())
-            .containsExactly(
-                MoonBridge.LI_TOUCH_EVENT_DOWN.toInt(),
-                MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL.toInt(),
-            )
-            .inOrder()
+        assertThat(types()).containsExactly(MoonBridge.LI_TOUCH_EVENT_DOWN.toInt())
     }
 
     @Test

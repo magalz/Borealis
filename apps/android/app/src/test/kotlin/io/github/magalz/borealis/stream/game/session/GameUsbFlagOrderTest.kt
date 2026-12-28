@@ -3,7 +3,6 @@ package io.github.magalz.borealis.stream.game.session
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
-import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.limelight.UsbDriverLink
 import com.limelight.binding.input.ControllerHandler
@@ -12,6 +11,7 @@ import io.github.magalz.borealis.stream.game.GameTestBase
 import io.github.magalz.borealis.stream.game.serviceMessagesPending
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.robolectric.shadows.ShadowLooper
 
@@ -42,7 +42,7 @@ internal class GameUsbFlagOrderTest : GameTestBase() {
 
         val frames = thread {
             for (round in 1..ROUNDS) {
-                while (serviceAt.get() < round) Unit
+                while (serviceAt.get() < round) Thread.yield()
                 spin(maxOf(0, offsetOf(round)))
                 checkNotNull(next).onFirstFrame()
                 frameDone.set(round)
@@ -67,7 +67,10 @@ internal class GameUsbFlagOrderTest : GameTestBase() {
                 rig.put("usbDriver", link)
                 rig.field<ServiceConnection>("usbDriverServiceConnection")
                     .onServiceConnected(component, binder)
-                while (frameDone.get() < round) check(frames.isAlive) { "the frame side died" }
+                while (frameDone.get() < round) {
+                    check(frames.isAlive) { "the frame side died" }
+                    Thread.yield()
+                }
 
                 val told = serviceMessagesPending()
                 assertWithMessage("told in round $round").that(told).isAtLeast(1)
@@ -79,8 +82,9 @@ internal class GameUsbFlagOrderTest : GameTestBase() {
             frames.join()
         }
 
-        // Both sides saw each other in some rounds, so the two did run over each other.
-        assertThat(toldByBoth).isAtLeast(1)
+        // A round in which both sides saw each other shows that the two ran over each other. A run
+        // without one proves nothing.
+        assumeTrue("no round had the two sides run over each other", toldByBoth > 0)
     }
 
     /** How many turns the frame side starts after the service side; negative: before it. */

@@ -21,7 +21,7 @@ import org.robolectric.shadows.ShadowLooper
  * one of them sees both and tells the service that the picture is up.
  */
 internal class GameUsbFlagOrderTest : GameTestBase() {
-    /** How many iterations of a busy loop [spin] has left to run; volatile so that it is run. */
+    /** The turn that [spin] is at; volatile so that the loop is not optimised away. */
     @Volatile private var sink = 0
 
     private fun spin(turns: Int) {

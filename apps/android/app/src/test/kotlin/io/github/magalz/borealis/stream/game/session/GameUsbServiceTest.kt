@@ -1,9 +1,12 @@
 package io.github.magalz.borealis.stream.game.session
 
+import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import com.google.common.truth.Truth.assertThat
+import com.limelight.UsbDriverLink
 import com.limelight.binding.input.driver.UsbDriverService
 import io.github.magalz.borealis.host.video.ScheduledTask
 import io.github.magalz.borealis.host.video.StreamStartupGuard
@@ -104,6 +107,53 @@ internal class GameUsbServiceTest : GameTestBase() {
         rig.firstFrame()
 
         assertThat(rig.phase).isInstanceOf(StreamPhase.Streaming::class.java)
+    }
+
+    // How the activity binds and connects
+
+    @Test
+    fun `the service is bound with the flag that creates it`() {
+        var bound: Pair<ComponentName?, Int>? = null
+        val activity =
+            object : Activity() {
+                override fun getPackageName(): String = rig.application.packageName
+
+                override fun bindService(
+                    service: Intent,
+                    conn: ServiceConnection,
+                    flags: Int,
+                ): Boolean {
+                    bound = service.component to flags
+                    return true
+                }
+            }
+        rig.create()
+
+        UsbDriverLink(activity, { rig.field("controllerHandler") }, rig.game).bind()
+
+        assertThat(bound).isEqualTo(component to Context.BIND_AUTO_CREATE)
+    }
+
+    @Test
+    fun `the pads are asked for before the service starts its driver`() {
+        rig.create()
+        val service = rig.usbDriverService()
+        var startedWhenAsked: Boolean? = null
+        val link =
+            UsbDriverLink(
+                rig.game,
+                {
+                    startedWhenAsked = ReflectionHelpers.getField<Boolean>(service, "started")
+                    rig.field("controllerHandler")
+                },
+                rig.game,
+            )
+        rig.put("usbDriver", link)
+
+        connection.onServiceConnected(component, service.onBind(Intent()))
+
+        assertThat(startedWhenAsked).isFalse()
+        assertThat(ReflectionHelpers.getField<Boolean>(service, "started")).isTrue()
     }
 
     // Once, whichever comes first

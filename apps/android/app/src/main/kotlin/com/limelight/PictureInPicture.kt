@@ -56,7 +56,12 @@ internal class PictureInPicture(
         val autoEnter = connected() && suppressPipRefCount == 0
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            activity.setPictureInPictureParams(getPictureInPictureParams(autoEnter))
+            val params = getPictureInPictureParams(autoEnter)
+            try {
+                activity.setPictureInPictureParams(params)
+            } catch (e: IllegalArgumentException) {
+                BorealisLog.w(LogTag.APP, "Cannot set the picture-in-picture parameters.", e)
+            }
         } else {
             autoEnterPip = autoEnter
         }
@@ -85,7 +90,12 @@ internal class PictureInPicture(
     fun requested(): Boolean {
         // Enter PiP when requested unless we're on Android 12 which supports auto-enter.
         if (autoEnterPip && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            activity.enterPictureInPictureMode(getPictureInPictureParams(false))
+            val params = getPictureInPictureParams(false)
+            try {
+                activity.enterPictureInPictureMode(params)
+            } catch (e: IllegalArgumentException) {
+                BorealisLog.w(LogTag.APP, "Cannot enter picture-in-picture mode.", e)
+            }
         }
         return true
     }
